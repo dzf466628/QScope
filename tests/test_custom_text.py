@@ -58,7 +58,8 @@ print("读取文本 =", repr(read))
 # 2) 回写带新版本号：应识别并替换版本段
 ok_set = set_custom_text(w, "RepoPulse Pro v2.0")
 after = custom_painted_text(w)
-print("回写后 =", repr(after), " version =", repr(w._version))
+version_after = w._version  # 立即快照，避免被后续回写覆盖
+print("回写后 =", repr(after), " version =", repr(version_after))
 
 # 3) 回写无版本号文本：版本段应清空
 set_custom_text(w, "Hello World App")
@@ -76,7 +77,7 @@ plain_set = set_custom_text(plain, "x")
 
 checks = {
     "read": read == "RepoPulse App v1.2",
-    "set_with_version": ok_set and after == "RepoPulse Pro v2.0" and w._version == "v2.0",
+    "set_with_version": ok_set and after == "RepoPulse Pro v2.0" and version_after == "v2.0",
     "set_no_version": no_ver == "Hello World App" and w._version == "",
     "width_recalc": width_ok,
     "plain_ignored": plain_read == "" and plain_set is False,

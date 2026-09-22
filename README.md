@@ -13,7 +13,8 @@
 
 1. 双击 `start.bat`（首次运行会自动编译 WPF 壳，之后秒开）。
 2. 点【选择工程文件夹】，选 PyQt 工程根目录（含 `main.py`）。
-   - 自动识别工程内 `.venv\Scripts\python.exe`；没有则回退全局 Python，也可点【更改】手选。
+   - 自动识别工程内 `.venv` / `venv` / `env` 虚拟环境；没有则按注册表、常见安装目录、
+     py launcher、PATH 顺序探测全局 Python，也可点【更改】手选。
 3. 点【启动并注入】。
    - 工具会先结束同工程残留进程，再以**环境变量注入**方式启动目标程序，目标程序原生窗口照常出现。
 4. 左侧树立即出现「主窗口 / 对话框 / 悬浮窗 / 菜单」等全部顶层窗口及其完整控件层级。
@@ -44,7 +45,7 @@ monkey-patch QWidget.__init__   → 每个控件诞生时抓调用栈，记录�
 monkey-patch QApplication.__init__ → App 就绪后挂载运行时：
         ├─ app.installEventFilter（全局，捕获所有窗口 Show/Hide/Close/激活）
         ├─ topLevelWidgets() 全量枚举 + 2 秒定时对账（双保险，防漏窗口）
-        └─ stdin 命令线程（TREE / PICK_ON / SELECT / QUIT）
+        └─ stdin 命令线程（TREE / PICK_ON/OFF / SELECT / SET / CLEAR / QUIT）
 ```
 
 - 被测工程目录里**不落任何文件、不改一行源码**；探针代码全部在 `QScope\agent`。
@@ -70,12 +71,15 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时：
 属性面板含：窗口信息、类名/角色/objectName/文本、几何（相对+屏幕+sizeHint+sizePolicy）、
 状态、字体、前景/背景色、布局 margin/spacing、QSS 原文、源码 file:line。
 
+**实时改属性**：几何 X/Y/宽高、文本（含自绘 Logo 控件）、字号、前景/背景色可在属性面板
+直接编辑，回车或失焦即通过 `SET` 命令实时生效并自动重抓（富文本 QLabel 为保护 HTML 只读）。
+
 ---
 
 ## 四、目录结构
 
 ```
-dudu\
+QScope\
 ├─ start.bat                       一键启动（首次自动编译）
 ├─ README.md
 ├─ agent\                          注入到被测进程的 Python 探针（零依赖）
@@ -89,7 +93,11 @@ dudu\
 │   ├─ Models\UiNode.cs            树节点模型
 │   └─ Services\ProbeSession.cs    进程注入、协议解析、JSON 读写
 └─ tests\
+    ├─ e2e_injection.py           不依赖被测工程的注入全链路冒烟（临时生成 demo 应用）
     ├─ smoke_windows.py            探针回归：自动弹多个对话框验证全捕获
+    ├─ test_richtext.py            富文本序列化单测（offscreen）
+    ├─ test_set.py                 SET 实时改属性单测（offscreen）
+    ├─ test_custom_text.py         自绘控件文本适配器单测
     └─ HostSmoke\                  C# 端到端冒烟（直接链接壳真实源码）
 ```
 
@@ -102,6 +110,6 @@ dudu\
 
 ## 六、后续可加（当前未做）
 
-- 运行时改属性实时预览、一键回写源码（diff 确认）
+- ~~运行时改属性实时预览~~（已支持：几何/文本/字号/前景/背景色，回车或失焦生效）；**一键回写源码（diff 确认）**未做
 - 右键菜单 / Tooltip 弹出瞬间的快照保留
 - 进程已在运行时的附加模式（当前为工具负责启动）

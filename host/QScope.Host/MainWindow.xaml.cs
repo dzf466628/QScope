@@ -25,7 +25,6 @@ public partial class MainWindow : Window
     private bool _rendering;
 
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
-    private static readonly Brush AccentBrush = (Brush)Application.Current.FindResource("AccentBrush");
     private static readonly Brush OkBrush = (Brush)Application.Current.FindResource("OkBrush");
     private static readonly Brush WhiteBrush = (Brush)Application.Current.FindResource("TextBrush");
 
@@ -41,7 +40,7 @@ public partial class MainWindow : Window
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
 
         if (_agentDir == null)
-            AppendLog("警告：未找到 agent 目录（应位于 dudu\\agent），请检查程序位置");
+            AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
         else
             AppendLog($"探针目录就绪：{_agentDir}");
     }
@@ -119,8 +118,10 @@ public partial class MainWindow : Window
                     using var root = hive.OpenSubKey(sub);
                     if (root == null) continue;
                     var versions = root.GetSubKeyNames()
-                        .Where(Version.TryParse)
-                        .OrderByDescending(v => v)
+                        .Select(name => Version.TryParse(name, out var v) ? (name, ver: (Version?)v) : (name, ver: null))
+                        .Where(x => x.ver != null)
+                        .OrderByDescending(x => x.ver)
+                        .Select(x => x.name)
                         .ToList();
                     foreach (var ver in versions)
                     {
@@ -675,26 +676,6 @@ public partial class MainWindow : Window
         grid.Children.Add(l);
         grid.Children.Add(element);
         panel.Children.Add(grid);
-    }
-
-    private static void AddColorRow(GroupBox gb, string label, string hex)
-    {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal };
-        try
-        {
-            var color = (Color)ColorConverter.ConvertFromString(hex);
-            var swatch = new Border
-            {
-                Width = 14, Height = 14, CornerRadius = new CornerRadius(2),
-                Background = new SolidColorBrush(color),
-                BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 6, 0),
-            };
-            panel.Children.Add(swatch);
-        }
-        catch { /* 颜色解析失败只显示文本 */ }
-        panel.Children.Add(new TextBlock { Text = hex.ToUpperInvariant(), Foreground = WhiteBrush });
-        AddRow(gb, label, panel);
     }
 
     private TextBox MakeEditor(string value, string prop, string nodeId)

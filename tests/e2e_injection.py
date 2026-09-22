@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""QScope 端到端冒烟（不依赖 RepoPulse）：
+
+在临时目录生成一个最小 PyQt6 演示程序，完全模拟 Host 的注入方式启动它
+（PYTHONPATH + QSCOPE_* 环境变量），然后通过 stdin 发命令、读 stdout 通知、
+读 %TEMP% JSON，验证：
+  1) sitecustomize/bootstrap 自动注入、runtime 就绪；
+  2) 主窗口 + 运行中弹出的对话框都能自动入树（事件 + 对账）；
+  3) TREE / SET / PICK_ON / PICK_OFF / CLEAR / QUIT 命令链路；
+  4) SET 改文本后树快照里的属性确实变化。
+
+子进程使用 offscreen 平台插件，无需桌面交互，可在自动化环境运行。
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENT = os.path.join(ROOT, "agent")
+
+DEMO_APP = '''# -*- coding: utf-8 -*-
+import sys
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QPushButton, QLabel, QDialog, QVBoxLayout,
+)
+
+
+class DemoDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Demo Dialog")
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("对话框内容"))
+        lay.addWidget(QPushButton("对话框按钮"))
+
+
+class MainWin(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Demo Main")
+        btn = QPushButton("确定", self)
+        btn.setObjectName("okButton")
+        self.btn = btn
+        btn.move(20, 20)
+        self.resize(300, 200)
+
+
+app = QApplication(sys.argv)
+win = MainWin()
+win.show()
+QTimer.singleShot(1200, lambda: DemoDialog(win).show())
+app.exec()
+'''
+
+
+def fail(msg: str) -> None:
+    print("E2E FAIL:", msg)
+    sys.exit(1)
+
+
+def main() -> None:
+    workdir = tempfile.mkdtemp(prefix="qscope_e2e_")
+    app_path = os.path.join(workdir, "main.py")
+    with open(app_path, "w", encoding="utf-8") as f:
+        f.write(DEMO_APP)
+
+    session = "e2e" + str(os.getpid())
+    tree_file = os.path.join(tempfile.gettempdir(), f"QSCOPE_tree_{session}.json")
+    click_file = os.path.join(tempfile.gettempdir(), f"QSCOPE_click_{session}.json")
+    for p in (tree_file, click_file):
+        if os.path.exists(p):
+            os.remove(p)
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = AGENT + os.pathsep + env.get("PYTHONPATH", "")
+    env["QSCOPE_AGENT"] = "1"
+    env["QSCOPE_WORKDIR"] = workdir
+    env["QSCOPE_SESSION"] = session
+    env["PYTHONUTF8"] = "1"
+    env["QT_QPA_PLATFORM"] = "offscreen"
+
+    proc = subprocess.Popen(
+        [sys.executable, app_path],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=env, text=True, encoding="utf-8", errors="replace",
+        cwd=workdir,
+    )
+
+    notifications: list[str] = []
+    deadline = time.time() + 25
+
+    def read_until(predicate, timeout: float):
+        end = time.time() + timeout
+        while time.time() < end:
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    return None
+                time.sleep(0.05)
+                continue
+            line = line.strip()
+            if line:
+                notifications.append(line)
+                if predicate(line):
+                    return line
+        return None
+
+    try:
+        # 1) 就绪
+        if read_until(lambda s: s.startswith("QSCOPE=ready"), 15) is None:
+            fail(f"未收到 ready，输出：\n" + "\n".join(notifications[-20:]))
+        print("[e2e] runtime ready")
+
+        # 2) 等对话框弹出后的树（>=2 个窗口）
+        target = None
+
+        def tree_has_dialog(line: str) -> bool:
+            nonlocal target
+            if not line.startswith("QSCOPE=tree"):
+                return False
+            try:
+                with open(tree_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                return False
+            kinds = [w.get("windowKind") for w in data.get("windows", [])]
+            if "dialog" in kinds:
+                target = data
+                return True
+            return False
+
+        if read_until(tree_has_dialog, 15) is None:
+            fail("对话框出现后未抓到含 dialog 的树")
+        print(f"[e2e] 树已含对话框：窗口 {len(target['windows'])} 个，控件 {target['count']} 个")
+
+        # 3) 找主窗口里的 okButton，并验证源码定位（demo 文件在 workdir 内）
+        button = None
+
+        def find(node):
+            nonlocal button
+            if node.get("objectName") == "okButton":
+                button = node
+                return True
+            return any(find(c) for c in node.get("children", []))
+
+        any(find(w) for w in target["windows"])
+        if button is None:
+            fail("树中未找到 objectName=okButton")
+        if not button.get("srcPath", "").endswith("main.py:" + str(button.get("srcLine", ""))):
+            fail(f"按钮源码定位异常：{button.get('srcPath')!r}")
+        print(f"[e2e] 找到按钮，源码位置 {button['srcPath']}")
+
+        # 4) SET 改文本
+        before_ver = target["version"]
+        hexid = button["id"][1:]  # 去掉 q 前缀
+        proc.stdin.write(f"SET:{hexid}:text:已修改文本\n")
+        proc.stdin.flush()
+
+        updated = None
+
+        def tree_updated(line: str) -> bool:
+            nonlocal updated
+            if not line.startswith("QSCOPE=tree"):
+                return False
+            try:
+                with open(tree_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                return False
+            if data.get("version", 0) <= before_ver:
+                return False
+
+            def find_text(node):
+                if node.get("objectName") == "okButton":
+                    return node
+                for c in node.get("children", []):
+                    hit = find_text(c)
+                    if hit:
+                        return hit
+                return None
+
+            for w in data.get("windows", []):
+                hit = find_text(w)
+                if hit:
+                    updated = hit
+                    return True
+            return False
+
+        if read_until(tree_updated, 10) is None:
+            fail("SET 后未收到更新的树")
+        if updated.get("name") != "已修改文本":
+            fail(f"SET 未生效，按钮文本仍为 {updated.get('name')!r}")
+        print("[e2e] SET 文本生效：", updated["name"])
+
+        # click JSON 也应随 SET 回传
+        if not os.path.exists(click_file):
+            fail("SET 后未生成 click 快照")
+
+        # 5) 其余命令不报错
+        for cmd in ("TREE", "PICK_ON", "PICK_OFF", "CLEAR"):
+            proc.stdin.write(cmd + "\n")
+            proc.stdin.flush()
+            time.sleep(0.4)
+        if proc.poll() is not None:
+            fail(f"命令执行过程中目标进程意外退出 code={proc.returncode}")
+        print("[e2e] TREE/PICK_ON/PICK_OFF/CLEAR 正常")
+
+        # 6) QUIT 应让进程自行退出
+        proc.stdin.write("QUIT\n")
+        proc.stdin.flush()
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            fail("QUIT 后进程未退出")
+        if proc.returncode != 0:
+            fail(f"QUIT 退出码异常：{proc.returncode}")
+        print("[e2e] QUIT 正常退出，exit code = 0")
+
+        print("E2E_INJECTION PASS")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    main()
