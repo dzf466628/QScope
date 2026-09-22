@@ -6,6 +6,7 @@
     TREE                 立即重抓整棵树
     PICK_ON / PICK_OFF   拾取模式开关
     SELECT:<hexid>       按 id 选中控件（树 -> 画面联动）
+    SET:<hexid>:<p>:<v>  实时改属性（x/y/w/h/text/fontSize/bold/fg/bg/visible）
     CLEAR                清除高亮
     QUIT                 退出被测程序
   stdout 短通知（探针 -> Host）：
@@ -496,6 +497,8 @@ class ProbeRuntime:
     def set_pick(self, on: bool) -> None:
         from PyQt6.QtCore import Qt
 
+        if on == self.pick_mode:
+            return  # 幂等：避免重复 PICK_ON 导致覆盖光标栈不平衡
         self.pick_mode = on
         if on:
             self.app.setOverrideCursor(Qt.CursorShape.CrossCursor)
