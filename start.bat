@@ -1,4 +1,6 @@
 @echo off
+rem IMPORTANT: keep this file pure ASCII with CRLF line endings. Non-ASCII text
+rem saved as UTF-8 is misparsed by cmd.exe under the system OEM code page.
 setlocal
 cd /d "%~dp0"
 

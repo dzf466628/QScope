@@ -11,7 +11,14 @@
 
 ## 一、使用步骤
 
-1. 双击 `start.bat`（首次运行会自动编译 WPF 壳，之后秒开）。
+1. 双击 `start.bat`（启动前自动增量编译 WPF 壳，保证运行的永远是最新代码）。
+   - 参数：`start.bat --no-build` 跳过编译直接启动（秒开）；`start.bat --build` 强制重建。
+   - 环境要求：构建需 **.NET 8 SDK**，运行需 **.NET 8 Desktop Runtime**（SDK 已内含）。
+     缺失时脚本会提示：https://dotnet.microsoft.com/download/dotnet/8.0
+   - dotnet 探测顺序：PATH → Program Files → Program Files (x86) → `%LOCALAPPDATA%\Microsoft\dotnet`；
+     用户级安装（不写全局位置）也能识别，并会自动补 `DOTNET_ROOT`。
+   - 双击一闪而过/程序起不来时，在 cmd 中手动运行 `start.bat` 查看报错；
+     出现 `0x80008083` 或提示安装 runtime，即缺少 .NET 8 Desktop Runtime。
 2. 点【选择工程文件夹】，选 PyQt 工程根目录（含 `main.py`）。
    - 自动识别工程内 `.venv` / `venv` / `env` 虚拟环境；没有则按注册表、常见安装目录、
      py launcher、PATH 顺序探测全局 Python，也可点【更改】手选。
@@ -32,7 +39,7 @@
 ```
 QScope 启动子进程 python main.py
    环境变量：
-     PYTHONPATH  = <dudu>\agent      （追加，不覆盖）
+     PYTHONPATH  = <工程根>\agent    （追加，不覆盖）
      QSCOPE_AGENT=1
      QSCOPE_WORKDIR=<工程根>
      QSCOPE_SESSION=<随机会话>
@@ -43,7 +50,7 @@ Python 启动的 site 阶段自动 import agent\sitecustomize.py
         ▼
 monkey-patch QWidget.__init__   → 每个控件诞生时抓调用栈，记录源码 file:line
 monkey-patch QApplication.__init__ → App 就绪后挂载运行时：
-        ├─ app.installEventFilter（全局，捕获所有窗口 Show/Hide/Close/激活）
+        ├─ app.installEventFilter（全局，捕获所有窗口 Show/Hide/Close；激活态不入树）
         ├─ topLevelWidgets() 全量枚举 + 2 秒定时对账（双保险，防漏窗口）
         └─ stdin 命令线程（TREE / PICK_ON/OFF / SELECT / SET / CLEAR / QUIT）
 ```
@@ -80,7 +87,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时：
 
 ```
 QScope\
-├─ start.bat                       一键启动（首次自动编译）
+├─ start.bat                       一键启动（自动探测 dotnet、增量编译；--no-build/--build）
 ├─ README.md
 ├─ agent\                          注入到被测进程的 Python 探针（零依赖）
 │   ├─ sitecustomize.py            Python 启动自动加载入口
