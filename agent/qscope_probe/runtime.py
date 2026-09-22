@@ -415,6 +415,8 @@ class ProbeRuntime:
             if w is self.selected_widget:
                 self.highlight(w, "#FF3296", select=True)
             self.emit_click(w)
+            # SET 后立即刷新快照，宿主属性面板不会继续显示旧值。
+            self.dump("set")
         except Exception as e:
             self.log(f"SET {prop} error: {e!r}")
 
@@ -479,8 +481,21 @@ class ProbeRuntime:
 
     # ---------------- stdin 命令 ----------------
     def _stdin_loop(self) -> None:
-        for raw in __import__("sys").stdin:
-            line = raw.strip()
+        import locale
+        import sys
+
+        # 宿主明确以 UTF-8 写入；对旧版本宿主或系统代码页输入做降级处理，
+        # 避免一个坏字节直接杀掉整个命令线程。
+        stream = getattr(sys.stdin, "buffer", sys.stdin)
+        for raw in stream:
+            if isinstance(raw, bytes):
+                try:
+                    line = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    line = raw.decode(locale.getpreferredencoding(False), errors="replace")
+            else:
+                line = raw
+            line = line.strip()
             if line:
                 self._cmds.put(line)
 

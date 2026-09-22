@@ -86,6 +86,24 @@ def _plain_text(t: str) -> str:
     return t
 
 
+def _custom_painted_text(w) -> str:
+    """提取少数常见自绘控件的可读文本。
+
+    自绘 QWidget 没有 text()；QScope 不能解析 paintEvent 的像素，
+    但像 AppNameLabel 这类控件会把文本拆成字符串字段。
+    """
+    parts = []
+    for attr in ("_head", "_rest", "_tail"):
+        value = getattr(w, attr, None)
+        if not isinstance(value, str):
+            return ""
+        parts.append(value)
+    version = getattr(w, "_version", None)
+    if isinstance(version, str) and version:
+        parts.append(f" {version}")
+    return "".join(parts).strip()
+
+
 def widget_text(w) -> str:
     text = ""
     if hasattr(w, "text"):
@@ -95,6 +113,8 @@ def widget_text(w) -> str:
                 text = t
         except Exception:
             pass
+    if not text:
+        text = _custom_painted_text(w)
     if not text:
         text = _safe(lambda: w.toolTip(), "") or ""
     if not text and _safe(lambda: w.isWindow()):
