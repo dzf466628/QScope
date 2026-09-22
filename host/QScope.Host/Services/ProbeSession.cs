@@ -1,0 +1,250 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using QSCOPE.Host.Models;
+
+namespace QSCOPE.Host.Services;
+
+/// <summary>
+/// 探针会话：以「外挂」方式启动目标程序——不改目标一行源码，
+/// 仅通过 PYTHONPATH + sitecustomize 自动注入 agent 探针。
+/// </summary>
+public class ProbeSession
+{
+    private Process? _proc;
+    private string _session = "";
+    private string _workdir = "";
+
+    public bool IsRunning => _proc is { HasExited: false };
+    public string Session => _session;
+
+    public event Action<string>? OnLog;
+    public event Action<TreeSnapshot>? OnTree;
+    public event Action<UiNode>? OnClick;
+    public event Action<bool>? OnStateChanged;
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    /// <summary>从 exe 所在目录向上查找 agent\sitecustomize.py。</summary>
+    public static string? LocateAgentDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 7 && dir != null; i++, dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "agent", "sitecustomize.py");
+            if (File.Exists(candidate))
+                return Path.Combine(dir.FullName, "agent");
+        }
+        return null;
+    }
+
+    /// <summary>结束可能残留的、同一工程的目标进程（按命令行匹配，避免误杀其他 python）。</summary>
+    public void KillExisting(string workdir, string entry)
+    {
+        try
+        {
+            string wd = workdir.Replace("'", "''");
+            string entryName = Path.GetFileName(entry).Replace("'", "''");
+            string ps =
+                $"Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | " +
+                $"Where-Object {{ $_.CommandLine -like '*{wd}*' -and $_.CommandLine -like '*{entryName}*' }} | " +
+                $"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}";
+            var kill = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{ps}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            kill?.WaitForExit(8000);
+            Log("已清理同工程残留进程");
+        }
+        catch (Exception e)
+        {
+            Log($"清理残留进程失败（可忽略）：{e.Message}");
+        }
+    }
+
+    public bool Start(string agentDir, string pythonExe, string workdir, string entry)
+    {
+        if (IsRunning)
+        {
+            Log("目标程序已在运行，请先停止");
+            return false;
+        }
+
+        KillExisting(workdir, entry);
+
+        _workdir = workdir;
+        _session = "s" + Guid.NewGuid().ToString("N").Substring(0, 10);
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = pythonExe,
+            WorkingDirectory = workdir,
+            UseShellExecute = false,
+            CreateNoWindow = false, // 目标程序显示自己的原生窗口（外挂不嵌入）
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add(entry);
+
+        // ---- 注入核心：只动环境变量，不碰目标磁盘 ----
+        string existingPythonPath = Environment.GetEnvironmentVariable("PYTHONPATH") ?? "";
+        psi.EnvironmentVariables["PYTHONPATH"] =
+            string.IsNullOrEmpty(existingPythonPath)
+                ? agentDir
+                : agentDir + Path.PathSeparator + existingPythonPath;
+        psi.EnvironmentVariables["QSCOPE_AGENT"] = "1";
+        psi.EnvironmentVariables["QSCOPE_WORKDIR"] = workdir;
+        psi.EnvironmentVariables["QSCOPE_SESSION"] = _session;
+        psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+        psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+
+        try
+        {
+            _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            _proc.OutputDataReceived += (_, e) => { if (e.Data != null) HandleStdoutLine(e.Data); };
+            _proc.ErrorDataReceived += (_, e) => { if (e.Data != null) Log("[stderr] " + e.Data); };
+            _proc.Exited += (_, _) =>
+            {
+                OnStateChanged?.Invoke(false);
+                Log($"目标进程已退出（ExitCode={_proc.ExitCode}）");
+            };
+            if (!_proc.Start())
+            {
+                Log("进程启动失败");
+                return false;
+            }
+            _proc.BeginOutputReadLine();
+            _proc.BeginErrorReadLine();
+        }
+        catch (Exception e)
+        {
+            Log($"启动失败：{e.Message}");
+            return false;
+        }
+
+        Log($"已注入启动：{Path.GetFileName(pythonExe)} {Path.GetFileName(entry)}");
+        Log($"工程：{workdir}");
+        Log($"会话：{_session}");
+        OnStateChanged?.Invoke(true);
+        return true;
+    }
+
+    public void Stop()
+    {
+        if (_proc is { HasExited: false })
+        {
+            try { SendCommand("QUIT"); } catch { /* ignore */ }
+            Thread.Sleep(400);
+            try
+            {
+                if (!_proc.HasExited)
+                    _proc.Kill(entireProcessTree: true);
+            }
+            catch { /* ignore */ }
+        }
+    }
+
+    public void SendCommand(string cmd)
+    {
+        if (_proc is { HasExited: false })
+        {
+            _proc.StandardInput.WriteLine(cmd);
+            _proc.StandardInput.Flush();
+        }
+    }
+
+    private void HandleStdoutLine(string line)
+    {
+        if (line.StartsWith("QSCOPE="))
+        {
+            string body = line["QSCOPE=".Length..];
+            string head = body.Split(' ')[0];
+            switch (head)
+            {
+                case "ready":
+                    Log("探针已就绪（runtime attached）");
+                    break;
+                case "tree":
+                    LoadTree(body);
+                    break;
+                case "click":
+                    LoadClick();
+                    break;
+                case "log":
+                    Log("[probe] " + body[3..].TrimStart());
+                    break;
+                default:
+                    Log(line);
+                    break;
+            }
+        }
+        else if (line.StartsWith("[QSCOPE]"))
+        {
+            Log(line);
+        }
+        else
+        {
+            // 目标程序自己的输出，折叠显示
+            Log("[app] " + line);
+        }
+    }
+
+    private string TreeFile => Path.Combine(Path.GetTempPath(), $"QSCOPE_tree_{_session}.json");
+    private string ClickFile => Path.Combine(Path.GetTempPath(), $"QSCOPE_click_{_session}.json");
+
+    private void LoadTree(string signal)
+    {
+        try
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                try
+                {
+                    string json = File.ReadAllText(TreeFile, Encoding.UTF8);
+                    var snap = JsonSerializer.Deserialize<TreeSnapshot>(json, JsonOpts);
+                    if (snap != null)
+                    {
+                        OnTree?.Invoke(snap);
+                        return;
+                    }
+                }
+                catch (IOException)
+                {
+                    Thread.Sleep(30); // 探针正在原子写，等一下
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Log($"读取控件树失败：{e.Message}");
+        }
+    }
+
+    private void LoadClick()
+    {
+        try
+        {
+            string json = File.ReadAllText(ClickFile, Encoding.UTF8);
+            var node = JsonSerializer.Deserialize<UiNode>(json, JsonOpts);
+            if (node != null) OnClick?.Invoke(node);
+        }
+        catch (Exception e)
+        {
+            Log($"读取选中控件失败：{e.Message}");
+        }
+    }
+
+    private void Log(string msg) => OnLog?.Invoke(msg);
+}

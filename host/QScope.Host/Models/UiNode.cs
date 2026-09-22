@@ -1,0 +1,134 @@
+using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
+using System.Windows;
+
+namespace QSCOPE.Host.Models;
+
+public class UiNode
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("cls")] public string Cls { get; set; } = "";
+    [JsonPropertyName("role")] public string Role { get; set; } = "";
+    [JsonPropertyName("objectName")] public string ObjectName { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("richText")] public string? RichText { get; set; }
+
+    [JsonPropertyName("x")] public int X { get; set; }
+    [JsonPropertyName("y")] public int Y { get; set; }
+    [JsonPropertyName("w")] public int W { get; set; }
+    [JsonPropertyName("h")] public int H { get; set; }
+    [JsonPropertyName("screenX")] public int ScreenX { get; set; }
+    [JsonPropertyName("screenY")] public int ScreenY { get; set; }
+
+    [JsonPropertyName("visible")] public bool Visible { get; set; }
+    [JsonPropertyName("hidden")] public bool Hidden { get; set; }
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+    [JsonPropertyName("checked")] public bool? Checked { get; set; }
+    [JsonPropertyName("isWindow")] public bool IsWindow { get; set; }
+
+    [JsonPropertyName("windowKind")] public string? WindowKind { get; set; }
+    [JsonPropertyName("windowTitle")] public string? WindowTitle { get; set; }
+    [JsonPropertyName("modal")] public bool? Modal { get; set; }
+    [JsonPropertyName("hwnd")] public long? Hwnd { get; set; }
+    [JsonPropertyName("ownerWindowId")] public string? OwnerWindowId { get; set; }
+    [JsonPropertyName("ownerWindowTitle")] public string? OwnerWindowTitle { get; set; }
+    [JsonPropertyName("internal")] public bool? Internal { get; set; }
+
+    [JsonPropertyName("sizeHint")] public SizeInfo? SizeHint { get; set; }
+    [JsonPropertyName("sizePolicy")] public SizePolicyInfo? SizePolicy { get; set; }
+    [JsonPropertyName("font")] public FontInfo? Font { get; set; }
+    [JsonPropertyName("fg")] public string? Fg { get; set; }
+    [JsonPropertyName("bg")] public string? Bg { get; set; }
+    [JsonPropertyName("styleSheet")] public string? StyleSheet { get; set; }
+    [JsonPropertyName("layout")] public LayoutInfo? Layout { get; set; }
+
+    [JsonPropertyName("srcFile")] public string? SrcFile { get; set; }
+    [JsonPropertyName("srcPath")] public string? SrcPath { get; set; }
+    [JsonPropertyName("srcLine")] public int? SrcLine { get; set; }
+
+    [JsonPropertyName("childCount")] public int ChildCount { get; set; }
+    [JsonPropertyName("children")] public List<UiNode>? Children { get; set; }
+
+    // ---- UI 绑定用 ----
+    public ObservableCollection<UiNode> Kids { get; set; } = new();
+    public UiNode? Parent { get; set; }
+
+    [JsonIgnore] public Visibility UIVisible { get; set; } = Visibility.Visible;
+    [JsonIgnore] public bool IsExpanded { get; set; }
+    [JsonIgnore] public double Dimmed => Visible ? 1.0 : 0.45;
+
+    public string DisplayTitle
+    {
+        get
+        {
+            if (IsWindow)
+            {
+                string title = string.IsNullOrEmpty(WindowTitle) ? Cls : WindowTitle!;
+                return title;
+            }
+            string label = !string.IsNullOrEmpty(ObjectName) ? ObjectName!
+                : !string.IsNullOrEmpty(Name) ? Name! : "";
+            string display = string.IsNullOrEmpty(label) ? Cls : $"{Cls}  {label}";
+            // 长文本（富文本/长标题）截断，避免把树节点撑爆
+            if (display.Length > 60) display = display[..60] + "…";
+            return display;
+        }
+    }
+
+    public string KindGlyph => IsWindow ? WindowKind switch
+    {
+        "main" => "◉",
+        "dialog" => "◆",
+        "menu" => "≡",
+        "tooltip" => "💬",
+        _ => "▢",
+    } : "·";
+
+    public string StatusGlyph
+    {
+        get
+        {
+            if (IsWindow && Modal == true) return "模态";
+            if (!Visible) return "隐藏";
+            if (Enabled == false) return "禁用";
+            return "";
+        }
+    }
+}
+
+public class SizeInfo
+{
+    [JsonPropertyName("w")] public int W { get; set; }
+    [JsonPropertyName("h")] public int H { get; set; }
+}
+
+public class SizePolicyInfo
+{
+    [JsonPropertyName("h")] public string H { get; set; } = "";
+    [JsonPropertyName("v")] public string V { get; set; } = "";
+}
+
+public class FontInfo
+{
+    [JsonPropertyName("family")] public string Family { get; set; } = "";
+    [JsonPropertyName("size")] public int Size { get; set; }
+    [JsonPropertyName("bold")] public bool Bold { get; set; }
+}
+
+public class LayoutInfo
+{
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("margin")] public List<int>? Margin { get; set; }
+    [JsonPropertyName("spacing")] public int Spacing { get; set; }
+}
+
+public class TreeSnapshot
+{
+    [JsonPropertyName("version")] public int Version { get; set; }
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("capturedAt")] public string? CapturedAt { get; set; }
+    [JsonPropertyName("pid")] public int Pid { get; set; }
+    [JsonPropertyName("workdir")] public string? Workdir { get; set; }
+    [JsonPropertyName("windows")] public List<UiNode>? Windows { get; set; }
+    [JsonPropertyName("count")] public int Count { get; set; }
+}

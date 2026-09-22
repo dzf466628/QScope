@@ -1,0 +1,38 @@
+# RepoPulse 自动生成
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# 构建产物
+build/
+dist/
+out/
+target/
+*.spec
+
+# IDE / 编辑器
+.idea/
+.vscode/
+.vs/
+*.swp
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
