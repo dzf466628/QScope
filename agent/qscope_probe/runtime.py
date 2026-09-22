@@ -18,14 +18,13 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import queue
 import tempfile
 import threading
 import time
 
-from .serializer import build_windows, serialize, child_widgets
+from .serializer import build_windows, serialize, child_widgets, set_custom_text
 
 
 def _atomic_write(path: str, data: str) -> None:
@@ -33,62 +32,6 @@ def _atomic_write(path: str, data: str) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(data)
     os.replace(tmp, path)
-
-
-def _set_custom_painted_text(w, value: str) -> bool:
-    """更新采用 _head/_rest/_tail/_version 绘制文本的 QWidget。
-
-    这是对 AppNameLabel 一类控件的无侵入适配：保留首段和尾段的
-    原有长度，把中间内容放入 _rest，并重新计算固定宽度。
-    """
-    head = getattr(w, "_head", None)
-    rest = getattr(w, "_rest", None)
-    tail = getattr(w, "_tail", None)
-    version = getattr(w, "_version", None)
-    if not all(isinstance(x, str) for x in (head, rest, tail, version)):
-        return False
-
-    # 输入完整显示文本时，识别并保留版本号；没有版本号则清空它。
-    base = value.strip()
-    new_version = ""
-    if version and base.endswith(version):
-        base = base[: -len(version)].rstrip()
-        new_version = version
-    elif " " in base:
-        candidate, maybe_version = base.rsplit(" ", 1)
-        if maybe_version.lower().startswith("v"):
-            base, new_version = candidate, maybe_version
-
-    head_len = len(head)
-    tail_len = len(tail)
-    if len(base) < head_len + tail_len:
-        new_head, new_rest, new_tail = base, "", ""
-    else:
-        new_head = base[:head_len]
-        new_tail = base[-tail_len:] if tail_len else ""
-        end = len(base) - tail_len if tail_len else len(base)
-        new_rest = base[head_len:end]
-
-    w._head, w._rest, w._tail, w._version = (
-        new_head, new_rest, new_tail, new_version
-    )
-
-    # AppNameLabel 在构造时缓存了宽度；同步缓存，否则新文字会被裁剪。
-    fm_head = getattr(w, "_fm_head", None)
-    fm_base = getattr(w, "_fm_base", None)
-    fm_version = getattr(w, "_fm_version", None)
-    if fm_head is not None and fm_base is not None:
-        width = fm_head.horizontalAdvance(new_head) + fm_base.horizontalAdvance(new_rest + new_tail)
-        if new_version and fm_version is not None:
-            width += getattr(w, "VERSION_GAP", 0) + fm_version.horizontalAdvance(new_version)
-        w._width = width
-        if hasattr(w, "setFixedSize"):
-            w.setFixedSize(int(math.ceil(width)) + 2, w.height())
-    if hasattr(w, "updateGeometry"):
-        w.updateGeometry()
-    if hasattr(w, "update"):
-        w.update()
-    return True
 
 
 class _Overlay:
@@ -184,6 +127,8 @@ class ProbeRuntime:
         self._last_sig = ""
         self._cmds: "queue.Queue[str]" = queue.Queue()
         self._quitting = False
+        # 可见薄元素（宽/高 <=3px）缓存，随 dump 刷新；拾取热路径不再每次全树遍历
+        self._thin_cache: list = []
 
     # ---------------- 启动 ----------------
     def start(self) -> None:
@@ -197,10 +142,10 @@ class ProbeRuntime:
             def eventFilter(self, obj, event):
                 try:
                     t = event.type()
-                    # 窗口/控件结构变化 -> 防抖重抓
+                    # 结构/可见性变化 -> 防抖重抓。窗口激活/失活不改变树数据
+                    # （序列化结果中没有激活态字段），不再触发全量 dump。
                     if t in (QEvent_mod.Type.Show, QEvent_mod.Type.Hide,
-                             QEvent_mod.Type.Close, QEvent_mod.Type.WindowActivate,
-                             QEvent_mod.Type.WindowDeactivate):
+                             QEvent_mod.Type.Close):
                         if not rt._quitting:
                             rt._dirty = True
                         return False
@@ -316,6 +261,8 @@ class ProbeRuntime:
     def dump(self, reason: str = "") -> None:
         try:
             data = build_windows(self.records, exclude_ids=self._overlay_ids())
+            # 树已全量遍历，顺手刷新薄元素拾取缓存
+            self._thin_cache = self._collect_thin()
             self.tree_ver += 1
             payload = {
                 "agent": "QScope",
@@ -349,44 +296,63 @@ class ProbeRuntime:
             return w
         return self._pick_thin(global_pos)
 
+    def _collect_thin(self) -> list:
+        """收集所有可见薄元素（宽或高 <=3px），供拾取邻域吸附。
+
+        结构变化后随 dump 刷新一次，把 findChildren 全树遍历从「鼠标每次移动」
+        摊薄到「每次树 dump」，拾取热路径只遍历这个小集合。
+        """
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        thin: list = []
+        app = QApplication.instance()
+        if app is None:
+            return thin
+        for top in app.topLevelWidgets():
+            if getattr(top, "_QSCOPE_overlay", False):
+                continue
+            try:
+                kids = top.findChildren(QWidget)
+            except RuntimeError:
+                continue
+            for w in kids:
+                try:
+                    if getattr(w, "_QSCOPE_overlay", False):
+                        continue
+                    if not w.isVisible() or w.width() <= 0 or w.height() <= 0:
+                        continue
+                    if w.width() <= 3 or w.height() <= 3:
+                        thin.append(w)
+                except RuntimeError:
+                    continue
+        return thin
+
     def _pick_thin(self, global_pos):
         """薄元素（<=3px，如分隔线/边框）在 6px 邻域内优先命中。"""
-        from PyQt6.QtWidgets import QApplication, QWidget
         from PyQt6.QtCore import QRect
+
+        # 菜单/弹窗刚出现、dump 尚未跟上时，先刷新一次缓存避免漏拾
+        if self._dirty:
+            self._thin_cache = self._collect_thin()
 
         best_thin = None
         best_dist = 7
-        try:
-            app = QApplication.instance()
-            for top in app.topLevelWidgets():
-                if getattr(top, "_QSCOPE_overlay", False):
+        for w in self._thin_cache:
+            try:
+                if not w.isVisible() or w.width() <= 0 or w.height() <= 0:
                     continue
-                try:
-                    for w in top.findChildren(QWidget):
-                        try:
-                            if not w.isVisible() or getattr(w, "_QSCOPE_overlay", False):
-                                continue
-                            if w.width() <= 0 or w.height() <= 0:
-                                continue
-                            if w.width() > 3 and w.height() > 3:
-                                continue
-                            tl = w.mapToGlobal(w.rect().topLeft())
-                            r = QRect(tl.x(), tl.y(), w.width(), w.height())
-                            hit = r.adjusted(-6, -6, 6, 6).contains(global_pos)
-                            if not hit:
-                                continue
-                            dx = max(r.left() - global_pos.x(), 0, global_pos.x() - r.right())
-                            dy = max(r.top() - global_pos.y(), 0, global_pos.y() - r.bottom())
-                            d = max(dx, dy)
-                            if d < best_dist:
-                                best_dist = d
-                                best_thin = w
-                        except RuntimeError:
-                            continue
-                except RuntimeError:
+                tl = w.mapToGlobal(w.rect().topLeft())
+                r = QRect(tl.x(), tl.y(), w.width(), w.height())
+                if not r.adjusted(-6, -6, 6, 6).contains(global_pos):
                     continue
-        except Exception as e:
-            self.log(f"pick thin error: {e!r}")
+                dx = max(r.left() - global_pos.x(), 0, global_pos.x() - r.right())
+                dy = max(r.top() - global_pos.y(), 0, global_pos.y() - r.bottom())
+                d = max(dx, dy)
+                if d < best_dist:
+                    best_dist = d
+                    best_thin = w
+            except RuntimeError:
+                continue
         return best_thin
 
     def _overlay_for(self, _top=None):
@@ -500,7 +466,7 @@ class ProbeRuntime:
                 setter(value)
             elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
                 w.setWindowTitle(value)
-            elif not _set_custom_painted_text(w, value):
+            elif not set_custom_text(w, value):
                 raise ValueError(f"{type(w).__name__} has no editable text property")
         elif prop == "fontSize":
             f = QFont(w.font())

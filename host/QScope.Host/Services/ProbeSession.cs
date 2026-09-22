@@ -47,12 +47,14 @@ public class ProbeSession
     {
         try
         {
+            // PowerShell 单引号转义；用 .Contains 做字面子串匹配，
+            // 避免 -like 把工程路径中的 [ ] 等字符当作通配符
             string wd = workdir.Replace("'", "''");
             string entryName = Path.GetFileName(entry).Replace("'", "''");
             string ps =
-                $"Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | " +
-                $"Where-Object {{ $_.CommandLine -like '*{wd}*' -and $_.CommandLine -like '*{entryName}*' }} | " +
-                $"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}";
+                $"$procs = Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | " +
+                $"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{wd}') -and $_.CommandLine.Contains('{entryName}') }}; " +
+                $"if ($procs) {{ $procs | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Output $_.ProcessId }} }}";
             var kill = Process.Start(new ProcessStartInfo
             {
                 FileName = "powershell.exe",
@@ -62,8 +64,16 @@ public class ProbeSession
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             });
-            kill?.WaitForExit(8000);
-            Log("已清理同工程残留进程");
+            if (kill == null) return;
+            string output = kill.StandardOutput.ReadToEnd(); // 先读完再等退出，避免 stdout 缓冲阻塞
+            kill.WaitForExit(5000);
+            var pids = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => s.Length > 0)
+                .ToList();
+            Log(pids.Count > 0
+                ? $"已清理同工程残留进程（PID: {string.Join(", ", pids)}）"
+                : "无同工程残留进程");
         }
         catch (Exception e)
         {
@@ -144,16 +154,15 @@ public class ProbeSession
 
     public void Stop()
     {
-        if (_proc is { HasExited: false })
+        if (_proc is { HasExited: false } proc)
         {
             try { SendCommand("QUIT"); } catch { /* ignore */ }
-            Thread.Sleep(400);
-            try
+            // 探针收到 QUIT 会 app.quit + os._exit，给 1.5s 优雅退出而非固定空等
+            if (!proc.WaitForExit(1500))
             {
-                if (!_proc.HasExited)
-                    _proc.Kill(entireProcessTree: true);
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                proc.WaitForExit(2000);
             }
-            catch { /* ignore */ }
         }
     }
 

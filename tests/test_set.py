@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 import os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, r"C:\Users\Administrator\Desktop\QScope\agent")
+# agent 目录位于本文件上两级（tests/ -> 仓库根 -> agent/）
+_AGENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agent")
+sys.path.insert(0, _AGENT)
 from PyQt6.QtWidgets import QApplication, QLabel
 from qscope_probe.runtime import ProbeRuntime
 

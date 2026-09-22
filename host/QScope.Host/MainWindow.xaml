@@ -67,7 +67,10 @@
                                Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap"
                                Text="选择工程文件夹后点「启动并注入」。探针通过 PYTHONPATH 自动挂载，不改目标工程任何文件。"/>
                     <TreeView x:Name="Tree" SelectedItemChanged="Tree_SelectedItemChanged"
-                              BorderThickness="0" Margin="2">
+                              BorderThickness="0" Margin="2"
+                              VirtualizingStackPanel.IsVirtualizing="True"
+                              VirtualizingStackPanel.VirtualizationMode="Recycling"
+                              ScrollViewer.CanContentScroll="True">
                         <TreeView.ItemContainerStyle>
                             <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                 <Setter Property="Visibility" Value="{Binding UIVisible}"/>

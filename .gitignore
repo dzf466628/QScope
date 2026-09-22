@@ -22,6 +22,12 @@ out/
 target/
 *.spec
 
+# .NET 构建产物
+bin/
+obj/
+*.user
+*.suo
+
 # IDE / 编辑器
 .idea/
 .vscode/
