@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("QScope")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+13246532a74877c9a4fce86d8c5e0cdb278115a0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+dacdee620a16fbb77505a12b165f19d6e67c5aa1")]
 [assembly: System.Reflection.AssemblyProductAttribute("QScope")]
 [assembly: System.Reflection.AssemblyTitleAttribute("QScope")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

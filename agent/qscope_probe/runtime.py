@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import tempfile
@@ -32,6 +33,62 @@ def _atomic_write(path: str, data: str) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(data)
     os.replace(tmp, path)
+
+
+def _set_custom_painted_text(w, value: str) -> bool:
+    """更新采用 _head/_rest/_tail/_version 绘制文本的 QWidget。
+
+    这是对 AppNameLabel 一类控件的无侵入适配：保留首段和尾段的
+    原有长度，把中间内容放入 _rest，并重新计算固定宽度。
+    """
+    head = getattr(w, "_head", None)
+    rest = getattr(w, "_rest", None)
+    tail = getattr(w, "_tail", None)
+    version = getattr(w, "_version", None)
+    if not all(isinstance(x, str) for x in (head, rest, tail, version)):
+        return False
+
+    # 输入完整显示文本时，识别并保留版本号；没有版本号则清空它。
+    base = value.strip()
+    new_version = ""
+    if version and base.endswith(version):
+        base = base[: -len(version)].rstrip()
+        new_version = version
+    elif " " in base:
+        candidate, maybe_version = base.rsplit(" ", 1)
+        if maybe_version.lower().startswith("v"):
+            base, new_version = candidate, maybe_version
+
+    head_len = len(head)
+    tail_len = len(tail)
+    if len(base) < head_len + tail_len:
+        new_head, new_rest, new_tail = base, "", ""
+    else:
+        new_head = base[:head_len]
+        new_tail = base[-tail_len:] if tail_len else ""
+        end = len(base) - tail_len if tail_len else len(base)
+        new_rest = base[head_len:end]
+
+    w._head, w._rest, w._tail, w._version = (
+        new_head, new_rest, new_tail, new_version
+    )
+
+    # AppNameLabel 在构造时缓存了宽度；同步缓存，否则新文字会被裁剪。
+    fm_head = getattr(w, "_fm_head", None)
+    fm_base = getattr(w, "_fm_base", None)
+    fm_version = getattr(w, "_fm_version", None)
+    if fm_head is not None and fm_base is not None:
+        width = fm_head.horizontalAdvance(new_head) + fm_base.horizontalAdvance(new_rest + new_tail)
+        if new_version and fm_version is not None:
+            width += getattr(w, "VERSION_GAP", 0) + fm_version.horizontalAdvance(new_version)
+        w._width = width
+        if hasattr(w, "setFixedSize"):
+            w.setFixedSize(int(math.ceil(width)) + 2, w.height())
+    if hasattr(w, "updateGeometry"):
+        w.updateGeometry()
+    if hasattr(w, "update"):
+        w.update()
+    return True
 
 
 class _Overlay:
@@ -438,8 +495,13 @@ class ProbeRuntime:
                 r.setHeight(max(1, n))
             w.setGeometry(r)
         elif prop == "text":
-            if hasattr(w, "setText"):
-                w.setText(value)
+            setter = getattr(w, "setText", None)
+            if callable(setter):
+                setter(value)
+            elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
+                w.setWindowTitle(value)
+            elif not _set_custom_painted_text(w, value):
+                raise ValueError(f"{type(w).__name__} has no editable text property")
         elif prop == "fontSize":
             f = QFont(w.font())
             f.setPointSize(max(1, int(float(value))))
