@@ -3,7 +3,7 @@ import os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, r"C:\Users\Administrator\Desktop\QScope\agent")
 from PyQt6.QtWidgets import QApplication, QLabel
-from QSCOPE_probe import serializer
+from qscope_probe import serializer
 
 app = QApplication([])
 

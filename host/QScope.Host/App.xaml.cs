@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace QSCOPE.Host;
+namespace QScope.Host;
 
 public partial class App : Application
 {

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""QSCOPE 探针回归冒烟：启动真实 RepoPulse，自动弹出多个对话框，
+"""QScope 探针回归冒烟：启动真实 RepoPulse，自动弹出多个对话框，
 验证探针能否把「后续新出现的窗口」全部抓进树。
 
 用法（RepoPulse venv）：
@@ -13,7 +13,7 @@ import sys
 import traceback
 
 # 1) 装探针 hook（与 sitecustomize 注入完全同路径）
-from QSCOPE_probe.bootstrap import install
+from qscope_probe.bootstrap import install
 
 install()
 

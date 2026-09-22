@@ -5,10 +5,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
-using QSCOPE.Host.Models;
-using QSCOPE.Host.Services;
+using QScope.Host.Models;
+using QScope.Host.Services;
 
-namespace QSCOPE.Host;
+namespace QScope.Host;
 
 public partial class MainWindow : Window
 {
@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private string? _agentDir;
     private UiNode? _selected;
     private bool _syncingFromProbe;
+    private bool _rendering;
 
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
     private static readonly Brush AccentBrush = (Brush)Application.Current.FindResource("AccentBrush");
@@ -119,23 +120,23 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
         {
-            MessageBox.Show(this, "请先选择工程文件夹", "QSCOPE");
+            MessageBox.Show(this, "请先选择工程文件夹", "QScope");
             return;
         }
         if (string.IsNullOrEmpty(_pythonExe) || !File.Exists(_pythonExe))
         {
-            MessageBox.Show(this, "未找到可用的 python.exe，请点「更改」选择", "QSCOPE");
+            MessageBox.Show(this, "未找到可用的 python.exe，请点「更改」选择", "QScope");
             return;
         }
         if (string.IsNullOrEmpty(_agentDir))
         {
-            MessageBox.Show(this, "agent 探针目录缺失", "QSCOPE");
+            MessageBox.Show(this, "agent 探针目录缺失", "QScope");
             return;
         }
         string entryPath = Path.Combine(_workdir, _entry);
         if (!File.Exists(entryPath))
         {
-            if (MessageBox.Show(this, $"未找到入口 {_entry}，是否仍要启动？", "QSCOPE",
+            if (MessageBox.Show(this, $"未找到入口 {_entry}，是否仍要启动？", "QScope",
                     MessageBoxButton.OKCancel) != MessageBoxResult.OK)
                 return;
         }
@@ -349,6 +350,19 @@ public partial class MainWindow : Window
 
     private void RenderProps(UiNode n)
     {
+        _rendering = true;
+        try
+        {
+            RenderPropsCore(n);
+        }
+        finally
+        {
+            _rendering = false;
+        }
+    }
+
+    private void RenderPropsCore(UiNode n)
+    {
         PropsPanel.Children.Clear();
 
         if (n.IsWindow)
@@ -367,7 +381,11 @@ public partial class MainWindow : Window
         AddRow(idGroup, "类名", n.Cls);
         AddRow(idGroup, "角色", n.Role);
         AddRow(idGroup, "objectName", n.ObjectName);
-        AddRow(idGroup, "文本/标题", n.Name);
+        // 富文本 QLabel 改 text 会破坏 HTML，只读；普通控件文本可实时改
+        if (!string.IsNullOrWhiteSpace(n.RichText))
+            AddRow(idGroup, "文本/标题", n.Name);
+        else
+            AddRow(idGroup, "文本/标题", MakeEditor(n.Name ?? "", "text", n.Id));
         AddRow(idGroup, "运行时 id", n.Id);
         if (!string.IsNullOrWhiteSpace(n.RichText))
         {
@@ -385,9 +403,11 @@ public partial class MainWindow : Window
             AddRow(idGroup, "富文本 HTML", rtBox);
         }
 
-        var geo = NewGroup("几何");
-        AddRow(geo, "相对父位置", $"{n.X}, {n.Y}");
-        AddRow(geo, "尺寸", $"{n.W} × {n.H}");
+        var geo = NewGroup("几何（回车实时改）");
+        AddRow(geo, "X", MakeEditor(n.X.ToString(), "x", n.Id));
+        AddRow(geo, "Y", MakeEditor(n.Y.ToString(), "y", n.Id));
+        AddRow(geo, "宽度", MakeEditor(n.W.ToString(), "w", n.Id));
+        AddRow(geo, "高度", MakeEditor(n.H.ToString(), "h", n.Id));
         AddRow(geo, "屏幕位置", $"{n.ScreenX}, {n.ScreenY}");
         if (n.SizeHint != null) AddRow(geo, "sizeHint", $"{n.SizeHint.W} × {n.SizeHint.H}");
         if (n.SizePolicy != null) AddRow(geo, "sizePolicy", $"{n.SizePolicy.H} / {n.SizePolicy.V}");
@@ -398,11 +418,21 @@ public partial class MainWindow : Window
         if (n.Checked.HasValue) AddRow(state, "选中", n.Checked.Value ? "是" : "否");
         AddRow(state, "直接子控件", n.ChildCount.ToString());
 
-        var look = NewGroup("外观");
+        var look = NewGroup("外观（回车实时改）");
         if (n.Font != null)
-            AddRow(look, "字体", $"{n.Font.Family} {n.Font.Size}pt{(n.Font.Bold ? " 粗体" : "")}");
-        if (!string.IsNullOrEmpty(n.Fg)) AddColorRow(look, "前景", n.Fg!);
-        if (!string.IsNullOrEmpty(n.Bg)) AddColorRow(look, "背景", n.Bg!);
+        {
+            AddRow(look, "字体族", n.Font.Family);
+            var fRow = new StackPanel { Orientation = Orientation.Horizontal };
+            fRow.Children.Add(MakeEditor(n.Font.Size.ToString(), "fontSize", n.Id));
+            fRow.Children.Add(new TextBlock
+            {
+                Text = " pt", VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
+            });
+            AddRow(look, "字号", fRow);
+        }
+        if (!string.IsNullOrEmpty(n.Fg)) AddColorEditable(look, "前景", n.Fg!, "fg", n.Id);
+        if (!string.IsNullOrEmpty(n.Bg)) AddColorEditable(look, "背景", n.Bg!, "bg", n.Id);
 
         if (n.Layout != null)
         {
@@ -514,6 +544,54 @@ public partial class MainWindow : Window
         AddRow(gb, label, panel);
     }
 
+    private TextBox MakeEditor(string value, string prop, string nodeId)
+    {
+        var tb = new TextBox
+        {
+            Text = value ?? "",
+            Padding = new Thickness(4, 2, 4, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            AcceptsReturn = false,
+        };
+        void Commit()
+        {
+            if (_rendering) return;
+            string v = tb.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(v)) return;
+            _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
+        }
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
+        };
+        tb.LostFocus += (_, _) => Commit();
+        return tb;
+    }
+
+    private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        try
+        {
+            var color = (Color)ColorConverter.ConvertFromString(hex);
+            panel.Children.Add(new Border
+            {
+                Width = 14, Height = 14, CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(color),
+                BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 6, 0),
+            });
+        }
+        catch { /* 颜色解析失败只显示输入框 */ }
+        var tb = MakeEditor(hex.ToUpperInvariant(), prop, nodeId);
+        tb.Width = 110;
+        panel.Children.Add(tb);
+        AddRow(gb, label, panel);
+    }
+
     private static void OpenInVsCode(string srcPath)
     {
         try
@@ -530,7 +608,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            MessageBox.Show("未找到 VSCode（code 命令不可用），路径已复制到剪贴板", "QSCOPE");
+            MessageBox.Show("未找到 VSCode（code 命令不可用），路径已复制到剪贴板", "QScope");
             try { Clipboard.SetText(srcPath); } catch { /* ignore */ }
         }
     }

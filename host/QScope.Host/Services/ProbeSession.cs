@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using QSCOPE.Host.Models;
+using QScope.Host.Models;
 
-namespace QSCOPE.Host.Services;
+namespace QScope.Host.Services;
 
 /// <summary>
-/// 探针会话：以「外挂」方式启动目标程序——不改目标一行源码，
+/// 探针会话：以独立方式启动目标程序——不改目标一行源码，
 /// 仅通过 PYTHONPATH + sitecustomize 自动注入 agent 探针。
 /// </summary>
 public class ProbeSession
@@ -89,7 +89,7 @@ public class ProbeSession
             FileName = pythonExe,
             WorkingDirectory = workdir,
             UseShellExecute = false,
-            CreateNoWindow = false, // 目标程序显示自己的原生窗口（外挂不嵌入）
+            CreateNoWindow = false, // 目标程序显示自己的原生窗口（不嵌入目标窗口）
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -190,7 +190,7 @@ public class ProbeSession
                     break;
             }
         }
-        else if (line.StartsWith("[QSCOPE]"))
+        else if (line.StartsWith("[QScope]"))
         {
             Log(line);
         }

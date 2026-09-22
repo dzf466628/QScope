@@ -2,14 +2,14 @@
 cd /d "%~dp0"
 
 set "DOTNET=C:\Program Files\dotnet\dotnet.exe"
-set "EXE=host\QSCOPE.Host\bin\Debug\net8.0-windows\QSCOPE.exe"
+set "EXE=host\QScope.Host\bin\Debug\net8.0-windows\QScope.exe"
 
 if not exist "%EXE%" (
-    echo [QSCOPE] First run - building WPF host...
-    "%DOTNET%" build "host\QSCOPE.Host\QSCOPE.Host.csproj" -c Debug
+    echo [QScope] First run - building WPF host...
+    "%DOTNET%" build "host\QScope.Host\QScope.Host.csproj" -c Debug
     if errorlevel 1 (
         echo.
-        echo [QSCOPE] Build failed. Send the errors above to Doubao.
+        echo [QScope] Build failed. Send the errors above to Doubao.
         pause
         exit /b 1
     )

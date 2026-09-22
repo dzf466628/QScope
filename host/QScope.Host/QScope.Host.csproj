@@ -7,8 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <RootNamespace>QSCOPE.Host</RootNamespace>
-    <AssemblyName>QSCOPE</AssemblyName>
+    <RootNamespace>QScope.Host</RootNamespace>
+    <AssemblyName>QScope</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 

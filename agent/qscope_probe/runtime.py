@@ -261,7 +261,7 @@ class ProbeRuntime:
             data = build_windows(self.records, exclude_ids=self._overlay_ids())
             self.tree_ver += 1
             payload = {
-                "agent": "QSCOPE",
+                "agent": "QScope",
                 "version": self.tree_ver,
                 "reason": reason,
                 "capturedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -362,39 +362,106 @@ class ProbeRuntime:
         except Exception as e:
             self.log(f"emit click error: {e!r}")
 
-    def select_by_id(self, hexid: str) -> bool:
+    def find_widget(self, hexid: str):
+        """按 hex id 找活的控件（含顶层窗口自身），找不到返回 None。"""
         from PyQt6.QtWidgets import QApplication, QWidget
 
         try:
             target = int(hexid, 16)
         except ValueError:
-            return False
+            return None
         app = QApplication.instance()
         for top in app.topLevelWidgets():
-            # 顶层窗口自身也要参与匹配（findChildren 不含自身）
-            if id(top) == target:
-                w = top
-            else:
-                w = None
-                try:
-                    for cand in top.findChildren(QWidget):
-                        if id(cand) == target:
-                            w = cand
-                            break
-                except RuntimeError:
-                    continue
-            if w is None:
+            if getattr(top, "_QSCOPE_overlay", False):
                 continue
+            if id(top) == target:
+                return top
             try:
-                self.selected_widget = w
-                self.highlight(w, "#FF3296", select=True)
-                self.emit_click(w)
-                top.raise_()
-                top.activateWindow()
+                for cand in top.findChildren(QWidget):
+                    if id(cand) == target:
+                        return cand
             except RuntimeError:
                 continue
-            return True
-        return False
+        return None
+
+    def select_by_id(self, hexid: str) -> bool:
+        w = self.find_widget(hexid)
+        if w is None:
+            return False
+        try:
+            self.selected_widget = w
+            self.highlight(w, "#FF3296", select=True)
+            self.emit_click(w)
+            w.window().raise_()
+            w.window().activateWindow()
+        except RuntimeError:
+            return False
+        return True
+
+    # ---------------- 实时改属性 ----------------
+    def handle_set(self, payload: str) -> None:
+        """格式 SET:<hexid>:<prop>:<value>，value 内可含冒号。"""
+        parts = payload.split(":", 2)
+        if len(parts) != 3:
+            self.log(f"bad SET: {payload!r}")
+            return
+        hexid, prop, value = parts[0], parts[1], parts[2]
+        w = self.find_widget(hexid)
+        if w is None:
+            self.log(f"SET widget not found: {hexid}")
+            return
+        try:
+            self.apply_set(w, prop, value)
+            if w is self.selected_widget:
+                self.highlight(w, "#FF3296", select=True)
+            self.emit_click(w)
+        except Exception as e:
+            self.log(f"SET {prop} error: {e!r}")
+
+    def apply_set(self, w, prop: str, value: str) -> None:
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtGui import QPalette, QColor, QFont
+
+        if prop in ("x", "y", "w", "h"):
+            g = w.geometry()
+            r = QRect(g)
+            n = int(float(value))
+            if prop == "x":
+                r.setX(n)
+            elif prop == "y":
+                r.setY(n)
+            elif prop == "w":
+                r.setWidth(max(1, n))
+            elif prop == "h":
+                r.setHeight(max(1, n))
+            w.setGeometry(r)
+        elif prop == "text":
+            if hasattr(w, "setText"):
+                w.setText(value)
+        elif prop == "fontSize":
+            f = QFont(w.font())
+            f.setPointSize(max(1, int(float(value))))
+            w.setFont(f)
+        elif prop == "bold":
+            f = QFont(w.font())
+            f.setBold(value in ("1", "true", "True", "on"))
+            w.setFont(f)
+        elif prop == "fg":
+            pal = w.palette()
+            pal.setColor(QPalette.ColorRole.WindowText, QColor(value))
+            pal.setColor(QPalette.ColorRole.Text, QColor(value))
+            pal.setColor(QPalette.ColorRole.ButtonText, QColor(value))
+            w.setPalette(pal)
+        elif prop == "bg":
+            pal = w.palette()
+            pal.setColor(QPalette.ColorRole.Window, QColor(value))
+            pal.setColor(QPalette.ColorRole.Base, QColor(value))
+            w.setAutoFillBackground(True)
+            w.setPalette(pal)
+        elif prop == "visible":
+            w.setVisible(value in ("1", "true", "True", "on"))
+        else:
+            self.log(f"unknown prop: {prop}")
 
     def set_pick(self, on: bool) -> None:
         from PyQt6.QtCore import Qt
@@ -434,6 +501,8 @@ class ProbeRuntime:
                     self.set_pick(False)
                 elif line.startswith("SELECT:"):
                     self.select_by_id(line[7:].strip())
+                elif line.startswith("SET:"):
+                    self.handle_set(line[4:].strip())
                 elif line == "CLEAR":
                     self.clear_highlights()
                 elif line == "QUIT":

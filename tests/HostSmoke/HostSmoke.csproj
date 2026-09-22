@@ -10,9 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 直接链接外挂的真实源码，测的就是交付代码 -->
-    <Compile Include="..\..\host\QSCOPE.Host\Services\ProbeSession.cs" Link="ProbeSession.cs" />
-    <Compile Include="..\..\host\QSCOPE.Host\Models\UiNode.cs" Link="UiNode.cs" />
+    <!-- 直接链接主程序的真实源码，测的就是交付代码 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ProbeSession.cs" Link="ProbeSession.cs" />
+    <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
   </ItemGroup>
 
 </Project>

@@ -1,8 +1,8 @@
 using System.IO;
-using QSCOPE.Host.Models;
-using QSCOPE.Host.Services;
+using QScope.Host.Models;
+using QScope.Host.Services;
 
-// 端到端冒烟：直接引用外挂真实的 ProbeSession / UiNode 代码，
+// 端到端冒烟：直接引用主程序真实的 ProbeSession / UiNode 代码，
 // 启动 RepoPulse（注入探针），收树、发 TREE / SELECT / PICK 命令，验证整条链路。
 string root = args.Length > 0
     ? args[0]

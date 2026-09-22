@@ -1,6 +1,6 @@
-# QSCOPE · PyQt UI 外挂探测器
+# QScope · PyQt UI 探测器
 
-把 AI 写的 PyQt6 桌面程序**正常启动、独立运行**，外挂在旁边实时列出它的
+把 AI 写的 PyQt6 桌面程序**正常启动、独立运行**，在一旁实时列出它的
 **所有窗口、所有 UI 元素**；点树或开拾取即可定位控件、看属性、跳到源码行。
 
 - 壳：WPF / C# / .NET 8（深色主题，玫红主色）
@@ -15,21 +15,21 @@
 2. 点【选择工程文件夹】，选 PyQt 工程根目录（含 `main.py`）。
    - 自动识别工程内 `.venv\Scripts\python.exe`；没有则回退全局 Python，也可点【更改】手选。
 3. 点【启动并注入】。
-   - 外挂会先结束同工程残留进程，再以**环境变量注入**方式启动目标程序，目标程序原生窗口照常出现。
+   - 工具会先结束同工程残留进程，再以**环境变量注入**方式启动目标程序，目标程序原生窗口照常出现。
 4. 左侧树立即出现「主窗口 / 对话框 / 悬浮窗 / 菜单」等全部顶层窗口及其完整控件层级。
 5. 在目标程序里正常操作：打开设置、添加项目、右键菜单……**新窗口一出现就自动进树**。
 6. 两种定位方式：
    - 点左侧树节点 → 右侧看全部属性，目标窗口上画红框，并可【在 VSCode 中打开】源码行；
    - 点顶部【拾取控件】→ 到目标窗口点任意控件（点击被拦截，不触发业务）→ 自动选中树节点。
 7. 顶部搜索框可按 objectName / 类名 / 文本过滤；勾选【显示 Qt 内部窗口】可看 Qt 自建的隐藏顶层窗口。
-8. 【停止】结束目标程序；关闭外挂窗口也会自动收尾。
+8. 【停止】结束目标程序；关闭工具窗口也会自动收尾。
 
 ---
 
 ## 二、零侵入原理（不改被测工程一个字）
 
 ```
-QSCOPE 启动子进程 python main.py
+QScope 启动子进程 python main.py
    环境变量：
      PYTHONPATH  = <dudu>\agent      （追加，不覆盖）
      QSCOPE_AGENT=1
@@ -80,11 +80,11 @@ dudu\
 ├─ README.md
 ├─ agent\                          注入到被测进程的 Python 探针（零依赖）
 │   ├─ sitecustomize.py            Python 启动自动加载入口
-│   └─ QSCOPE_probe\
+│   └─ qscope_probe\
 │       ├─ bootstrap.py            QWidget/QApplication 补丁 + 源码抓栈
 │       ├─ runtime.py              多窗口发现 / 拾取 / stdin 命令 / overlay
 │       └─ serializer.py           控件树序列化
-├─ host\QSCOPE.Host\              WPF 外挂壳（.NET 8）
+├─ host\QScope.Host\              WPF 主壳（.NET 8）
 │   ├─ MainWindow.xaml(.cs)        工具栏/控件树/属性面板/日志
 │   ├─ Models\UiNode.cs            树节点模型
 │   └─ Services\ProbeSession.cs    进程注入、协议解析、JSON 读写
@@ -104,4 +104,4 @@ dudu\
 
 - 运行时改属性实时预览、一键回写源码（diff 确认）
 - 右键菜单 / Tooltip 弹出瞬间的快照保留
-- 进程已在运行时的附加模式（当前为外挂负责启动）
+- 进程已在运行时的附加模式（当前为工具负责启动）

@@ -27,7 +27,7 @@ def install() -> None:
     try:
         from PyQt6.QtWidgets import QApplication, QWidget
     except Exception as e:  # 目标不是 PyQt 程序或 PyQt6 缺失
-        print(f"[QSCOPE] PyQt6 not available, probe disabled: {e!r}", flush=True)
+        print(f"[QScope] PyQt6 not available, probe disabled: {e!r}", flush=True)
         return
 
     workdirs = _workdirs()
@@ -72,10 +72,10 @@ def install() -> None:
             rt.start()
             # 挂到 app 上防 GC，同时方便外部调试
             app_self._QSCOPE_runtime = rt  # type: ignore[attr-defined]
-            print("[QSCOPE] runtime attached", flush=True)
+            print("[QScope] runtime attached", flush=True)
         except Exception as e:
-            print(f"[QSCOPE] runtime start failed: {e!r}", flush=True)
+            print(f"[QScope] runtime start failed: {e!r}", flush=True)
             traceback.print_exc()
 
     QApplication.__init__ = patched_app_init  # type: ignore[assignment]
-    print(f"[QSCOPE] hooks installed (workdirs={workdirs})", flush=True)
+    print(f"[QScope] hooks installed (workdirs={workdirs})", flush=True)

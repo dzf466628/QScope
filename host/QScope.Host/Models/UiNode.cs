@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using System.Windows;
 
-namespace QSCOPE.Host.Models;
+namespace QScope.Host.Models;
 
 public class UiNode
 {

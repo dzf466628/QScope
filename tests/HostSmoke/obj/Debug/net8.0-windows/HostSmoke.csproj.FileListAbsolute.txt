@@ -1,0 +1,14 @@
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.deps.json
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.runtimeconfig.json
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.dll
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.pdb
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.AssemblyInfoInputs.cache
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.AssemblyInfo.cs
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.csproj.CoreCompileInputs.cache
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.dll
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\refint\HostSmoke.dll
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.pdb
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\HostSmoke.genruntimeconfig.cache
+C:\Users\Administrator\Desktop\QScope\tests\HostSmoke\obj\Debug\net8.0-windows\ref\HostSmoke.dll
