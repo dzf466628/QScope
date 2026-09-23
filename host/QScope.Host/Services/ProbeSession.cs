@@ -22,6 +22,7 @@ public class ProbeSession
     public event Action<string>? OnLog;
     public event Action<TreeSnapshot>? OnTree;
     public event Action<UiNode>? OnClick;
+    public event Action<SourcePatch>? OnPatch;
     public event Action<bool>? OnStateChanged;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -192,6 +193,9 @@ public class ProbeSession
                 case "click":
                     LoadClick();
                     break;
+                case "patch":
+                    LoadPatch();
+                    break;
                 case "log":
                     Log("[probe] " + body[3..].TrimStart());
                     break;
@@ -213,6 +217,7 @@ public class ProbeSession
 
     private string TreeFile => Path.Combine(Path.GetTempPath(), $"QSCOPE_tree_{_session}.json");
     private string ClickFile => Path.Combine(Path.GetTempPath(), $"QSCOPE_click_{_session}.json");
+    private string PatchFile => Path.Combine(Path.GetTempPath(), $"QSCOPE_patch_{_session}.json");
 
     private void LoadTree(string signal)
     {
@@ -253,6 +258,31 @@ public class ProbeSession
         catch (Exception e)
         {
             Log($"读取选中控件失败：{e.Message}");
+        }
+    }
+
+    private void LoadPatch()
+    {
+        try
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                try
+                {
+                    string json = File.ReadAllText(PatchFile, Encoding.UTF8);
+                    var patch = JsonSerializer.Deserialize<SourcePatch>(json, JsonOpts);
+                    if (patch != null)
+                    {
+                        OnPatch?.Invoke(patch);
+                        return;
+                    }
+                }
+                catch (IOException) { Thread.Sleep(30); }
+            }
+        }
+        catch (Exception e)
+        {
+            Log($"读取源码补丁失败：{e.Message}");
         }
     }
 

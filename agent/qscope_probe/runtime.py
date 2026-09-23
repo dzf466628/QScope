@@ -116,6 +116,8 @@ class ProbeRuntime:
         tmp = tempfile.gettempdir()
         self.tree_file = os.path.join(tmp, f"QSCOPE_tree_{self.sid}.json")
         self.click_file = os.path.join(tmp, f"QSCOPE_click_{self.sid}.json")
+        self.patch_file = os.path.join(tmp, f"QSCOPE_patch_{self.sid}.json")
+        self._pending_patch: dict | None = None
 
         self.pick_mode = False
         self.hover_widget = None
@@ -422,6 +424,53 @@ class ProbeRuntime:
             return False
         return True
 
+    # ---------------- 源码回写 ----------------
+    def handle_patch(self, hexid: str) -> None:
+        """计算把当前属性写回源码的补丁，写补丁 JSON 并通知宿主预览。"""
+        from . import source_patch
+
+        w = self.find_widget(hexid)
+        if w is None:
+            self.log(f"PATCH widget not found: {hexid}")
+            return
+        src = self.records.get(w)
+        if not src or not src[0]:
+            self.log("PATCH: 该控件无源码创建位置")
+            payload = {"id": f"q{hexid}", "file": "", "widget": "",
+                       "edits": [], "skipped": ["该控件无源码创建位置（Qt 内部创建）"]}
+            _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
+            print(f"QSCOPE=patch id=q{hexid}", flush=True)
+            return
+        try:
+            from .serializer import widget_text, _is_in_layout
+
+            g = w.geometry()
+            current = {
+                "text": widget_text(w),
+                "x": g.x(), "y": g.y(), "w": g.width(), "h": g.height(),
+                "inLayout": bool(_is_in_layout(w)),
+            }
+            patch = source_patch.build_patch(w, src[0], src[1], current)
+            self._pending_patch = patch
+            # 内部字段不写给宿主
+            payload = {k: v for k, v in patch.items() if not k.startswith("_")}
+            _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
+            self.log(f"patch proposed: {len(patch['edits'])} edits")
+            print(f"QSCOPE=patch id=q{hexid}", flush=True)
+        except Exception as e:
+            self.log(f"PATCH error: {e!r}")
+
+    def handle_apply_patch(self) -> None:
+        if self._pending_patch is None:
+            self.log("APPLY: 无待应用补丁，请先 PATCH")
+            return
+        from . import source_patch
+
+        ok, msg = source_patch.apply_patch(self._pending_patch)
+        self.log(msg)
+        if ok:
+            self._pending_patch = None
+
     # ---------------- 实时改属性 ----------------
     def handle_set(self, payload: str) -> None:
         """格式 SET:<hexid>:<prop>:<value>，value 内可含冒号。"""
@@ -549,6 +598,10 @@ class ProbeRuntime:
                     self.select_by_id(line[7:].strip())
                 elif line.startswith("SET:"):
                     self.handle_set(line[4:].strip())
+                elif line.startswith("PATCH:"):
+                    self.handle_patch(line[6:].strip())
+                elif line == "APPLY":
+                    self.handle_apply_patch()
                 elif line == "CLEAR":
                     self.clear_highlights()
                 elif line == "QUIT":

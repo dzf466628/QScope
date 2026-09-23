@@ -133,3 +133,20 @@ public class TreeSnapshot
     [JsonPropertyName("windows")] public List<UiNode>? Windows { get; set; }
     [JsonPropertyName("count")] public int Count { get; set; }
 }
+
+public class PatchEdit
+{
+    [JsonPropertyName("line")] public int Line { get; set; }
+    [JsonPropertyName("old")] public string Old { get; set; } = "";
+    [JsonPropertyName("new")] public string New { get; set; } = "";
+    [JsonPropertyName("note")] public string Note { get; set; } = "";
+}
+
+public class SourcePatch
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("file")] public string File { get; set; } = "";
+    [JsonPropertyName("widget")] public string Widget { get; set; } = "";
+    [JsonPropertyName("edits")] public List<PatchEdit>? Edits { get; set; }
+    [JsonPropertyName("skipped")] public List<string>? Skipped { get; set; }
+}

@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         _session.OnLog += msg => Dispatcher.Invoke(() => AppendLog(msg));
         _session.OnTree += snap => Dispatcher.Invoke(() => RenderTree(snap));
         _session.OnClick += node => Dispatcher.Invoke(() => SelectFromProbe(node));
+        _session.OnPatch += patch => Dispatcher.Invoke(() => ShowPatchDialog(patch));
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
 
         if (_agentDir == null)
@@ -670,6 +671,19 @@ public partial class MainWindow : Window
             btnCode.Click += (_, _) => OpenInVsCode(srcPath);
             var btnCopy = new Button { Content = "复制路径", Style = (Style)FindResource("Btn"), Margin = new Thickness(0, 4, 0, 0) };
             btnCopy.Click += (_, _) => Clipboard.SetText(srcPath);
+            var btnWrite = new Button
+            {
+                Content = "写入源码改动", Style = (Style)FindResource("AccentBtn"),
+                Margin = new Thickness(0, 4, 8, 0),
+            };
+            string hexId = n.Id[1..];
+            btnWrite.Click += (_, _) =>
+            {
+                btnWrite.IsEnabled = false;
+                AppendLog("正在生成源码补丁…");
+                _session.SendCommand($"PATCH:{hexId}");
+            };
+            btnPanel.Children.Add(btnWrite);
             btnPanel.Children.Add(btnCode);
             btnPanel.Children.Add(btnCopy);
             AddRow(src, "", btnPanel);
@@ -777,6 +791,125 @@ public partial class MainWindow : Window
         panel.Children.Add(tb);
         AddRow(gb, label, panel);
     }
+
+    // ---------------- 源码回写预览 ----------------
+
+    private void ShowPatchDialog(SourcePatch patch)
+    {
+        var bg = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F));
+        var panel = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2C));
+        var border = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F));
+        var red = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x9E));
+        var green = new SolidColorBrush(Color.FromRgb(0x6B, 0xE8, 0x9E));
+        var yellow = new SolidColorBrush(Color.FromRgb(0xFF, 0xB0, 0x20));
+
+        var win = new Window
+        {
+            Title = "源码回写预览",
+            Width = 760,
+            Height = 520,
+            Background = bg,
+            Foreground = WhiteBrush,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            FontFamily = new FontFamily("Microsoft YaHei UI"),
+        };
+
+        var root = new DockPanel { Margin = new Thickness(12) };
+
+        // 底部按钮
+        var btnBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 10, 0, 0),
+        };
+        var btnApply = new Button
+        {
+            Content = patch.Edits is { Count: > 0 } ? $"保存修改（{patch.Edits!.Count} 处）" : "没有可写入的修改",
+            Style = (Style)FindResource("AccentBtn"),
+            IsEnabled = patch.Edits is { Count: > 0 },
+        };
+        var btnCancel = new Button { Content = "取消", Style = (Style)FindResource("Btn"), Margin = new Thickness(6, 0, 0, 0) };
+        btnBar.Children.Add(btnApply);
+        btnBar.Children.Add(btnCancel);
+        DockPanel.SetDock(btnBar, Dock.Bottom);
+        root.Children.Add(btnBar);
+
+        // 内容
+        var body = new StackPanel();
+        body.Children.Add(new TextBlock
+        {
+            Text = patch.File,
+            Foreground = DimBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+
+        if (patch.Edits is { Count: > 0 })
+        {
+            foreach (var e in patch.Edits!)
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = $"第 {e.Line} 行 · {e.Note}",
+                    Foreground = AccentLightBrush(),
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 6, 0, 2),
+                });
+                body.Children.Add(new TextBlock
+                {
+                    Text = "- " + e.Old,
+                    Foreground = red,
+                    FontFamily = new FontFamily("Cascadia Mono,Consolas"),
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                body.Children.Add(new TextBlock
+                {
+                    Text = "+ " + e.New,
+                    Foreground = green,
+                    FontFamily = new FontFamily("Cascadia Mono,Consolas"),
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 4),
+                });
+            }
+        }
+        else
+        {
+            body.Children.Add(new TextBlock { Text = "没有可自动回写的改动。", Foreground = YellowBrushRef() });
+        }
+
+        if (patch.Skipped is { Count: > 0 })
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = "以下属性无法自动回写：",
+                Foreground = YellowBrushRef(),
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 10, 0, 2),
+            });
+            foreach (var s in patch.Skipped!)
+                body.Children.Add(new TextBlock { Text = "· " + s, Foreground = YellowBrushRef(), TextWrapping = TextWrapping.Wrap });
+        }
+
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
+        root.Children.Add(scroll);
+        win.Content = root;
+
+        btnApply.Click += (_, _) =>
+        {
+            _session.SendCommand("APPLY");
+            AppendLog("已请求写入源码");
+            win.Close();
+        };
+        btnCancel.Click += (_, _) => win.Close();
+        win.ShowDialog();
+    }
+
+    private Brush AccentLightBrush() => (Brush)Application.Current.FindResource("AccentLightBrush");
+    private Brush YellowBrushRef() => (Brush)Application.Current.FindResource("WarnBrush");
 
     /// <summary>定位 VSCode：PATH 中的 code 命令优先，其次常见安装目录的 Code.exe。</summary>
     private static string? ResolveVsCode()
