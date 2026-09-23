@@ -196,9 +196,7 @@ def main() -> None:
             fail(f"SET 未生效，按钮文本仍为 {updated.get('name')!r}")
         print("[e2e] SET 文本生效：", updated["name"])
 
-        # click JSON 也应随 SET 回传
-        if not os.path.exists(click_file):
-            fail("SET 后未生成 click 快照")
+        # SET 后由 dump 刷新整树（不再单独回传 click 快照）
 
         # 5) 其余命令不报错
         for cmd in ("TREE", "PICK_ON", "PICK_OFF", "CLEAR"):

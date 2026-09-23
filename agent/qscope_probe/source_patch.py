@@ -1,13 +1,22 @@
 # -*- coding: utf-8 -*-
 """源码回写：把运行时改到的属性，映射回创建该控件的源码行。
 
-策略（只做"定位已有语句、替换其字面量"，不新增语句、不动缩进）：
-  - text：构造调用里的字符串字面量；否则找就近的 setText("...")
-  - 几何：就近的 move(x,y) / resize(w,h) / setGeometry(x,y,w,h) 实参
+能改什么（按属性）：
+  - text：构造调用里的字符串字面量；否则找就近的 setText("...")。
+          支持多行隐式拼接字符串（如自绘 Logo 的 HTML）整块替换成单行。
+  - 几何（绝对定位控件）：就近 move(x,y) / resize(w,h) / setGeometry(...) 实参。
+          受布局管理的控件几何由布局分配，跳过。
+  - 颜色 / 字号 / 加粗：改已有 setStyleSheet 的 CSS；源码没有就新增一行
+          widget.setStyleSheet("...")（首次会保留原始 QSS）。
+  - 布局：通过源码里「布局变量.addWidget(控件, ...)」反推控件所属布局，
+          改其 setContentsMargins / setSpacing / addWidget 的 stretch 参数；
+          源码没写这些调用时，在 addWidget 行前补行。
 
-注意：Python ast 的 col_offset/end_col_offset 是 UTF-8 字节偏移，
-非 ASCII 行必须按字节切片。同一行多处替换先按列倒序合成到原始行上，
-diff 里 old 永远是磁盘原始内容。写回前重新读盘校验 old 行未变。
+实现要点：
+  - Python ast 的 col_offset/end_col_offset 是 UTF-8 字节偏移，非 ASCII 行按字节切片。
+  - 同一行多处替换先按列倒序合成到原始行；diff 里 old 永远是磁盘原始内容。
+  - 写回前重新读盘校验 old 行未变；同一文件的多处改动按行倒序落盘，
+    插入/替换按优先级处理，避免行号错位。
 """
 from __future__ import annotations
 
@@ -47,25 +56,52 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
 
     # 1) 定位创建调用
     creation: ast.Call | None = None
+    creation_stmt: ast.AST | None = None
     widget_path: str | None = None
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and node.lineno == src_line:
             if isinstance(node.value, ast.Call):
                 creation = node.value
+                creation_stmt = node
                 widget_path = _widget_path(node.targets[0])
                 break
         if isinstance(node, ast.Expr) and node.lineno == src_line and isinstance(node.value, ast.Call):
             creation = node.value
+            creation_stmt = node
             break
 
-    # 收集 (lineno, col0, col1, 替换串, note)
+    # 单行替换: (lineno, col0, col1, 替换串, note)
     spans: list[tuple[int, int, int, str, str]] = []
+    # 多行整块替换: (start_line, start_col, end_line, end_col, 替换串, note)
+    ml_spans: list[tuple[int, int, int, int, str, str]] = []
+    # 插入新行（在某行之后 / 之前）
+    inserts: list[tuple[int, str, str]] = []
+    inserts_before: list[tuple[int, str, str]] = []
     skipped: list[str] = []
 
-    def patch_str(node: ast.Constant, note: str) -> bool:
-        spans.append((node.lineno, node.col_offset, node.end_col_offset,
-                      repr(current["text"]), note))
-        return True
+    def indent_of(line_no: int) -> str:
+        txt = original[line_no - 1] if 0 < line_no <= len(original) else ""
+        return txt[:len(txt) - len(txt.lstrip(" \t"))]
+
+    # 用户实际改过的属性（提前取，后续各段只处理真正改动的属性，
+    # 让 skipped 列表只报与用户改动相关的警告）
+    uc = current.get("userChanges") or {}
+
+    def patch_str(node: ast.Constant, note: str) -> tuple[bool, bool]:
+        # 富文本控件：用运行时改字后的完整 HTML，保留字号/粗体等样式；
+        # 普通控件用纯文本。
+        new_text = current.get("richText") or current["text"]
+        # 源码字符串与运行时文本一致 -> 没有改动，跳过（避免引号风格的无意义 diff）
+        if isinstance(node.value, str) and node.value == new_text:
+            return False, False
+        repl = repr(new_text)
+        if getattr(node, "end_lineno", node.lineno) != node.lineno:
+            # 多行字符串：整块替换成单行新字符串
+            ml_spans.append((node.lineno, node.col_offset,
+                             node.end_lineno, node.end_col_offset, repl, note))
+            return True, False
+        spans.append((node.lineno, node.col_offset, node.end_col_offset, repl, note))
+        return True, False
 
     def patch_ints(call: ast.Call, specs: list[tuple[int, int, str]]) -> bool:
         hit = False
@@ -85,29 +121,33 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         return isinstance(node, ast.Constant) and isinstance(node.value, str) \
             and not node.value.startswith((":", "="))
 
-    # 2) text
+    # 2) text（仅当文本被改过）
     text_done = False
-    if creation is not None:
+    text_noted = False
+    if "text" in uc and creation is not None:
         for arg in creation.args:
             if is_user_text_const(arg):
-                text_done = patch_str(arg, "文本")
+                result = patch_str(arg, "文本")
+                text_done = result[0]
+                text_noted = result[1]
                 break
-    if not text_done and widget_path:
+    if not text_done and not text_noted and widget_path:
         for node in ast.walk(tree):
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
                 c = node.value
                 if isinstance(c.func, ast.Attribute) and c.func.attr == "setText" and c.args:
                     try:
                         if ast.unparse(c.func.value) == widget_path and is_user_text_const(c.args[0]):
-                            text_done = patch_str(c.args[0], "文本")
+                            text_done, text_noted = patch_str(c.args[0], "文本")
                             break
                     except Exception:
                         continue
-    if not text_done and "text" in current:
+    if not text_done and "text" in uc:
         skipped.append("文本：构造处与 setText 均未找到可替换的字符串字面量")
 
-    # 3) 几何
-    if not current.get("inLayout") and widget_path:
+    # 3) 几何（仅当 x/y/w/h 被改过）
+    geo_changed = any(p in uc for p in ("x", "y", "w", "h"))
+    if geo_changed and not current.get("inLayout") and widget_path:
         found_geo = False
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
@@ -133,10 +173,334 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 found_geo = True
         if not found_geo:
             skipped.append("几何：源码中无 move/resize/setGeometry 语句")
-    elif current.get("inLayout"):
-        skipped.append("几何：该控件受父布局管理，回写无意义")
+    elif geo_changed and current.get("inLayout"):
+        skipped.append("几何：该控件受父布局管理，位置由布局分配，无需回写")
 
-    # 按行、按列倒序把 span 合成到原始行上
+    # 4) 颜色/字号/字体样式（用户在属性面板改过的）
+    style_props = {"fg", "bg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily"}
+
+    def build_css_extra() -> list[str]:
+        ex: list[str] = []
+        if "fg" in uc:
+            ex.append(f"color: {uc['fg']};")
+        if "bg" in uc:
+            ex.append(f"background-color: {uc['bg']};")
+        if "fontSize" in uc:
+            ex.append(f"font-size: {uc['fontSize']}px;")
+        if "bold" in uc:
+            ex.append("font-weight: bold;" if uc["bold"] in ("1", "true", "True", "on")
+                      else "font-weight: normal;")
+        if "fontFamily" in uc:
+            ex.append(f"font-family: {uc['fontFamily']};")
+        if "italic" in uc:
+            ex.append("font-style: italic;" if uc["italic"] in ("1", "true", "True", "on")
+                      else "font-style: normal;")
+        # underline 和 strikeout 合并为 text-decoration
+        td_parts = []
+        if uc.get("underline") in ("1", "true", "True", "on"):
+            td_parts.append("underline")
+        if uc.get("strikeout") in ("1", "true", "True", "on"):
+            td_parts.append("line-through")
+        if "underline" in uc or "strikeout" in uc:
+            ex.append(f"text-decoration: {' '.join(td_parts) if td_parts else 'none'};")
+        return ex
+
+    if any(p in uc for p in style_props) and widget_path:
+        found_ss = False
+        last_ss_line = None  # 记录该控件最后一个 setStyleSheet 的行号（含无法直接修改的）
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c = node.value
+            if not (isinstance(c.func, ast.Attribute) and c.func.attr == "setStyleSheet" and c.args):
+                continue
+            try:
+                if ast.unparse(c.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            last_ss_line = node.lineno
+            arg = c.args[0]
+            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                # f-string / 变量等无法直接修改，跳过但保留 last_ss_line
+                continue
+            if getattr(arg, "end_lineno", arg.lineno) != arg.lineno:
+                skipped.append("样式：源码中 setStyleSheet 跨多行，暂不自动回写（可手动编辑）")
+                found_ss = True
+                continue
+            new_css = arg.value.rstrip().rstrip(";") + "; " + " ".join(build_css_extra())
+            spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
+                          repr(new_css), "颜色/字号"))
+            found_ss = True
+        if not found_ss:
+            # 没有可直接修改的 setStyleSheet：新增一行注入样式。
+            # 关键：若源码已有 setStyleSheet（如 f-string），必须插在它之后，
+            # 否则会被后面的 setStyleSheet 覆盖。
+            css = " ".join(build_css_extra())
+            anchor = last_ss_line or (getattr(creation_stmt, "end_lineno", None) or src_line)
+            inserts.append((anchor, f'{widget_path}.setStyleSheet("{css}")',
+                            "颜色/字号（新增样式表）"))
+
+    # 5) 布局边距/间距/拉伸
+    # 思路：源码里「布局变量.addWidget(控件路径, ...)」一行同时暴露了布局变量
+    # 和控件归属。先找到它反推出布局变量，再定位该变量的 setContentsMargins/
+    # setSpacing 调用改值；源码没写就插在 addWidget 之前；stretch 直接改 addWidget。
+    lay_props = {"marginL", "marginT", "marginR", "marginB", "spacing", "stretch"}
+    lay_changed = [p for p in uc if p in lay_props]
+    if lay_changed and widget_path:
+        layout_var = None
+        addwidget: ast.Call | None = None
+        addwidget_stmt: ast.Expr | None = None
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c2 = node.value
+            if not (isinstance(c2.func, ast.Attribute) and c2.func.attr == "addWidget" and c2.args):
+                continue
+            try:
+                if ast.unparse(c2.args[0]) != widget_path:
+                    continue
+            except Exception:
+                continue
+            layout_var = ast.unparse(c2.func.value)
+            addwidget = c2
+            addwidget_stmt = node
+            break
+
+        if layout_var is not None and addwidget is not None:
+            margins = current.get("layoutMargin")
+            spacing = current.get("layoutSpacing")
+            found_margin = False
+            found_spacing = False
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                    continue
+                c2 = node.value
+                if not isinstance(c2.func, ast.Attribute):
+                    continue
+                try:
+                    if ast.unparse(c2.func.value) != layout_var:
+                        continue
+                except Exception:
+                    continue
+                if c2.func.attr == "setContentsMargins" and margins is not None:
+                    for i, mv in enumerate(margins):
+                        try:
+                            an = c2.args[i]
+                        except IndexError:
+                            continue
+                        if isinstance(an, ast.Constant) and isinstance(an.value, (int, float)):
+                            spans.append((an.lineno, an.col_offset, an.end_col_offset,
+                                         str(int(mv)), "布局边距"))
+                    found_margin = True
+                elif c2.func.attr == "setSpacing" and spacing is not None:
+                    an = c2.args[0]
+                    if isinstance(an, ast.Constant) and isinstance(an.value, (int, float)):
+                        spans.append((an.lineno, an.col_offset, an.end_col_offset,
+                                     str(int(spacing)), "布局间距"))
+                    found_spacing = True
+
+            # 缺失的边距/间距：仅当对应属性确实被改过才补，插在 addWidget 之前
+            margin_changed = any(p in lay_changed for p in
+                                 ("marginL", "marginT", "marginR", "marginB"))
+            spacing_changed = "spacing" in lay_changed
+            missing_lines: list[str] = []
+            if not found_margin and margins is not None and margin_changed:
+                missing_lines.append(
+                    f"{layout_var}.setContentsMargins"
+                    f"({int(margins[0])}, {int(margins[1])}, {int(margins[2])}, {int(margins[3])})"
+                )
+            if not found_spacing and spacing is not None and spacing_changed:
+                missing_lines.append(f"{layout_var}.setSpacing({int(spacing)})")
+            if missing_lines:
+                inserts_before.append((addwidget_stmt.lineno, nl.join(missing_lines),
+                                       "布局边距/间距（新增）"))
+
+            # stretch：改 addWidget 的 stretch 参数
+            if "stretch" in lay_changed:
+                stretch_val = int(float(uc["stretch"]))
+                kw = next((k for k in addwidget.keywords if k.arg == "stretch"), None)
+                if kw is not None and isinstance(kw.value, ast.Constant):
+                    spans.append((kw.value.lineno, kw.value.col_offset,
+                                 kw.value.end_col_offset, str(stretch_val), "拉伸"))
+                else:
+                    # 把右括号替换成 ", stretch=N)"，保留括号闭合
+                    endp = addwidget.end_col_offset
+                    spans.append((addwidget.end_lineno, endp - 1, endp,
+                                 f", stretch={stretch_val})", "拉伸"))
+        else:
+            skipped.append(f"布局：未找到 {widget_path}.addWidget 归属，{', '.join(lay_changed)} 需手动修改")
+
+    # 5.5) 文字对齐（setAlignment）
+    if "alignment" in uc and widget_path:
+        align_val = uc["alignment"]
+        found_align = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c3 = node.value
+            if not (isinstance(c3.func, ast.Attribute) and c3.func.attr == "setAlignment" and c3.args):
+                continue
+            try:
+                if ast.unparse(c3.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            # 第一个参数可能是 Qt.AlignmentFlag 的位或，直接替换整个第一个参数
+            arg0 = c3.args[0]
+            spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                          align_val, "文字对齐"))
+            found_align = True
+        if not found_align:
+            # 没有 setAlignment：在构造函数后新增
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.setAlignment({align_val})',
+                            "文字对齐（新增）"))
+
+    # 5.6) SVG 描边颜色/宽度回写
+    if ("svgStroke" in uc or "svgStrokeWidth" in uc) and widget_path:
+        import re as _re
+        # 找创建语句或 setText 调用里的 SVG 字符串常量
+        svg_nodes = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "<svg" in node.value:
+                svg_nodes.append(node)
+        if svg_nodes:
+            # 取第一个 SVG 字符串（通常是创建时传入的）
+            sn = svg_nodes[0]
+            new_val = sn.value
+            if "svgStroke" in uc:
+                new_val = _re.sub(r'stroke="[^"]*"', f'stroke="{uc["svgStroke"]}"', new_val, count=1)
+            if "svgStrokeWidth" in uc:
+                new_val = _re.sub(r'stroke-width="[^"]*"', f'stroke-width="{uc["svgStrokeWidth"]}"', new_val, count=1)
+            if new_val != sn.value:
+                spans.append((sn.lineno, sn.col_offset, sn.end_col_offset,
+                              repr(new_val), "SVG 描边"))
+        else:
+            skipped.append("SVG 描边：未找到源码中的 SVG 字符串常量（可能是变量或 f-string，需手动修改）")
+
+    # 5.7) 图片路径回写（setPixmap(QPixmap("path")) 或 QIcon("path")）
+    if "pixmapPath" in uc and widget_path:
+        found_pix = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c4 = node.value
+            if not (isinstance(c4.func, ast.Attribute) and c4.func.attr == "setPixmap" and c4.args):
+                continue
+            try:
+                if ast.unparse(c4.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            # setPixmap(QPixmap("path")) —— 第一个参数是 QPixmap(...) 调用
+            arg0 = c4.args[0]
+            if isinstance(arg0, ast.Call) and arg0.args:
+                inner = arg0.args[0]
+                if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+                    spans.append((inner.lineno, inner.col_offset, inner.end_col_offset,
+                                  repr(uc["pixmapPath"]), "图片路径"))
+                    found_pix = True
+        if not found_pix:
+            skipped.append('图片路径：未找到 setPixmap(QPixmap("...")) 调用，需手动修改')
+
+    # 5.8) scaledContents（图片自适应）
+    if "scaledContents" in uc and widget_path:
+        sc_val = "True" if uc["scaledContents"] in ("1", "true", "True", "on") else "False"
+        found_sc = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c5 = node.value
+            if not (isinstance(c5.func, ast.Attribute) and c5.func.attr == "setScaledContents" and c5.args):
+                continue
+            try:
+                if ast.unparse(c5.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c5.args[0]
+            spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                          sc_val, "图片自适应"))
+            found_sc = True
+        if not found_sc:
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.setScaledContents({sc_val})',
+                            "图片自适应（新增）"))
+
+    # 5.9) 通用属性回写（windowTitle/enabled/toolTip/placeholderText/checked/value/尺寸约束）
+    simple_setters = {
+        "windowTitle": ("setWindowTitle", "窗口标题", True),
+        "enabled": ("setEnabled", "启用状态", False),
+        "toolTip": ("setToolTip", "工具提示", True),
+        "placeholderText": ("setPlaceholderText", "占位符文本", True),
+        "checked": ("setChecked", "选中状态", False),
+        "value": ("setValue", "数值", False),
+    }
+    for prop, (method, note, is_str) in simple_setters.items():
+        if prop not in uc or not widget_path:
+            continue
+        val = uc[prop]
+        if is_str:
+            val_repr = repr(val)
+        elif prop == "enabled" or prop == "checked":
+            val_repr = "True" if val in ("1", "true", "True", "on") else "False"
+        else:
+            val_repr = str(int(float(val)))
+        found = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c6 = node.value
+            if not (isinstance(c6.func, ast.Attribute) and c6.func.attr == method and c6.args):
+                continue
+            try:
+                if ast.unparse(c6.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c6.args[0]
+            spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                          val_repr, note))
+            found = True
+        if not found:
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.{method}({val_repr})',
+                            f"{note}（新增）"))
+
+    # 5.10) 最小/最大尺寸回写
+    size_props = {
+        "minimumWidth": ("setMinimumWidth", "最小宽度"),
+        "minimumHeight": ("setMinimumHeight", "最小高度"),
+        "maximumWidth": ("setMaximumWidth", "最大宽度"),
+        "maximumHeight": ("setMaximumHeight", "最大高度"),
+    }
+    for prop, (method, note) in size_props.items():
+        if prop not in uc or not widget_path:
+            continue
+        val = str(max(0, int(float(uc[prop]))))
+        found = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c7 = node.value
+            if not (isinstance(c7.func, ast.Attribute) and c7.func.attr == method and c7.args):
+                continue
+            try:
+                if ast.unparse(c7.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c7.args[0]
+            spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                          val, note))
+            found = True
+        if not found:
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.{method}({val})',
+                            f"{note}（新增）"))
+
+    # 按行、按列倒序把单行 span 合成到原始行上
     by_line: dict[int, list[tuple[int, int, str]]] = {}
     notes: dict[int, str] = {}
     for lineno, col0, col1, repl, note in spans:
@@ -157,6 +521,46 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             "new": new_text.rstrip(),
             "note": notes.get(lineno, ""),
         })
+
+    # 多行整块替换
+    for sl, sc, el, ec, repl, note in ml_spans:
+        # old: 从 start 行到 end 行的完整文本
+        old_block = nl.join(original[sl - 1:el])
+        # new: start 行保留 sc 之前 + repl + end 行保留 ec 之后
+        before = original[sl - 1].encode("utf-8")[:sc].decode("utf-8")
+        after = original[el - 1].encode("utf-8")[ec:].decode("utf-8")
+        new_block = before + repl + after
+        edits.append({
+            "line": sl,
+            "endLine": el,
+            "old": old_block.rstrip(),
+            "new": new_block.rstrip(),
+            "note": note + "（多行合并为单行）",
+        })
+
+    # 插入新行（在锚点行之后）
+    for after_line, text, note in inserts:
+        ind = indent_of(after_line)
+        edits.append({
+            "line": after_line,
+            "insertAfter": True,
+            "old": "",
+            "new": ind + text,
+            "note": note,
+        })
+
+    # 插入新行（在锚点行之前，缩进与锚点一致）
+    for before_line, text, note in inserts_before:
+        ind = indent_of(before_line)
+        body = nl.join(ind + t for t in text.split(nl))
+        edits.append({
+            "line": before_line,
+            "insertBefore": True,
+            "old": "",
+            "new": body,
+            "note": note,
+        })
+
     edits.sort(key=lambda e: e["line"])
 
     return {
@@ -177,13 +581,47 @@ def apply_patch(patch: dict[str, Any]) -> tuple[bool, str]:
     except OSError as e:
         return False, f"读取源码失败：{e}"
 
-    for ed in patch["edits"]:
+    # 倒序处理：行号从大到小；同一行先插入再替换（插入点在该行之后，
+    # 不影响该行自身的索引）。
+    sorted_edits = sorted(
+        patch["edits"],
+        # 同一行倒序处理顺序：insertAfter(2) -> 替换(1) -> insertBefore(0)
+        key=lambda e: (e["line"],
+                       2 if e.get("insertAfter") else
+                       (0 if e.get("insertBefore") else 1)),
+        reverse=True,
+    )
+    for ed in sorted_edits:
+        new_lines = ed["new"].split(nl)
+
+        if ed.get("insertAfter"):
+            pos = ed["line"]  # 插到第 line 行之后 = 0 号位 line
+            if pos < 0 or pos > len(lines):
+                return False, f"插入位置（第 {ed['line']} 行后）不存在"
+            lines[pos:pos] = new_lines
+            continue
+
+        if ed.get("insertBefore"):
+            pos = ed["line"] - 1  # 插到第 line 行之前 = 0 号位 line-1
+            if pos < 0 or pos > len(lines):
+                return False, f"插入位置（第 {ed['line']} 行前）不存在"
+            lines[pos:pos] = new_lines
+            continue
+
         idx = ed["line"] - 1
-        if idx < 0 or idx >= len(lines):
+        end_line = ed.get("endLine", ed["line"])
+        end_idx = end_line - 1
+        if idx < 0 or end_idx >= len(lines):
             return False, f"第 {ed['line']} 行已不存在"
-        if lines[idx].rstrip() != ed["old"]:
+        # 校验旧块
+        if end_line == ed["line"]:
+            old_check = lines[idx].rstrip()
+        else:
+            old_check = nl.join(lines[idx:end_idx + 1]).rstrip()
+        if old_check != ed["old"]:
             return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
-        lines[idx] = ed["new"]
+        # 替换：单行直接换；多行把 [idx..end_idx] 换成 new（可能含换行）
+        lines[idx:end_idx + 1] = new_lines
 
     tmp = path + ".qscope_tmp"
     with open(tmp, "wb") as f:

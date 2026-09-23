@@ -1,0 +1,19 @@
+# -*- coding: utf-8 -*-
+import io
+f = r"C:\Users\Administrator\Desktop\QScope\agent\qscope_probe\runtime.py"
+c = io.open(f, encoding="utf-8").read()
+
+# __init__ 增加 pixmap_paths 参数
+old = '''    def __init__(self, app, source_records: dict, workdirs: list[str]):
+        self.app = app
+        self.records = source_records
+        self.workdirs = workdirs'''
+new = '''    def __init__(self, app, source_records: dict, workdirs: list[str], pixmap_paths: dict | None = None):
+        self.app = app
+        self.records = source_records
+        self.workdirs = workdirs
+        self.pixmap_paths = pixmap_paths or {}'''
+c = c.replace(old, new)
+
+io.open(f, "w", encoding="utf-8", newline="").write(c)
+print("OK")

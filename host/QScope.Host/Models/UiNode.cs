@@ -24,6 +24,10 @@ public class UiNode
     [JsonPropertyName("hidden")] public bool Hidden { get; set; }
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [JsonPropertyName("checked")] public bool? Checked { get; set; }
+    [JsonPropertyName("toolTip")] public string? ToolTip { get; set; }
+    [JsonPropertyName("placeholderText")] public string? PlaceholderText { get; set; }
+    [JsonPropertyName("minimumSize")] public SizeInfo? MinimumSize { get; set; }
+    [JsonPropertyName("maximumSize")] public SizeInfo? MaximumSize { get; set; }
     [JsonPropertyName("isWindow")] public bool IsWindow { get; set; }
     [JsonPropertyName("inLayout")] public bool InLayout { get; set; }
 
@@ -41,7 +45,19 @@ public class UiNode
     [JsonPropertyName("fg")] public string? Fg { get; set; }
     [JsonPropertyName("bg")] public string? Bg { get; set; }
     [JsonPropertyName("styleSheet")] public string? StyleSheet { get; set; }
+    [JsonPropertyName("alignment")] public int? Alignment { get; set; }
+    [JsonPropertyName("hasPixmap")] public bool HasPixmap { get; set; }
+    [JsonPropertyName("pixmapSize")] public SizeInfo? PixmapSize { get; set; }
+    [JsonPropertyName("pixmapPath")] public string? PixmapPath { get; set; }
+    [JsonPropertyName("pixmapPathSource")] public string? PixmapPathSource { get; set; }
+    [JsonPropertyName("scaledContents")] public bool? ScaledContents { get; set; }
+    [JsonPropertyName("hasIcon")] public bool HasIcon { get; set; }
+    [JsonPropertyName("iconSize")] public SizeInfo? IconSize { get; set; }
+    [JsonPropertyName("isCustomPaint")] public bool IsCustomPaint { get; set; }
+    [JsonPropertyName("svgStroke")] public string? SvgStroke { get; set; }
+    [JsonPropertyName("svgStrokeWidth")] public string? SvgStrokeWidth { get; set; }
     [JsonPropertyName("layout")] public LayoutInfo? Layout { get; set; }
+    [JsonPropertyName("parentLayout")] public ParentLayoutInfo? ParentLayout { get; set; }
 
     [JsonPropertyName("srcFile")] public string? SrcFile { get; set; }
     [JsonPropertyName("srcPath")] public string? SrcPath { get; set; }
@@ -114,6 +130,9 @@ public class FontInfo
     [JsonPropertyName("family")] public string Family { get; set; } = "";
     [JsonPropertyName("size")] public int Size { get; set; }
     [JsonPropertyName("bold")] public bool Bold { get; set; }
+    [JsonPropertyName("italic")] public bool Italic { get; set; }
+    [JsonPropertyName("underline")] public bool Underline { get; set; }
+    [JsonPropertyName("strikeout")] public bool Strikeout { get; set; }
 }
 
 public class LayoutInfo
@@ -121,6 +140,15 @@ public class LayoutInfo
     [JsonPropertyName("type")] public string Type { get; set; } = "";
     [JsonPropertyName("margin")] public List<int>? Margin { get; set; }
     [JsonPropertyName("spacing")] public int Spacing { get; set; }
+}
+
+public class ParentLayoutInfo
+{
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("margin")] public List<int>? Margin { get; set; }
+    [JsonPropertyName("spacing")] public int Spacing { get; set; }
+    [JsonPropertyName("index")] public int Index { get; set; }
+    [JsonPropertyName("stretch")] public int Stretch { get; set; }
 }
 
 public class TreeSnapshot
@@ -140,6 +168,7 @@ public class PatchEdit
     [JsonPropertyName("old")] public string Old { get; set; } = "";
     [JsonPropertyName("new")] public string New { get; set; } = "";
     [JsonPropertyName("note")] public string Note { get; set; } = "";
+    [JsonPropertyName("endLine")] public int? EndLine { get; set; }
 }
 
 public class SourcePatch
@@ -149,4 +178,11 @@ public class SourcePatch
     [JsonPropertyName("widget")] public string Widget { get; set; } = "";
     [JsonPropertyName("edits")] public List<PatchEdit>? Edits { get; set; }
     [JsonPropertyName("skipped")] public List<string>? Skipped { get; set; }
+    [JsonPropertyName("multiFiles")] public List<MultiFilePatch>? MultiFiles { get; set; }
+}
+
+public class MultiFilePatch
+{
+    [JsonPropertyName("file")] public string File { get; set; } = "";
+    [JsonPropertyName("edits")] public List<PatchEdit>? Edits { get; set; }
 }

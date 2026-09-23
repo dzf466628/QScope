@@ -107,10 +107,18 @@ class _Overlay:
 
 
 class ProbeRuntime:
-    def __init__(self, app, source_records: dict, workdirs: list[str]):
+    def __init__(self, app, source_records: dict, workdirs: list[str],
+                 pixmap_paths_direct: dict | None = None,
+                 pixmap_paths_from_icon: dict | None = None,
+                 icon_paths: dict | None = None):
         self.app = app
         self.records = source_records
         self.workdirs = workdirs
+        self.pixmap_paths_direct = pixmap_paths_direct or {}
+        self.pixmap_paths_from_icon = pixmap_paths_from_icon or {}
+        self.icon_paths = icon_paths or {}
+        # 合并查询用：优先直接路径，再用图标间接路径
+        self.pixmap_paths = {**self.pixmap_paths_from_icon, **self.pixmap_paths_direct}
 
         self.sid = os.environ.get("QSCOPE_SESSION") or f"pid{os.getpid()}"
         tmp = tempfile.gettempdir()
@@ -132,6 +140,11 @@ class ProbeRuntime:
         self._quitting = False
         # 可见薄元素（宽/高 <=3px）缓存，随 dump 刷新；拾取热路径不再每次全树遍历
         self._thin_cache: list = []
+        import weakref
+        self._style_overrides = weakref.WeakKeyDictionary()
+        self._orig_stylesheet = weakref.WeakKeyDictionary()
+        # 记录用户在属性面板改了哪些属性（用于 PATCH 回写）
+        self._user_changes = weakref.WeakKeyDictionary()
 
     # ---------------- 启动 ----------------
     def start(self) -> None:
@@ -263,7 +276,7 @@ class ProbeRuntime:
 
     def dump(self, reason: str = "") -> None:
         try:
-            data = build_windows(self.records, exclude_ids=self._overlay_ids())
+            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, exclude_ids=self._overlay_ids())
             # 树已全量遍历，顺手刷新薄元素拾取缓存
             self._thin_cache = self._collect_thin()
             self.tree_ver += 1
@@ -382,7 +395,7 @@ class ProbeRuntime:
 
     def emit_click(self, w) -> None:
         try:
-            info = serialize(w, self.records)
+            info = serialize(w, self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon)
             _atomic_write(self.click_file, json.dumps(info, ensure_ascii=False))
             print(f"QSCOPE=click id={info['id']}", flush=True)
         except Exception as e:
@@ -417,7 +430,7 @@ class ProbeRuntime:
         try:
             self.selected_widget = w
             self.highlight(w, "#FF3296", select=True)
-            self.emit_click(w)
+            # 不调 emit_click：树 -> 画面方向不需要再回传 click，否则形成反馈循环
             w.window().raise_()
             w.window().activateWindow()
         except RuntimeError:
@@ -425,6 +438,39 @@ class ProbeRuntime:
         return True
 
     # ---------------- 源码回写 ----------------
+    def _build_current(self, w) -> dict:
+        """汇总控件当前值 + 用户改动 + 父布局源码位置，供 build_patch 使用。"""
+        from .serializer import widget_text, _is_in_layout, _find_parent_layout, _looks_rich
+
+        g = w.geometry()
+        cur: dict = {
+            "text": widget_text(w),
+            "x": g.x(), "y": g.y(), "w": g.width(), "h": g.height(),
+            "inLayout": bool(_is_in_layout(w)),
+        }
+        # 富文本控件：把运行时改字后的完整 HTML 传给回写器，
+        # 避免回写时把多行 HTML 替换成纯文本导致字号/粗体丢失。
+        if hasattr(w, "text"):
+            try:
+                rt = w.text() or ""
+                if isinstance(rt, str) and _looks_rich(rt):
+                    cur["richText"] = rt
+            except Exception:
+                pass
+        uc = self._user_changes.get(w)
+        if uc:
+            cur["userChanges"] = dict(uc)
+        # 父布局当前完整边距/间距（回写用；布局变量由源码里的 addWidget 反推）
+        play, _idx = _find_parent_layout(w)
+        if play is not None:
+            try:
+                pm = play.contentsMargins()
+                cur["layoutMargin"] = [pm.left(), pm.top(), pm.right(), pm.bottom()]
+                cur["layoutSpacing"] = play.spacing()
+            except Exception:
+                pass
+        return cur
+
     def handle_patch(self, hexid: str) -> None:
         """计算把当前属性写回源码的补丁，写补丁 JSON 并通知宿主预览。"""
         from . import source_patch
@@ -442,14 +488,7 @@ class ProbeRuntime:
             print(f"QSCOPE=patch id=q{hexid}", flush=True)
             return
         try:
-            from .serializer import widget_text, _is_in_layout
-
-            g = w.geometry()
-            current = {
-                "text": widget_text(w),
-                "x": g.x(), "y": g.y(), "w": g.width(), "h": g.height(),
-                "inLayout": bool(_is_in_layout(w)),
-            }
+            current = self._build_current(w)
             patch = source_patch.build_patch(w, src[0], src[1], current)
             self._pending_patch = patch
             # 内部字段不写给宿主
@@ -460,11 +499,70 @@ class ProbeRuntime:
         except Exception as e:
             self.log(f"PATCH error: {e!r}")
 
+    def handle_patch_all(self) -> None:
+        """收集所有改过的控件，生成合并补丁。"""
+        from . import source_patch
+        from .serializer import widget_text, _is_in_layout
+
+        all_files: dict[str, dict] = {}
+        all_skipped: list[str] = []
+        total_edits = 0
+
+        for w in list(self._user_changes.keys()):
+            try:
+                src = self.records.get(w)
+                if not src or not src[0]:
+                    continue
+                current = self._build_current(w)
+                patch = source_patch.build_patch(w, src[0], src[1], current)
+                if patch["edits"]:
+                    fp = os.path.abspath(src[0])
+                    if fp not in all_files:
+                        all_files[fp] = {"file": fp, "edits": [], "lines": patch["_lines"]}
+                    all_files[fp]["edits"].extend(patch["edits"])
+                    total_edits += len(patch["edits"])
+                all_skipped.extend(patch["skipped"])
+            except Exception as e:
+                self.log(f"PATCH_ALL widget error: {e!r}")
+
+        if total_edits == 0 and not all_skipped:
+            all_skipped.append("没有检测到任何改动")
+
+        payload = {
+            "id": "all",
+            "file": "",
+            "widget": "",
+            "edits": [],
+            "skipped": all_skipped,
+            "multiFiles": list(all_files.values()),
+        }
+        self._pending_patch = payload
+        _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
+        self.log(f"PATCH_ALL: {total_edits} edits across {len(all_files)} files")
+        print("QSCOPE=patch id=all", flush=True)
+
     def handle_apply_patch(self) -> None:
         if self._pending_patch is None:
             self.log("APPLY: 无待应用补丁，请先 PATCH")
             return
         from . import source_patch
+
+        # 多文件补丁
+        mf = self._pending_patch.get("multiFiles")
+        if mf:
+            msgs = []
+            all_ok = True
+            for fp in mf:
+                fake_patch = {"file": fp["file"], "edits": fp["edits"],
+                              "_lines": fp["lines"]}
+                ok, msg = source_patch.apply_patch(fake_patch)
+                msgs.append(msg)
+                if not ok:
+                    all_ok = False
+            self.log("; ".join(msgs))
+            if all_ok:
+                self._pending_patch = None
+            return
 
         ok, msg = source_patch.apply_patch(self._pending_patch)
         self.log(msg)
@@ -485,10 +583,10 @@ class ProbeRuntime:
             return
         try:
             self.apply_set(w, prop, value)
+            self._user_changes.setdefault(w, {})[prop] = value
             if w is self.selected_widget:
                 self.highlight(w, "#FF3296", select=True)
-            self.emit_click(w)
-            # SET 后立即刷新快照，宿主属性面板不会继续显示旧值。
+            # SET 后立即刷新快照（dump 已把最新整树发给宿主，无需再单独回传 click）。
             self.dump("set")
         except Exception as e:
             self.log(f"SET {prop} error: {e!r}")
@@ -513,35 +611,163 @@ class ProbeRuntime:
         elif prop == "text":
             setter = getattr(w, "setText", None)
             if callable(setter):
-                setter(value)
+                # 富文本标签：保留首个 span 的样式重新包一层 HTML，
+                # 改字不丢粗体/字号；非富文本直接 setText 纯文本。
+                setter(self._rich_text(w, value))
             elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
                 w.setWindowTitle(value)
             elif not set_custom_text(w, value):
                 raise ValueError(f"{type(w).__name__} has no editable text property")
         elif prop == "fontSize":
-            f = QFont(w.font())
-            f.setPointSize(max(1, int(float(value))))
-            w.setFont(f)
+            self._style_override(w, "font-size", f"{max(1, int(float(value)))}px")
         elif prop == "bold":
-            f = QFont(w.font())
-            f.setBold(value in ("1", "true", "True", "on"))
-            w.setFont(f)
+            self._style_override(w, "font-weight",
+                                 "bold" if value in ("1", "true", "True", "on") else "normal")
+        elif prop == "italic":
+            self._style_override(w, "font-style",
+                                 "italic" if value in ("1", "true", "True", "on") else "normal")
+        elif prop in ("underline", "strikeout"):
+            # underline 和 strikeout 都映射到 text-decoration，需要合并避免互相覆盖
+            on = value in ("1", "true", "True", "on")
+            uc = self._user_changes.setdefault(w, {})
+            uc[prop] = "1" if on else "0"
+            ul = uc.get("underline", "0") in ("1", "true", "True", "on")
+            st = uc.get("strikeout", "0") in ("1", "true", "True", "on")
+            parts = []
+            if ul: parts.append("underline")
+            if st: parts.append("line-through")
+            self._style_override(w, "text-decoration",
+                                 " ".join(parts) if parts else "none")
+        elif prop == "alignment":
+            # alignment 是 Qt.AlignmentFlag 的位或值，直接传整数
+            setter = getattr(w, "setAlignment", None)
+            if callable(setter):
+                from PyQt6.QtCore import Qt
+                setter(Qt.AlignmentFlag(int(value)))
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 setAlignment")
+        elif prop in ("svgStroke", "svgStrokeWidth"):
+            # SVG 文本控件：修改 text 里的 stroke/stroke-width
+            import re
+            cur = w.text() or ""
+            if not cur.lstrip().startswith("<svg"):
+                raise ValueError(f"{type(w).__name__} 不是 SVG 文本控件")
+            if prop == "svgStroke":
+                cur = re.sub(r'stroke="[^"]*"', f'stroke="{value}"', cur, count=1)
+            else:
+                cur = re.sub(r'stroke-width="[^"]*"', f'stroke-width="{value}"', cur, count=1)
+            w.setText(cur)
+        elif prop == "pixmapPath":
+            # 改图片路径：加载新图片并 setPixmap
+            from PyQt6.QtGui import QPixmap
+            pm = QPixmap(value)
+            if pm.isNull():
+                raise ValueError(f"图片加载失败: {value}")
+            w.setPixmap(pm)
+            self.pixmap_paths[id(pm)] = value
+        elif prop == "scaledContents":
+            # 图片自适应控件大小
+            setter = getattr(w, "setScaledContents", None)
+            if callable(setter):
+                setter(value in ("1", "true", "True", "on"))
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 setScaledContents")
+        elif prop == "windowTitle":
+            w.setWindowTitle(value)
+        elif prop == "enabled":
+            w.setEnabled(value in ("1", "true", "True", "on"))
+        elif prop == "toolTip":
+            w.setToolTip(value)
+        elif prop == "placeholderText":
+            setter = getattr(w, "setPlaceholderText", None)
+            if callable(setter):
+                setter(value)
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 setPlaceholderText")
+        elif prop == "fontFamily":
+            self._style_override(w, "font-family", value)
+        elif prop == "checked":
+            setter = getattr(w, "setChecked", None)
+            if callable(setter):
+                setter(value in ("1", "true", "True", "on"))
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 setChecked")
+        elif prop == "value":
+            setter = getattr(w, "setValue", None)
+            if callable(setter):
+                setter(int(float(value)))
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 setValue")
+        elif prop in ("minimumWidth", "minimumHeight", "maximumWidth", "maximumHeight"):
+            setter = getattr(w, f"set{prop[0].upper()}{prop[1:]}", None)
+            if callable(setter):
+                setter(max(0, int(float(value))))
+            else:
+                raise ValueError(f"{type(w).__name__} 不支持 set{prop}")
+        elif prop == "styleSheet":
+            w.setStyleSheet(value)
         elif prop == "fg":
-            pal = w.palette()
-            pal.setColor(QPalette.ColorRole.WindowText, QColor(value))
-            pal.setColor(QPalette.ColorRole.Text, QColor(value))
-            pal.setColor(QPalette.ColorRole.ButtonText, QColor(value))
-            w.setPalette(pal)
+            self._style_override(w, "color", value)
         elif prop == "bg":
-            pal = w.palette()
-            pal.setColor(QPalette.ColorRole.Window, QColor(value))
-            pal.setColor(QPalette.ColorRole.Base, QColor(value))
+            self._style_override(w, "background-color", value)
             w.setAutoFillBackground(True)
-            w.setPalette(pal)
         elif prop == "visible":
             w.setVisible(value in ("1", "true", "True", "on"))
+        elif prop in ("marginL", "marginT", "marginR", "marginB", "spacing", "stretch"):
+            self._set_layout_prop(w, prop, value)
         else:
             self.log(f"unknown prop: {prop}")
+
+    def _set_layout_prop(self, w, prop: str, value: str) -> None:
+        """修改父级布局参数。"""
+        from .serializer import _find_parent_layout
+        lay, idx = _find_parent_layout(w)
+        if lay is None:
+            raise ValueError("控件不在布局中")
+        if prop == "stretch":
+            lay.setStretch(idx, max(0, int(float(value))))
+            return
+        m = lay.contentsMargins()
+        margins = [m.left(), m.top(), m.right(), m.bottom()]
+        key = {"marginL": 0, "marginT": 1, "marginR": 2, "marginB": 3}.get(prop)
+        if key is not None:
+            margins[key] = max(0, int(float(value)))
+            lay.setContentsMargins(*margins)
+        elif prop == "spacing":
+            lay.setSpacing(max(0, int(float(value))))
+
+    def _style_override(self, w, key: str, css_value: str) -> None:
+        """通过 setStyleSheet 注入 CSS 覆盖（QSS 会赢过 palette/setFont）。"""
+        if w not in self._orig_stylesheet:
+            self._orig_stylesheet[w] = w.styleSheet() or ""
+        ov = self._style_overrides.get(w)
+        if ov is None:
+            ov = {}
+            self._style_overrides[w] = ov
+        ov[key] = css_value
+        parts = [self._orig_stylesheet[w]]
+        for k, v in ov.items():
+            parts.append(f"{k}: {v};")
+        w.setStyleSheet(" ".join(parts))
+
+    @staticmethod
+    def _rich_text(w, plain: str) -> str:
+        """富文本标签改字：保留首个 span 的样式，把新文字包成一个 span。
+        原本就是纯文本的标签直接返回纯文本，不强行包 span。"""
+        import re
+
+        old = ""
+        if hasattr(w, "text"):
+            try:
+                old = w.text() or ""
+            except Exception:
+                old = ""
+        m = re.search(r"<span\b[^>]*\bstyle=['\"]([^'\"]+)['\"]", old, re.I)
+        if not m:
+            return plain  # 纯文本标签，不富化
+        style = m.group(1)
+        esc = (plain.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+        return f"<span style='{style}'>{esc}</span>"
 
     def set_pick(self, on: bool) -> None:
         from PyQt6.QtCore import Qt
@@ -600,6 +826,8 @@ class ProbeRuntime:
                     self.handle_set(line[4:].strip())
                 elif line.startswith("PATCH:"):
                     self.handle_patch(line[6:].strip())
+                elif line == "PATCH_ALL":
+                    self.handle_patch_all()
                 elif line == "APPLY":
                     self.handle_apply_patch()
                 elif line == "CLEAR":

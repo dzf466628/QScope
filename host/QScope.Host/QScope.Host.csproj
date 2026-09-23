@@ -10,6 +10,14 @@
     <RootNamespace>QScope.Host</RootNamespace>
     <AssemblyName>QScope</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- exe / 任务栏图标 -->
+    <ApplicationIcon>Assets\QScope.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 界面内使用的 Logo（窗口标题栏图标 + 界面展示） -->
+    <Resource Include="Assets\QScope.png" />
+    <Resource Include="Assets\QScope.ico" />
+  </ItemGroup>
 
 </Project>

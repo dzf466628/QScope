@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using QScope.Host.Models;
 using QScope.Host.Services;
@@ -12,6 +14,31 @@ namespace QScope.Host;
 
 public partial class MainWindow : Window
 {
+    // ========== Win32 API（窗口嵌入用） ==========
+    [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+    [DllImport("user32.dll")] private static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
+    private const int SW_SHOW = 5;
+    private const uint GW_OWNER = 4;
+    private const uint PW_RENDERFULLCONTENT = 2;
+    private const uint SRCCOPY = 0x00CC0020;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
     private readonly HashSet<string> _expandedIds = new();
@@ -24,6 +51,27 @@ public partial class MainWindow : Window
     private UiNode? _selected;
     private bool _syncingFromProbe;
     private bool _rendering;
+    private string? _pendingPickId;  // 拾取后待树刷新完成再选中
+
+    // ========== 软件模式（画布嵌入） ==========
+    private bool _canvasMode;
+    private readonly Dictionary<IntPtr, WindowCard> _cards = new();
+    private System.Windows.Threading.DispatcherTimer? _embedTimer;
+    private int? _targetPid;
+
+    private class WindowCard
+    {
+        public IntPtr Hwnd;
+        public string NodeId = "";
+        public string Title = "";
+        public IntPtr OwnerHwnd = IntPtr.Zero;
+        public int X, Y, W, H;
+        public Border Card = null!;
+        public Image Img = null!;
+        public TextBlock TitleText = null!;
+        public bool Dragging;
+        public Point DragOffset;
+    }
 
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
     private static readonly Brush OkBrush = (Brush)Application.Current.FindResource("OkBrush");
@@ -47,6 +95,17 @@ public partial class MainWindow : Window
             AppendLog($"探针目录就绪：{_agentDir}");
 
         RestoreSettings();
+
+        // 软件模式：定时刷新嵌入窗口位置和连线
+        _embedTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(200),
+        };
+        _embedTimer.Tick += (_, _) =>
+        {
+            if (_canvasMode) RefreshScreenshots();
+        };
+        _embedTimer.Start();
     }
 
     /// <summary>启动时还原上次的工程 / Python / 窗口布局。</summary>
@@ -344,6 +403,18 @@ public partial class MainWindow : Window
         AppendLog("已请求重抓控件树");
     }
 
+    private void BtnSaveAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected == null)
+        {
+            AppendLog("请先在树或拾取中选中一个控件");
+            return;
+        }
+        BtnSaveAll.IsEnabled = false;
+        AppendLog("正在收集所有改动并生成补丁…");
+        _session.SendCommand("PATCH_ALL");
+    }
+
     private void BtnPick_Checked(object sender, RoutedEventArgs e)
     {
         _session.SendCommand("PICK_ON");
@@ -356,6 +427,8 @@ public partial class MainWindow : Window
         _session.SendCommand("CLEAR");
     }
 
+    private System.Windows.Media.Animation.Storyboard? _pulse;
+
     private void SetRunning(bool running)
     {
         BtnStart.IsEnabled = !running;
@@ -365,6 +438,60 @@ public partial class MainWindow : Window
         if (!running) BtnPick.IsChecked = false;
         DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
         TxtState.Text = running ? "已注入，正在探测" : "未连接";
+
+        // 软件模式：启动后自动嵌入，停止后取消嵌入
+        if (running && _canvasMode)
+        {
+            _targetPid = _session.TargetPid;
+            // 延迟一下等窗口创建完成
+            Dispatcher.InvokeAsync(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(800);
+                if (_canvasMode && _session.IsRunning) CreateWindowCards();
+            });
+        }
+        else if (!running)
+        {
+            ClearCards();
+            _targetPid = null;
+        }
+
+        // 已连接时状态点轻微呼吸脉冲；断开时停掉并复位
+        if (running)
+        {
+            _pulse = new System.Windows.Media.Animation.Storyboard
+            {
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+                AutoReverse = true,
+            };
+            var op = new System.Windows.Media.Animation.DoubleAnimation
+            {
+                From = 1.0, To = 0.35,
+                Duration = new Duration(TimeSpan.FromMilliseconds(700)),
+            };
+            System.Windows.Media.Animation.Storyboard.SetTarget(op, DotState);
+            System.Windows.Media.Animation.Storyboard.SetTargetProperty(op,
+                new PropertyPath(System.Windows.Shapes.Ellipse.OpacityProperty));
+            var sx = new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.7,
+                new Duration(TimeSpan.FromMilliseconds(700)));
+            System.Windows.Media.Animation.Storyboard.SetTarget(sx, DotScale);
+            System.Windows.Media.Animation.Storyboard.SetTargetProperty(sx,
+                new PropertyPath(ScaleTransform.ScaleXProperty));
+            var sy = new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.7,
+                new Duration(TimeSpan.FromMilliseconds(700)));
+            System.Windows.Media.Animation.Storyboard.SetTarget(sy, DotScale);
+            System.Windows.Media.Animation.Storyboard.SetTargetProperty(sy,
+                new PropertyPath(ScaleTransform.ScaleYProperty));
+            _pulse.Children.Add(op); _pulse.Children.Add(sx); _pulse.Children.Add(sy);
+            _pulse.Begin();
+        }
+        else if (_pulse != null)
+        {
+            _pulse.Stop();
+            _pulse = null;
+            DotState.Opacity = 1;
+            DotScale.ScaleX = 1; DotScale.ScaleY = 1;
+        }
     }
 
     // ---------------- 树渲染 ----------------
@@ -398,20 +525,47 @@ public partial class MainWindow : Window
         TxtStats.Text =
             $"真实窗口 {realWindows} 个（含 Qt 内部共 {windowCount}） · UI 元素 {snap.Count} 个 · v{snap.Version} · {snap.CapturedAt}";
 
-        // 恢复选中
-        if (_selected != null)
+        // 恢复选中（延迟到容器生成后，虚拟化下同步调用找不到 TreeViewItem）
+        var restoreId = _selected?.Id;
+        var pickId = _pendingPickId;
+        Dispatcher.BeginInvoke(new Action(() =>
         {
-            var again = FindById(_rootList, _selected.Id);
-            if (again != null)
+            if (restoreId != null)
             {
-                _syncingFromProbe = true;
-                SelectNodeInView(again);
-                _syncingFromProbe = false;
-                RenderProps(again);
+                var again = FindById(_rootList, restoreId);
+                if (again != null)
+                {
+                    _syncingFromProbe = true;
+                    SelectNodeInView(again);
+                    _syncingFromProbe = false;
+                    RenderProps(again);
+                }
+                else _selected = null;
             }
-            else _selected = null;
-        }
+            if (pickId != null)
+            {
+                var pn = FindById(_rootList, pickId);
+                if (pn != null)
+                {
+                    _pendingPickId = null;
+                    _syncingFromProbe = true;
+                    SelectNodeInView(pn);
+                    _syncingFromProbe = false;
+                    RenderProps(pn);
+                }
+            }
+        }), System.Windows.Threading.DispatcherPriority.Loaded);
         ApplyFilter();
+
+        // 软件模式：树刷新后自动嵌入窗口
+        if (_canvasMode && _session.IsRunning)
+        {
+            _targetPid = _session.TargetPid;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_canvasMode) CreateWindowCards();
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
     }
 
     private void LinkNode(UiNode node, UiNode? parent)
@@ -452,8 +606,9 @@ public partial class MainWindow : Window
         var node = FindById(_rootList, fresh.Id);
         if (node == null)
         {
-            // 树可能还没刷新，先强制重抓，下次 click 再选
-            AppendLog($"探针选中 {fresh.Cls}，但树中暂无该节点（已请求重抓）");
+            // 树可能还没刷新，记下 id，等 TREE 回来后自动选中
+            _pendingPickId = fresh.Id;
+            AppendLog($"探针选中 {fresh.Cls}，树刷新后自动定位");
             _session.SendCommand("TREE");
             return;
         }
@@ -471,11 +626,30 @@ public partial class MainWindow : Window
 
     private void SelectNodeInView(UiNode node)
     {
+        // 沿 Parent 链展开祖先，确保容器可生成
+        var p = node.Parent;
+        while (p != null) { p.IsExpanded = true; p = p.Parent; }
+        Tree.UpdateLayout();
+
         var tvi = GetTreeViewItem(Tree, node);
         if (tvi != null)
         {
             tvi.IsSelected = true;
             tvi.BringIntoView();
+        }
+        else
+        {
+            // 容器仍未生成，延迟再试（视觉完全由控件模板的 IsSelected 触发器处理）
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                Tree.UpdateLayout();
+                var tvi2 = GetTreeViewItem(Tree, node);
+                if (tvi2 != null)
+                {
+                    tvi2.IsSelected = true;
+                    tvi2.BringIntoView();
+                }
+            }), System.Windows.Threading.DispatcherPriority.Background);
         }
     }
 
@@ -501,6 +675,7 @@ public partial class MainWindow : Window
         if (Tree.SelectedItem is not UiNode node) return;
         _selected = node;
         RenderProps(node);
+        BtnSaveAll.IsEnabled = true;
         if (!_syncingFromProbe)
             _session.SendCommand($"SELECT:{node.Id[1..]}"); // 去掉 q 前缀，传 hex id
     }
@@ -565,7 +740,7 @@ public partial class MainWindow : Window
         {
             var g = NewGroup("窗口");
             AddRow(g, "类型", n.WindowKind ?? "window");
-            AddRow(g, "标题", n.WindowTitle ?? "");
+            AddRow(g, "标题", MakeEditor(n.WindowTitle ?? "", "windowTitle", n.Id));
             AddRow(g, "模态", n.Modal == true ? "是" : "否");
             AddRow(g, "HWND", n.Hwnd?.ToString() ?? "");
             if (!string.IsNullOrEmpty(n.OwnerWindowTitle) || !string.IsNullOrEmpty(n.OwnerWindowId))
@@ -577,11 +752,7 @@ public partial class MainWindow : Window
         AddRow(idGroup, "类名", n.Cls);
         AddRow(idGroup, "角色", n.Role);
         AddRow(idGroup, "objectName", n.ObjectName);
-        // 富文本 QLabel 改 text 会破坏 HTML，只读；普通控件文本可实时改
-        if (!string.IsNullOrWhiteSpace(n.RichText))
-            AddRow(idGroup, "文本/标题", n.Name);
-        else
-            AddRow(idGroup, "文本/标题", MakeEditor(n.Name ?? "", "text", n.Id));
+        AddRow(idGroup, "文本/标题", MakeEditor(n.Name ?? "", "text", n.Id));
         AddRow(idGroup, "运行时 id", n.Id);
         if (!string.IsNullOrWhiteSpace(n.RichText))
         {
@@ -604,37 +775,217 @@ public partial class MainWindow : Window
             AddRow(geo, "说明", "父级布局自动分配位置/大小，手动改动会被立即顶回");
         AddRow(geo, "X", GeoEditor(n.X.ToString(), "x", n.Id, n.InLayout));
         AddRow(geo, "Y", GeoEditor(n.Y.ToString(), "y", n.Id, n.InLayout));
-        AddRow(geo, "宽度", GeoEditor(n.W.ToString(), "w", n.Id, n.InLayout));
-        AddRow(geo, "高度", GeoEditor(n.H.ToString(), "h", n.Id, n.InLayout));
+        AddRow(geo, "宽度", GeoEditor(n.W.ToString(), "w", n.Id, n.InLayout, min: 0));
+        AddRow(geo, "高度", GeoEditor(n.H.ToString(), "h", n.Id, n.InLayout, min: 0));
         AddRow(geo, "屏幕位置", $"{n.ScreenX}, {n.ScreenY}");
         if (n.SizeHint != null) AddRow(geo, "sizeHint", $"{n.SizeHint.W} × {n.SizeHint.H}");
         if (n.SizePolicy != null) AddRow(geo, "sizePolicy", $"{n.SizePolicy.H} / {n.SizePolicy.V}");
 
-        var state = NewGroup("状态");
+        var state = NewGroup("状态（点击实时改）");
         AddRow(state, "可见", n.Visible ? "是" : "否");
-        AddRow(state, "启用", n.Enabled ? "是" : "否");
-        if (n.Checked.HasValue) AddRow(state, "选中", n.Checked.Value ? "是" : "否");
+        var chkEnabled = MakeStyleCheck("启用", n.Enabled, "enabled", n.Id);
+        AddRow(state, "启用状态", chkEnabled);
+        if (n.Checked.HasValue)
+        {
+            var chkChecked = MakeStyleCheck("选中", n.Checked.Value, "checked", n.Id);
+            AddRow(state, "选中状态", chkChecked);
+        }
         AddRow(state, "直接子控件", n.ChildCount.ToString());
 
-        var look = NewGroup("外观（回车实时改）");
-        if (n.Font != null)
+        // 按控件能力分类显示外观属性
+        bool hasFont = n.Font != null;
+        bool hasText = !string.IsNullOrEmpty(n.Name) || n.RichText != null;
+        string wCategory = ClassifyWidget(n.Cls, hasText, n.Layout != null);
+
+        var look = NewGroup($"外观（{wCategory}·回车实时改）");
+        if (hasFont)
         {
-            AddRow(look, "字体族", n.Font.Family);
+            AddRow(look, "字体族", MakeEditor(n.Font!.Family, "fontFamily", n.Id));
             var fRow = new StackPanel { Orientation = Orientation.Horizontal };
-            fRow.Children.Add(MakeEditor(n.Font.Size.ToString(), "fontSize", n.Id));
+            fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
             fRow.Children.Add(new TextBlock
             {
                 Text = " pt", VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
             });
             AddRow(look, "字号", fRow);
+
+            // 字体样式：加粗/斜体/下划线/删除线（一行放两个）
+            var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal };
+            styleRow1.Children.Add(MakeStyleCheck("加粗", n.Font.Bold, "bold", n.Id));
+            styleRow1.Children.Add(MakeStyleCheck("斜体", n.Font.Italic, "italic", n.Id));
+            AddRow(look, "字形", styleRow1);
+            var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal };
+            styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
+            styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
+            AddRow(look, "装饰", styleRow2);
         }
-        if (!string.IsNullOrEmpty(n.Fg)) AddColorEditable(look, "前景", n.Fg!, "fg", n.Id);
-        if (!string.IsNullOrEmpty(n.Bg)) AddColorEditable(look, "背景", n.Bg!, "bg", n.Id);
+        // 文字类控件显示前景色；所有控件显示背景色
+        if (hasText || hasFont)
+            AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id);
+        AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
+
+        // 文字对齐（有 alignment 的控件，如 QLabel/QPushButton）
+        if (n.Alignment.HasValue)
+        {
+            AddRow(look, "文字对齐", MakeAlignmentCombo(n.Alignment, n.Id));
+        }
+
+        // 工具提示（所有控件）
+        AddRow(look, "工具提示", MakeEditor(n.ToolTip ?? "", "toolTip", n.Id));
+
+        // 占位符文本（输入类控件）
+        if (!string.IsNullOrEmpty(n.PlaceholderText) || n.Cls.Contains("LineEdit") || n.Cls.Contains("TextEdit") || n.Cls.Contains("SpinBox") || n.Cls.Contains("ComboBox"))
+        {
+            AddRow(look, "占位符", MakeEditor(n.PlaceholderText ?? "", "placeholderText", n.Id));
+        }
+
+        // 数值（SpinBox/Slider/ProgressBar 等）
+        if (n.Cls.Contains("SpinBox") || n.Cls.Contains("Slider") || n.Cls.Contains("ProgressBar") || n.Cls.Contains("Dial") || n.Cls.Contains("ScrollBar"))
+        {
+            AddRow(look, "当前值", MakeNumericEditor("0", "value", n.Id, min: -100000, max: 1000000, step: 1, width: 80));
+        }
+
+        // 最小/最大尺寸约束
+        if (n.MinimumSize != null || n.MaximumSize != null)
+        {
+            var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
+            if (n.MinimumSize != null)
+            {
+                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.W.ToString(), "minimumWidth", n.Id, min: 0, max: 10000, step: 1, width: 60));
+                sizeRow.Children.Add(new TextBlock { Text = "×", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), Foreground = DimBrush });
+                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.H.ToString(), "minimumHeight", n.Id, min: 0, max: 10000, step: 1, width: 60));
+            }
+            AddRow(look, "最小尺寸 宽×高", sizeRow);
+            var maxRow = new StackPanel { Orientation = Orientation.Horizontal };
+            if (n.MaximumSize != null)
+            {
+                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.W.ToString(), "maximumWidth", n.Id, min: 0, max: 100000, step: 1, width: 60));
+                maxRow.Children.Add(new TextBlock { Text = "×", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), Foreground = DimBrush });
+                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.H.ToString(), "maximumHeight", n.Id, min: 0, max: 100000, step: 1, width: 60));
+            }
+            AddRow(look, "最大尺寸 宽×高", maxRow);
+        }
+
+        // SVG 描边（text 是 <svg> 字符串的控件）
+        if (!string.IsNullOrEmpty(n.SvgStroke) || !string.IsNullOrEmpty(n.SvgStrokeWidth))
+        {
+            if (!string.IsNullOrEmpty(n.SvgStroke))
+                AddColorEditable(look, "描边颜色", n.SvgStroke!, "svgStroke", n.Id);
+            if (!string.IsNullOrEmpty(n.SvgStrokeWidth))
+                AddRow(look, "描边宽度", MakeNumericEditor(n.SvgStrokeWidth!, "svgStrokeWidth", n.Id, min: 0, max: 20, step: 0.5, width: 70));
+        }
+
+        // 图片信息（有 pixmap 的控件）
+        if (n.HasPixmap)
+        {
+            var pixInfo = n.PixmapSize != null ? $"{n.PixmapSize.W} × {n.PixmapSize.H} px" : "已加载";
+            AddRow(look, "图片尺寸", pixInfo);
+
+            // 原始图片路径（只读显示），区分来源
+            if (!string.IsNullOrEmpty(n.PixmapPath))
+            {
+                var pathBox = new TextBox
+                {
+                    Text = n.PixmapPath,
+                    IsReadOnly = true,
+                    Padding = new Thickness(4, 2, 4, 2),
+                    Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+                    Foreground = DimBrush,
+                    BorderBrush = (Brush)FindResource("BorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    FontFamily = new FontFamily("Cascadia Mono,Consolas"),
+                    FontSize = 11,
+                };
+                string pathLabel = n.PixmapPathSource == "from_icon" ? "图片来源（图标）" : "图片路径";
+                AddRow(look, pathLabel, pathBox);
+            }
+
+            // 换图片：路径输入框 + 选择文件按钮
+            var picRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var pathEdit = MakeEditor("", "pixmapPath", n.Id);
+            pathEdit.Width = 180;
+            pathEdit.ToolTip = "输入新图片路径，回车生效";
+            var btnPick = new Button
+            {
+                Content = "选择图片",
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(6, 0, 0, 0),
+            };
+            btnPick.Click += (_, _) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|所有文件|*.*",
+                    Title = "选择图片",
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    pathEdit.Text = dlg.FileName;
+                    _session.SendCommand($"SET:{n.Id[1..]}:pixmapPath:{dlg.FileName}");
+                }
+            };
+            picRow.Children.Add(pathEdit);
+            picRow.Children.Add(btnPick);
+            AddRow(look, "换图片", picRow);
+
+            // 自适应大小（scaledContents）
+            var chkScale = new CheckBox { Content = "自适应控件大小", VerticalAlignment = VerticalAlignment.Center };
+            chkScale.IsChecked = n.ScaledContents == true;
+            chkScale.Checked += (_, _) =>
+            {
+                if (!_rendering) _session.SendCommand($"SET:{n.Id[1..]}:scaledContents:1");
+            };
+            chkScale.Unchecked += (_, _) =>
+            {
+                if (!_rendering) _session.SendCommand($"SET:{n.Id[1..]}:scaledContents:0");
+            };
+            AddRow(look, "显示方式", chkScale);
+        }
+        if (n.HasIcon)
+        {
+            var iconInfo = n.IconSize != null ? $"{n.IconSize.W} × {n.IconSize.H} px" : "已设置";
+            AddRow(look, "图标尺寸", iconInfo);
+        }
+
+        // 自绘控件提示
+        if (n.IsCustomPaint)
+        {
+            AddRow(look, "自绘控件", "该控件重写了 paintEvent，描边/绘制逻辑在源码中，需手动修改");
+        }
+
+        // 父级布局参数（本控件被哪个布局管，边距/间距/拉伸可实时改）
+        if (n.ParentLayout != null)
+        {
+            var pl = NewGroup("布局位置（回车实时改）");
+            AddRow(pl, "布局类型", n.ParentLayout.Type);
+            var pm = n.ParentLayout.Margin;
+            if (pm is { Count: 4 })
+            {
+                var mRow = new StackPanel { Orientation = Orientation.Horizontal };
+                mRow.Children.Add(MakeNumericEditor(pm[0].ToString(), "marginL", n.Id, min: 0, max: 500, step: 1, width: 55));
+                mRow.Children.Add(new TextBlock { Text = " 左", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+                mRow.Children.Add(MakeNumericEditor(pm[1].ToString(), "marginT", n.Id, min: 0, max: 500, step: 1, width: 55));
+                mRow.Children.Add(new TextBlock { Text = " 上", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+                mRow.Children.Add(MakeNumericEditor(pm[2].ToString(), "marginR", n.Id, min: 0, max: 500, step: 1, width: 55));
+                mRow.Children.Add(new TextBlock { Text = " 右", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+                mRow.Children.Add(MakeNumericEditor(pm[3].ToString(), "marginB", n.Id, min: 0, max: 500, step: 1, width: 55));
+                mRow.Children.Add(new TextBlock { Text = " 下", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+                AddRow(pl, "边距", mRow);
+            }
+            var sRow = new StackPanel { Orientation = Orientation.Horizontal };
+            sRow.Children.Add(MakeNumericEditor(n.ParentLayout.Spacing.ToString(), "spacing", n.Id, min: 0, max: 200, step: 1, width: 60));
+            sRow.Children.Add(new TextBlock { Text = " px（控件之间）", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+            AddRow(pl, "间距", sRow);
+            var stRow = new StackPanel { Orientation = Orientation.Horizontal };
+            stRow.Children.Add(MakeNumericEditor(n.ParentLayout.Stretch.ToString(), "stretch", n.Id, min: 0, max: 100, step: 1, width: 60));
+            stRow.Children.Add(new TextBlock { Text = "（越大越占多余空间）", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+            AddRow(pl, "拉伸", stRow);
+        }
 
         if (n.Layout != null)
         {
-            var lay = NewGroup("布局");
+            var lay = NewGroup("容器自身布局");
             AddRow(lay, "布局类型", n.Layout.Type);
             if (n.Layout.Margin is { Count: 4 } m)
                 AddRow(lay, "内边距 L/T/R/B", $"{m[0]}, {m[1]}, {m[2]}, {m[3]}");
@@ -643,16 +994,42 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(n.StyleSheet))
         {
-            var qss = NewGroup("QSS 样式表");
+            var qss = NewGroup("QSS 样式表（Ctrl+Enter 应用）");
             var box = new TextBox
             {
                 Text = n.StyleSheet,
-                IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
                 FontFamily = new FontFamily("Cascadia Mono,Consolas"),
                 FontSize = 11,
                 MaxHeight = 220,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(4, 2, 4, 2),
+                Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+                Foreground = WhiteBrush,
+                BorderBrush = (Brush)FindResource("BorderBrush"),
+                BorderThickness = new Thickness(1),
+                AcceptsReturn = true,
+            };
+            string _qssOrig = n.StyleSheet;
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter && (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0)
+                {
+                    if (!_rendering && box.Text != _qssOrig)
+                    {
+                        _session.SendCommand($"SET:{n.Id[1..]}:styleSheet:{box.Text}");
+                        _qssOrig = box.Text;
+                    }
+                    e.Handled = true;
+                }
+            };
+            box.LostFocus += (_, _) =>
+            {
+                if (!_rendering && box.Text != _qssOrig)
+                {
+                    _session.SendCommand($"SET:{n.Id[1..]}:styleSheet:{box.Text}");
+                    _qssOrig = box.Text;
+                }
             };
             AddRow(qss, "", box);
         }
@@ -671,19 +1048,7 @@ public partial class MainWindow : Window
             btnCode.Click += (_, _) => OpenInVsCode(srcPath);
             var btnCopy = new Button { Content = "复制路径", Style = (Style)FindResource("Btn"), Margin = new Thickness(0, 4, 0, 0) };
             btnCopy.Click += (_, _) => Clipboard.SetText(srcPath);
-            var btnWrite = new Button
-            {
-                Content = "写入源码改动", Style = (Style)FindResource("AccentBtn"),
-                Margin = new Thickness(0, 4, 8, 0),
-            };
-            string hexId = n.Id[1..];
-            btnWrite.Click += (_, _) =>
-            {
-                btnWrite.IsEnabled = false;
-                AppendLog("正在生成源码补丁…");
-                _session.SendCommand($"PATCH:{hexId}");
-            };
-            btnPanel.Children.Add(btnWrite);
+            // 保存修改统一走顶部工具栏按钮，此处仅放「打开 / 复制」
             btnPanel.Children.Add(btnCode);
             btnPanel.Children.Add(btnCopy);
             AddRow(src, "", btnPanel);
@@ -764,30 +1129,215 @@ public partial class MainWindow : Window
         return tb;
     }
 
-    private TextBox GeoEditor(string value, string prop, string nodeId, bool locked)
+    private FrameworkElement GeoEditor(string value, string prop, string nodeId, bool locked,
+        double min = -10000, double max = 100000)
     {
-        var tb = MakeEditor(value, prop, nodeId);
-        if (locked) tb.IsEnabled = false;
-        return tb;
+        var el = MakeNumericEditor(value, prop, nodeId, min: min, max: max, step: 1, width: 80);
+        if (locked) el.IsEnabled = false;
+        return el;
+    }
+
+    /// <summary>数字微调控件：输入框 + 上下箭头按钮，点击/按住可增减。</summary>
+    private FrameworkElement MakeNumericEditor(string value, string prop, string nodeId,
+        double min = 0, double max = 100000, double step = 1, double? width = null)
+    {
+        var grid = new Grid();
+        if (width.HasValue) grid.Width = width.Value;
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+
+        var tb = new TextBox
+        {
+            Text = value ?? "",
+            Padding = new Thickness(4, 2, 2, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1, 1, 0, 1),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(tb, 0);
+        grid.Children.Add(tb);
+
+        var btnGrid = new Grid();
+        btnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        btnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(btnGrid, 1);
+
+        var btnUp = new System.Windows.Controls.Primitives.RepeatButton
+        {
+            Content = "▲",
+            FontSize = 8,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+            Foreground = DimBrush,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(0, 1, 1, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        Grid.SetRow(btnUp, 0);
+
+        var btnDown = new System.Windows.Controls.Primitives.RepeatButton
+        {
+            Content = "▼",
+            FontSize = 8,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+            Foreground = DimBrush,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(0, 0, 1, 1),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        Grid.SetRow(btnDown, 1);
+
+        btnGrid.Children.Add(btnUp);
+        btnGrid.Children.Add(btnDown);
+        grid.Children.Add(btnGrid);
+
+        string _orig = tb.Text?.Trim() ?? "";
+        void Commit()
+        {
+            if (_rendering) return;
+            string v = tb.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(v) || v == _orig) return;
+            _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
+            _orig = v;
+        }
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
+        };
+        tb.LostFocus += (_, _) => Commit();
+
+        void Step(double delta)
+        {
+            if (_rendering) return;
+            double cur;
+            if (!double.TryParse(tb.Text?.Trim(), out cur)) cur = 0;
+            double next = Math.Clamp(cur + delta, min, max);
+            string v = next == (int)next ? ((int)next).ToString() : next.ToString();
+            tb.Text = v;
+            _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
+            _orig = v;
+        }
+        btnUp.Click += (_, _) => Step(step);
+        btnDown.Click += (_, _) => Step(-step);
+
+        // 鼠标悬停高亮
+        btnUp.MouseEnter += (_, _) => btnUp.Foreground = WhiteBrush;
+        btnUp.MouseLeave += (_, _) => btnUp.Foreground = DimBrush;
+        btnDown.MouseEnter += (_, _) => btnDown.Foreground = WhiteBrush;
+        btnDown.MouseLeave += (_, _) => btnDown.Foreground = DimBrush;
+
+        return grid;
+    }
+
+    /// <summary>控件类型分类（小白友好的中文标签）。</summary>
+    private static string ClassifyWidget(string cls, bool hasText, bool hasLayout)
+    {
+        if (cls.EndsWith("Label") || cls.EndsWith("PushButton") || cls.EndsWith("ToolButton")
+            || cls.EndsWith("CheckBox") || cls.EndsWith("RadioButton") || cls.EndsWith("GroupBox")
+            || cls.EndsWith("CommandLinkButton") || cls == "QCommandLinkButton")
+            return "文字类";
+        if (cls.EndsWith("LineEdit") || cls.EndsWith("TextEdit") || cls.EndsWith("PlainTextEdit")
+            || cls.EndsWith("SpinBox") || cls.EndsWith("DoubleSpinBox") || cls.EndsWith("ComboBox")
+            || cls.EndsWith("Slider") || cls.EndsWith("ProgressBar") || cls.EndsWith("Dial"))
+            return "输入类";
+        if (hasLayout || cls.EndsWith("Widget") || cls.EndsWith("Frame") || cls.EndsWith("Dialog")
+            || cls.EndsWith("MainWindow") || cls.EndsWith("ScrollArea") || cls.EndsWith("Splitter")
+            || cls.EndsWith("TabWidget") || cls.EndsWith("StackedWidget") || cls.EndsWith("DockWidget")
+            || cls.EndsWith("ToolBox"))
+            return "容器类";
+        if (cls.EndsWith("View") || cls.EndsWith("GraphicsView") || cls.EndsWith("OpenGLWidget"))
+            return "绘制/视图类";
+        return "通用类";
+    }
+
+    /// <summary>创建字体样式勾选框（加粗/斜体/下划线/删除线）。</summary>
+    private CheckBox MakeStyleCheck(string label, bool initial, string prop, string nodeId)
+    {
+        var chk = new CheckBox { Content = label, VerticalAlignment = VerticalAlignment.Center };
+        chk.IsChecked = initial;
+        chk.Checked += (_, _) =>
+        {
+            if (!_rendering) _session.SendCommand($"SET:{nodeId[1..]}:{prop}:1");
+        };
+        chk.Unchecked += (_, _) =>
+        {
+            if (!_rendering) _session.SendCommand($"SET:{nodeId[1..]}:{prop}:0");
+        };
+        return chk;
+    }
+
+    /// <summary>创建文字对齐下拉框（左/中/右/上/下）。</summary>
+    private ComboBox MakeAlignmentCombo(int? current, string nodeId)
+    {
+        // Qt.AlignmentFlag 常用值
+        var items = new (string Label, int Value)[]
+        {
+            ("左对齐", 1),       // AlignLeft
+            ("水平居中", 4),     // AlignHCenter
+            ("右对齐", 2),       // AlignRight
+            ("顶部对齐", 32),    // AlignTop
+            ("垂直居中", 128),   // AlignVCenter
+            ("底部对齐", 64),    // AlignBottom
+            ("完全居中", 132),   // AlignCenter = HCenter | VCenter
+        };
+        var cb = new ComboBox { Padding = new Thickness(4, 2, 4, 2) };
+        foreach (var (label, val) in items)
+        {
+            cb.Items.Add(new ComboBoxItem { Content = label, Tag = val });
+            if (current == val) cb.SelectedIndex = cb.Items.Count - 1;
+        }
+        if (cb.SelectedIndex < 0 && current.HasValue)
+        {
+            // 自定义位组合，显示为"自定义"
+            cb.Items.Insert(0, new ComboBoxItem { Content = $"自定义({current})", Tag = current.Value });
+            cb.SelectedIndex = 0;
+        }
+        cb.SelectionChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            if (cb.SelectedItem is ComboBoxItem item && item.Tag is int v)
+                _session.SendCommand($"SET:{nodeId[1..]}:alignment:{v}");
+        };
+        return cb;
     }
 
     private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var tb = MakeEditor(hex.ToUpperInvariant(), prop, nodeId);
+        tb.Width = 110;
+
         try
         {
             var color = (Color)ColorConverter.ConvertFromString(hex);
-            panel.Children.Add(new Border
+            var swatch = new Border
             {
-                Width = 14, Height = 14, CornerRadius = new CornerRadius(2),
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(3),
                 Background = new SolidColorBrush(color),
                 BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 6, 0),
-            });
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "点击选取颜色",
+            };
+            swatch.MouseLeftButtonUp += (_, _) =>
+            {
+                var dlg = new Views.ColorPickerDialog(color) { Owner = this };
+                if (dlg.ShowDialog() == true)
+                {
+                    var chosen = dlg.Selected;
+                    swatch.Background = new SolidColorBrush(chosen);
+                    tb.Text = $"#{chosen.R:X2}{chosen.G:X2}{chosen.B:X2}";
+                    tb.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
+                }
+            };
+            panel.Children.Add(swatch);
         }
-        catch { /* 颜色解析失败只显示输入框 */ }
-        var tb = MakeEditor(hex.ToUpperInvariant(), prop, nodeId);
-        tb.Width = 110;
+        catch { /* 颜色解析失败：只留 hex 输入框 */ }
         panel.Children.Add(tb);
         AddRow(gb, label, panel);
     }
@@ -817,6 +1367,14 @@ public partial class MainWindow : Window
 
         var root = new DockPanel { Margin = new Thickness(12) };
 
+        // 先统计总改动数（PATCH_ALL 走 MultiFiles，单控件走 Edits）
+        int totalEditsPre = 0;
+        if (patch.MultiFiles is { Count: > 0 })
+            foreach (var fp in patch.MultiFiles)
+                totalEditsPre += fp.Edits?.Count ?? 0;
+        else
+            totalEditsPre = patch.Edits?.Count ?? 0;
+
         // 底部按钮
         var btnBar = new StackPanel
         {
@@ -826,9 +1384,9 @@ public partial class MainWindow : Window
         };
         var btnApply = new Button
         {
-            Content = patch.Edits is { Count: > 0 } ? $"保存修改（{patch.Edits!.Count} 处）" : "没有可写入的修改",
+            Content = totalEditsPre > 0 ? $"保存修改（{totalEditsPre} 处）" : "没有可写入的修改",
             Style = (Style)FindResource("AccentBtn"),
-            IsEnabled = patch.Edits is { Count: > 0 },
+            IsEnabled = totalEditsPre > 0,
         };
         var btnCancel = new Button { Content = "取消", Style = (Style)FindResource("Btn"), Margin = new Thickness(6, 0, 0, 0) };
         btnBar.Children.Add(btnApply);
@@ -838,17 +1396,17 @@ public partial class MainWindow : Window
 
         // 内容
         var body = new StackPanel();
-        body.Children.Add(new TextBlock
-        {
-            Text = patch.File,
-            Foreground = DimBrush,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8),
-        });
 
-        if (patch.Edits is { Count: > 0 })
+        void RenderEdits(List<PatchEdit> edits, string filePath)
         {
-            foreach (var e in patch.Edits!)
+            body.Children.Add(new TextBlock
+            {
+                Text = filePath,
+                Foreground = DimBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4),
+            });
+            foreach (var e in edits)
             {
                 body.Children.Add(new TextBlock
                 {
@@ -876,9 +1434,38 @@ public partial class MainWindow : Window
                 });
             }
         }
-        else
+
+        int totalEdits = 0;
+        if (patch.MultiFiles is { Count: > 0 })
+        {
+            foreach (var fp in patch.MultiFiles)
+            {
+                if (fp.Edits is { Count: > 0 })
+                {
+                    RenderEdits(fp.Edits, fp.File);
+                    totalEdits += fp.Edits.Count;
+                }
+            }
+        }
+        else if (patch.Edits is { Count: > 0 })
+        {
+            RenderEdits(patch.Edits, patch.File);
+            totalEdits = patch.Edits.Count;
+        }
+
+        if (totalEdits == 0)
         {
             body.Children.Add(new TextBlock { Text = "没有可自动回写的改动。", Foreground = YellowBrushRef() });
+        }
+        else
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = $"共 {totalEdits} 处改动",
+                Foreground = OkBrush,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 8, 0, 0),
+            });
         }
 
         if (patch.Skipped is { Count: > 0 })
@@ -906,6 +1493,7 @@ public partial class MainWindow : Window
         };
         btnCancel.Click += (_, _) => win.Close();
         win.ShowDialog();
+        BtnSaveAll.IsEnabled = true;
     }
 
     private Brush AccentLightBrush() => (Brush)Application.Current.FindResource("AccentLightBrush");
@@ -972,8 +1560,292 @@ public partial class MainWindow : Window
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) => TxtLog.Clear();
 
-    protected override void OnClosed(EventArgs e)
+    // ==================== 软件模式（截图画布） ====================
+
+    private void ModeChanged(object sender, RoutedEventArgs e)
     {
+        if (_rendering) return;
+        if (RbCanvasMode == null || CanvasHost == null) return;
+        _canvasMode = RbCanvasMode.IsChecked == true;
+        if (_canvasMode)
+        {
+            CanvasHost.Visibility = Visibility.Visible;
+            if (_session.IsRunning)
+            {
+                _targetPid = _session.TargetPid;
+                CreateWindowCards();
+            }
+            AppendLog("切换到软件模式：测试软件窗口以截图形式显示在画布");
+        }
+        else
+        {
+            ClearCards();
+            CanvasHost.Visibility = Visibility.Collapsed;
+            AppendLog("切换到插件模式");
+        }
+    }
+
+    /// <summary>从树数据收集所有窗口，在画布上创建截图卡片。</summary>
+    private void CreateWindowCards()
+    {
+        if (!_canvasMode) return;
+
+        var winNodes = new List<UiNode>();
+        void Collect(UiNode n)
+        {
+            if (n.IsWindow && n.Hwnd != null && n.Hwnd != 0)
+                winNodes.Add(n);
+            foreach (var k in n.Kids) Collect(k);
+        }
+        foreach (var r in _rootList) Collect(r);
+
+        // 移除已不存在的卡片
+        var aliveHwnds = new HashSet<IntPtr>(winNodes.Select(n => new IntPtr((long)n.Hwnd!)));
+        var toRemove = _cards.Keys.Where(h => !aliveHwnds.Contains(h)).ToList();
+        foreach (var h in toRemove)
+        {
+            CanvasGrid.Children.Remove(_cards[h].Card);
+            _cards.Remove(h);
+        }
+
+        int offsetX = 60, offsetY = 60;
+        foreach (var n in winNodes)
+        {
+            var hwnd = new IntPtr((long)n.Hwnd!);
+            if (hwnd == IntPtr.Zero) continue;
+            if (!IsWindowVisible(hwnd)) continue;
+
+            if (!_cards.TryGetValue(hwnd, out var card))
+            {
+                card = new WindowCard
+                {
+                    Hwnd = hwnd,
+                    NodeId = n.Id,
+                    Title = n.WindowTitle ?? n.Cls,
+                    X = offsetX,
+                    Y = offsetY,
+                    W = Math.Max(200, n.W),
+                    H = Math.Max(150, n.H),
+                };
+                offsetX += 50; offsetY += 50;
+                BuildCardUI(card);
+                _cards[hwnd] = card;
+                CanvasGrid.Children.Add(card.Card);
+            }
+            card.Title = n.WindowTitle ?? n.Cls;
+            card.TitleText.Text = card.Title;
+        }
+
+        CanvasHint.Visibility = _cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CanvasInfo.Text = $"画布 6000×4000 · {_cards.Count} 个窗口（截图模式）";
+        RefreshScreenshots();
+        UpdateConnections();
+    }
+
+    /// <summary>构建单个窗口卡片的 UI（标题栏 + 截图）。</summary>
+    private void BuildCardUI(WindowCard card)
+    {
+        var titleBar = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x32)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96)),
+            BorderThickness = new Thickness(1, 1, 1, 0),
+            Padding = new Thickness(8, 4, 8, 4),
+            Cursor = System.Windows.Input.Cursors.Hand,
+        };
+        card.TitleText = new TextBlock
+        {
+            Text = card.Title,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
+            FontSize = 12,
+            FontWeight = FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        titleBar.Child = card.TitleText;
+
+        card.Img = new Image
+        {
+            Width = card.W,
+            Height = card.H,
+            Stretch = System.Windows.Media.Stretch.None,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+
+        var imgBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1E)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96)),
+            BorderThickness = new Thickness(1),
+            Child = card.Img,
+            Width = card.W,
+            Height = card.H,
+        };
+
+        var container = new StackPanel { Orientation = Orientation.Vertical };
+        container.Children.Add(titleBar);
+        container.Children.Add(imgBorder);
+
+        card.Card = new Border
+        {
+            Child = container,
+            Width = card.W,
+            Height = card.H + 28,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Color.FromRgb(0xFF, 0x32, 0x96),
+                BlurRadius = 12,
+                ShadowDepth = 0,
+                Opacity = 0.3,
+            },
+        };
+        Canvas.SetLeft(card.Card, card.X);
+        Canvas.SetTop(card.Card, card.Y);
+        Canvas.SetZIndex(card.Card, 10);
+
+        // 拖拽
+        titleBar.MouseLeftButtonDown += (s, e) =>
+        {
+            card.Dragging = true;
+            card.DragOffset = e.GetPosition(CanvasGrid);
+            card.DragOffset.X -= card.X;
+            card.DragOffset.Y -= card.Y;
+            titleBar.CaptureMouse();
+            Canvas.SetZIndex(card.Card, 100);
+        };
+        titleBar.MouseLeftButtonUp += (s, e) =>
+        {
+            card.Dragging = false;
+            titleBar.ReleaseMouseCapture();
+            Canvas.SetZIndex(card.Card, 10);
+        };
+        titleBar.MouseMove += (s, e) =>
+        {
+            if (!card.Dragging) return;
+            var p = e.GetPosition(CanvasGrid);
+            card.X = (int)(p.X - card.DragOffset.X);
+            card.Y = (int)(p.Y - card.DragOffset.Y);
+            Canvas.SetLeft(card.Card, card.X);
+            Canvas.SetTop(card.Card, card.Y);
+            UpdateConnections();
+        };
+    }
+
+    /// <summary>定时刷新所有窗口截图。</summary>
+    private void RefreshScreenshots()
+    {
+        if (!_canvasMode) return;
+        foreach (var card in _cards.Values)
+        {
+            try
+            {
+                var bmp = CaptureWindow(card.Hwnd);
+                if (bmp != null)
+                {
+                    card.Img.Source = bmp;
+                    card.Img.Width = bmp.PixelWidth;
+                    card.Img.Height = bmp.PixelHeight;
+                    card.W = bmp.PixelWidth;
+                    card.H = bmp.PixelHeight;
+                    card.Card.Width = card.W;
+                    card.Card.Height = card.H + 28;
+                }
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>用 PrintWindow 截取窗口画面。</summary>
+    private BitmapSource? CaptureWindow(IntPtr hwnd)
+    {
+        if (!GetWindowRect(hwnd, out var rect)) return null;
+        int w = rect.Right - rect.Left;
+        int h = rect.Bottom - rect.Top;
+        if (w <= 0 || h <= 0) return null;
+
+        IntPtr hdcScreen = GetWindowDC(hwnd);
+        IntPtr hdcMem = CreateCompatibleDC(hdcScreen);
+        IntPtr hBitmap = CreateCompatibleBitmap(hdcScreen, w, h);
+        IntPtr hOld = SelectObject(hdcMem, hBitmap);
+
+        try
+        {
+            // PrintWindow 可以抓取被遮挡的窗口
+            bool ok = PrintWindow(hwnd, hdcMem, PW_RENDERFULLCONTENT);
+            if (!ok)
+            {
+                // 降级用 BitBlt 抓可见区域
+                BitBlt(hdcMem, 0, 0, w, h, hdcScreen, 0, 0, SRCCOPY);
+            }
+
+            var bmp = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                hBitmap, IntPtr.Zero, Int32Rect.Empty,
+                System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+            bmp.Freeze();
+            return bmp;
+        }
+        finally
+        {
+            SelectObject(hdcMem, hOld);
+            DeleteObject(hBitmap);
+            DeleteDC(hdcMem);
+            ReleaseDC(hwnd, hdcScreen);
+        }
+    }
+
+    /// <summary>画布滚动时不需要特殊处理（卡片是 WPF 元素，自动跟随滚动）。</summary>
+    private void CanvasScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // WPF 元素自动跟随 ScrollViewer 滚动，无需手动处理
+    }
+
+    /// <summary>根据 owner 关系画连线。</summary>
+    private void UpdateConnections()
+    {
+        ConnectionCanvas.Children.Clear();
+        if (_cards.Count < 2) return;
+
+        var brush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96));
+        brush.Opacity = 0.6;
+
+        foreach (var card in _cards.Values)
+        {
+            var owner = GetWindow(card.Hwnd, GW_OWNER);
+            if (owner == IntPtr.Zero || !_cards.TryGetValue(owner, out var parent))
+                continue;
+
+            double x1 = parent.X + parent.W;
+            double y1 = parent.Y + parent.H / 2.0 + 14;
+            double x2 = card.X;
+            double y2 = card.Y + card.H / 2.0 + 14;
+
+            var line = new System.Windows.Shapes.Line
+            {
+                X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
+                Stroke = brush,
+                StrokeThickness = 2,
+                StrokeDashArray = new DoubleCollection(new double[] { 4, 3 }),
+            };
+            Canvas.SetZIndex(line, 5);
+            ConnectionCanvas.Children.Add(line);
+        }
+    }
+
+    /// <summary>清除所有卡片。</summary>
+    private void ClearCards()
+    {
+        foreach (var card in _cards.Values)
+        {
+            CanvasGrid.Children.Remove(card.Card);
+        }
+        _cards.Clear();
+        ConnectionCanvas.Children.Clear();
+    }
+
+        protected override void OnClosed(EventArgs e)
+    {
+        try { ClearCards(); } catch { /* ignore */ }
         try { _session.Stop(); } catch { /* ignore */ }
         try { SaveSettings(); } catch { /* ignore */ }
         base.OnClosed(e);

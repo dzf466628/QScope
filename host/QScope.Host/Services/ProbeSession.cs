@@ -17,6 +17,7 @@ public class ProbeSession
     private string _workdir = "";
 
     public bool IsRunning => _proc is { HasExited: false };
+    public int? TargetPid => _proc is { HasExited: false } ? _proc.Id : null;
     public string Session => _session;
 
     public event Action<string>? OnLog;

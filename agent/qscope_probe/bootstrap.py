@@ -38,6 +38,13 @@ def install() -> None:
     # 用 WeakKeyDictionary：控件被 GC 后条目自动摘除，既不泄漏，也避免
     # CPython 复用 id() 地址导致新控件被错挂旧控件的源码位置。
     source_records: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+    # QPixmap 源路径记录：id(pixmap) -> 文件路径。
+    # QPixmap 不是 QObject，不能用 WeakKeyDictionary，用 id() 映射。
+    # QPixmap 通常被 QLabel 持有，生命周期与控件一致，id 复用风险可接受。
+    pixmap_paths_direct: dict[int, str] = {}   # 直接 QPixmap("path") 加载
+    pixmap_paths_from_icon: dict[int, str] = {} # 从 QIcon.pixmap() 生成
+    # QIcon 源路径记录：id(icon) -> 文件路径。
+    icon_paths: dict[int, str] = {}
 
     def user_frame() -> tuple[str | None, int | None]:
         frames = traceback.extract_stack()
@@ -62,6 +69,53 @@ def install() -> None:
 
     QWidget.__init__ = patched_widget_init  # type: ignore[assignment]
 
+    # Patch QPixmap.__init__：记录从文件加载的图片路径
+    try:
+        from PyQt6.QtGui import QPixmap
+        orig_pixmap_init = QPixmap.__init__
+
+        def patched_pixmap_init(self, *args, **kwargs):
+            orig_pixmap_init(self, *args, **kwargs)
+            try:
+                if args and isinstance(args[0], str):
+                    pixmap_paths_direct[id(self)] = args[0]
+            except Exception:
+                pass
+
+        QPixmap.__init__ = patched_pixmap_init  # type: ignore[assignment]
+
+        # Patch QIcon.__init__：记录从文件加载的图标路径
+        from PyQt6.QtGui import QIcon
+        orig_icon_init = QIcon.__init__
+
+        def patched_icon_init(self, *args, **kwargs):
+            orig_icon_init(self, *args, **kwargs)
+            try:
+                if args and isinstance(args[0], str):
+                    icon_paths[id(self)] = args[0]
+            except Exception:
+                pass
+
+        QIcon.__init__ = patched_icon_init  # type: ignore[assignment]
+
+        # Patch QIcon.pixmap()：把 icon 的路径传递给生成的 pixmap，
+        # 这样 setPixmap(icon.pixmap(40,40)) 也能追溯到原始图片路径。
+        orig_icon_pixmap = QIcon.pixmap
+
+        def patched_icon_pixmap(self, *args, **kwargs):
+            pm = orig_icon_pixmap(self, *args, **kwargs)
+            try:
+                p = icon_paths.get(id(self))
+                if p and pm is not None and not pm.isNull():
+                    pixmap_paths_from_icon[id(pm)] = p
+            except Exception:
+                pass
+            return pm
+
+        QIcon.pixmap = patched_icon_pixmap  # type: ignore[assignment]
+    except Exception:
+        pass  # PyQt6 无 QPixmap/QIcon 时跳过
+
     runtime_holder: dict = {"started": False}
     orig_app_init = QApplication.__init__
 
@@ -73,7 +127,7 @@ def install() -> None:
         try:
             from .runtime import ProbeRuntime
 
-            rt = ProbeRuntime(app_self, source_records, workdirs)
+            rt = ProbeRuntime(app_self, source_records, workdirs, pixmap_paths_direct, pixmap_paths_from_icon, icon_paths)
             rt.start()
             # 挂到 app 上防 GC，同时方便外部调试
             app_self._QSCOPE_runtime = rt  # type: ignore[attr-defined]

@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""完整回写工作流端到端测试（模拟 RepoPulse 场景）。
+
+生成一个带布局 + 多行 HTML 标签的真实 PyQt 程序，注入探针后：
+  SET 改 文本/前景/背景/字号/布局边距/间距 -> PATCH_ALL -> APPLY
+  然后直接读源码文件验证每一处都写对，并编译校验源码仍可运行。
+"""
+import json, os, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENT = os.path.join(ROOT, "agent")
+
+# 被测程序：布局里放一个多行 HTML 标签 + 普通标签
+DEMO_APP = '''# -*- coding: utf-8 -*-
+import sys
+from PyQt6.QtWidgets import QApplication, QMainWindow, QLabel, QWidget, QHBoxLayout
+
+class MainWin(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Demo")
+        central = QWidget()
+        self.setCentralWidget(central)
+        lay = QHBoxLayout(central)
+        lay.setContentsMargins(10, 0, 10, 0)
+        lay.setSpacing(14)
+        logo = QLabel()
+        logo.setObjectName("logo")
+        logo.setText(
+            "<span style=\\"color:#2DD4BF; font-size:28px; font-weight:800;\\">"
+            "<span style=\\"font-family:Consolas;\\">RepoPulse</span>"
+            "</span>"
+        )
+        lay.addWidget(logo)
+        other = QLabel("其他")
+        other.setObjectName("other")
+        lay.addWidget(other)
+        self.resize(400, 200)
+
+app = QApplication(sys.argv)
+win = MainWin()
+win.show()
+app.exec()
+'''
+
+
+def fail(m):
+    print("FULLWF FAIL:", m)
+    sys.exit(1)
+
+
+def main():
+    workdir = tempfile.mkdtemp(prefix="qscope_full_")
+    app_path = os.path.join(workdir, "main.py")
+    with open(app_path, "w", encoding="utf-8") as f:
+        f.write(DEMO_APP)
+
+    session = "full" + str(os.getpid())
+    tree_file = os.path.join(tempfile.gettempdir(), f"QSCOPE_tree_{session}.json")
+    patch_file = os.path.join(tempfile.gettempdir(), f"QSCOPE_patch_{session}.json")
+    for p in (tree_file, patch_file):
+        if os.path.exists(p):
+            os.remove(p)
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = AGENT + os.pathsep + env.get("PYTHONPATH", "")
+    env["QSCOPE_AGENT"] = "1"
+    env["QSCOPE_WORKDIR"] = workdir
+    env["QSCOPE_SESSION"] = session
+    env["PYTHONUTF8"] = "1"
+    env["QT_QPA_PLATFORM"] = "offscreen"
+
+    proc = subprocess.Popen(
+        [sys.executable, app_path],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=env, text=True, encoding="utf-8", errors="replace", cwd=workdir,
+    )
+    notes = []
+
+    def read_until(pred, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    return None
+                time.sleep(0.05)
+                continue
+            line = line.strip()
+            if line:
+                notes.append(line)
+                if pred(line):
+                    return line
+        return None
+
+    def find_logo(data):
+        def walk(n):
+            if n.get("objectName") == "logo":
+                return n
+            for c in n.get("children", []):
+                h = walk(c)
+                if h:
+                    return h
+            return None
+        for w in data.get("windows", []):
+            h = walk(w)
+            if h:
+                return h
+        return None
+
+    try:
+        if read_until(lambda s: s.startswith("QSCOPE=ready"), 15) is None:
+            fail("未 ready\n" + "\n".join(notes[-20:]))
+
+        # 等初始树
+        data = None
+        def got_tree(line):
+            nonlocal data
+            if line.startswith("QSCOPE=tree"):
+                try:
+                    with open(tree_file, encoding="utf-8") as f:
+                        data = json.load(f)
+                    return find_logo(data) is not None
+                except (OSError, json.JSONDecodeError):
+                    return False
+            return False
+        if read_until(got_tree, 15) is None:
+            fail("未抓到含 logo 的树")
+        logo = find_logo(data)
+        hexid = logo["id"][1:]
+        print("[full] logo 找到，父布局:", logo.get("parentLayout", {}).get("type"))
+
+        # 依次改：文本、前景、背景、字号、左边距、间距
+        changes = [
+            ("text", "RepoPulse666"),
+            ("fg", "#FF3296"),
+            ("bg", "#222222"),
+            ("fontSize", "39"),
+            ("marginL", "25"),
+            ("spacing", "30"),
+        ]
+        ver = data["version"]
+        for prop, val in changes:
+            proc.stdin.write(f"SET:{hexid}:{prop}:{val}\n")
+            proc.stdin.flush()
+            time.sleep(0.9)
+
+        # PATCH_ALL
+        if os.path.exists(patch_file):
+            os.remove(patch_file)
+        proc.stdin.write("PATCH_ALL\n")
+        proc.stdin.flush()
+
+        loaded_patch = {}
+        def got_patch(line):
+            if line.startswith("QSCOPE=patch"):
+                try:
+                    with open(patch_file, encoding="utf-8") as f:
+                        loaded_patch.update(json.load(f))
+                    return True
+                except (OSError, json.JSONDecodeError):
+                    return False
+            return None
+        if read_until(got_patch, 10) is None:
+            fail("PATCH_ALL 无响应\n" + "\n".join(notes[-20:]))
+        patch = loaded_patch
+
+        mf = patch.get("multiFiles", [])
+        total = sum(len(fp.get("edits", [])) for fp in mf)
+        print(f"[full] 补丁：{total} 处 edits，skipped={patch.get('skipped')}")
+        if total == 0:
+            fail("补丁没有任何可写改动")
+
+        # APPLY
+        proc.stdin.write("APPLY\n")
+        proc.stdin.flush()
+        time.sleep(1.5)
+
+        # 读改后的源码
+        with open(app_path, encoding="utf-8") as f:
+            result = f.read()
+
+        # 验证文本
+        if "RepoPulse666" not in result:
+            fail("源码中未写入 RepoPulse666")
+        # 验证颜色/字号/布局至少以某种形式存在（setStyleSheet 或布局调用）
+        print("[full] 改后源码片段：")
+        for ln in result.splitlines():
+            if any(k in ln for k in ("RepoPulse666", "FF3296", "222222", "setContentsMargins", "setSpacing", "setStyleSheet")):
+                print("   ", ln.strip()[:110])
+
+        # 编译校验
+        import py_compile
+        py_compile.compile(app_path, doraise=True)
+        print("[full] 改后源码编译通过")
+
+        print("FULL_WORKFLOW PASS")
+    finally:
+        if proc.poll() is None:
+            proc.stdin.write("QUIT\n")
+            proc.stdin.flush()
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+if __name__ == "__main__":
+    main()

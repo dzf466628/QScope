@@ -216,33 +216,44 @@ def widget_text(w) -> str:
     return _plain_text(text).strip()
 
 
-def _is_in_layout(w) -> bool:
-    """判断控件是否被父级布局管理（直接 setGeometry 会被布局顶回来）。"""
+def _find_parent_layout(w):
+    """返回 (直接管理 w 的布局, w 在该布局中的索引)。找不到返回 (None, -1)。"""
     parent = _safe(lambda: w.parentWidget())
     lay = _safe(lambda: parent.layout()) if parent is not None else None
     if lay is None:
-        return False
+        return None, -1
 
-    def visit(l) -> bool:
+    def visit(l):
         try:
             count = l.count()
         except Exception:
-            return False
+            return None
         for i in range(count):
             it = l.itemAt(i)
             if it is None:
                 continue
             if it.widget() is w:
-                return True
+                return (l, i)
             sub = it.layout()
-            if sub is not None and visit(sub):
-                return True
-        return False
+            if sub is not None:
+                r = visit(sub)
+                if r is not None:
+                    return r
+        return None
 
-    return visit(lay)
+    result = visit(lay)
+    if result is None:
+        return None, -1
+    return result
 
 
-def serialize(w, source_records) -> dict[str, Any]:
+def _is_in_layout(w) -> bool:
+    """判断控件是否被父级布局管理（直接 setGeometry 会被布局顶回来）。"""
+    lay, _ = _find_parent_layout(w)
+    return lay is not None
+
+
+def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap_paths_from_icon: dict | None = None) -> dict[str, Any]:
     """序列化单个控件（不含 children）。"""
     from PyQt6.QtGui import QPalette
 
@@ -294,6 +305,23 @@ def serialize(w, source_records) -> dict[str, Any]:
     checked = _safe(lambda: w.isChecked())
     if checked is not None:
         node["checked"] = bool(checked)
+    node["enabled"] = bool(_safe(lambda: w.isEnabled(), True))
+
+    # 工具提示 / 占位符
+    tt = _safe(lambda: w.toolTip(), "")
+    if tt:
+        node["toolTip"] = tt
+    ph = _safe(lambda: w.placeholderText(), "")
+    if ph:
+        node["placeholderText"] = ph
+
+    # 最小/最大尺寸
+    mins = _safe(lambda: w.minimumSize())
+    if mins is not None and (mins.width() > 0 or mins.height() > 0):
+        node["minimumSize"] = {"w": mins.width(), "h": mins.height()}
+    maxs = _safe(lambda: w.maximumSize())
+    if maxs is not None and (maxs.width() < 16777215 or maxs.height() < 16777215):
+        node["maximumSize"] = {"w": maxs.width(), "h": maxs.height()}
 
     # sizeHint / sizePolicy
     sh = _safe(lambda: w.sizeHint())
@@ -316,14 +344,72 @@ def serialize(w, source_records) -> dict[str, Any]:
             "family": _safe(lambda: f.family(), ""),
             "size": _safe(lambda: f.pointSize(), 0),
             "bold": bool(_safe(lambda: f.bold(), False)),
+            "italic": bool(_safe(lambda: f.italic(), False)),
+            "underline": bool(_safe(lambda: f.underline(), False)),
+            "strikeout": bool(_safe(lambda: f.strikeOut(), False)),
         }
+    # 文字对齐（QLabel/QPushButton 等有 alignment 的控件）
+    align = _safe(lambda: w.alignment())
+    if align is not None:
+        try:
+            node["alignment"] = int(align)
+        except Exception:
+            pass
     pal = _safe(lambda: w.palette())
     if pal is not None:
         node["fg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.WindowText)))
         node["bg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.Window)))
     node["styleSheet"] = _safe(lambda: w.styleSheet(), "") or ""
 
-    # 所属布局
+    # 图片 / 图标（只读展示，运行时改图片路径走源码回写）
+    pm = _safe(lambda: w.pixmap())
+    if pm is not None and not pm.isNull():
+        node["hasPixmap"] = True
+        node["pixmapSize"] = {"w": pm.width(), "h": pm.height()}
+        # 优先查直接加载路径，再查从图标生成的间接路径
+        p = None
+        if pixmap_paths_direct:
+            p = pixmap_paths_direct.get(id(pm))
+            if p:
+                node["pixmapPathSource"] = "direct"
+        if p is None and pixmap_paths_from_icon:
+            p = pixmap_paths_from_icon.get(id(pm))
+            if p:
+                node["pixmapPathSource"] = "from_icon"
+        if p:
+            node["pixmapPath"] = p
+    else:
+        node["hasPixmap"] = False
+    # scaledContents：图片是否自适应控件大小
+    sc = _safe(lambda: w.scaledContents())
+    if sc is not None:
+        node["scaledContents"] = bool(sc)
+    ic = _safe(lambda: w.icon())
+    if ic is not None and not ic.isNull():
+        node["hasIcon"] = True
+        isz = _safe(lambda: w.iconSize())
+        if isz is not None:
+            node["iconSize"] = {"w": isz.width(), "h": isz.height()}
+    else:
+        node["hasIcon"] = False
+
+    # 自绘控件：类重写了 paintEvent（描边/自定义绘制都在这里）
+    node["isCustomPaint"] = (
+        type(w).paintEvent is not getattr(__import__("PyQt6.QtWidgets", fromlist=["QWidget"]).QWidget, "paintEvent", None)
+    )
+
+    # SVG 文本：如果 text 是 <svg> 字符串，提取 stroke 颜色/宽度供回写
+    txt = _safe(lambda: w.text(), "")
+    if isinstance(txt, str) and txt.lstrip().startswith("<svg"):
+        import re
+        m = re.search(r'stroke="([^"]+)"', txt)
+        if m:
+            node["svgStroke"] = m.group(1)
+        m2 = re.search(r'stroke-width="([^"]+)"', txt)
+        if m2:
+            node["svgStrokeWidth"] = m2.group(1)
+
+    # 所属布局（本控件自己管理的子布局）
     lay = _safe(lambda: w.layout())
     if lay is not None:
         m = _safe(lambda: lay.contentsMargins())
@@ -331,6 +417,19 @@ def serialize(w, source_records) -> dict[str, Any]:
             "type": type(lay).__name__,
             "margin": [m.left(), m.top(), m.right(), m.bottom()] if m else [0, 0, 0, 0],
             "spacing": _safe(lambda: lay.spacing(), 0),
+        }
+
+    # 父级布局参数（本控件被哪个布局管、边距/间距/拉伸）
+    play, pidx = _find_parent_layout(w)
+    if play is not None:
+        pm = _safe(lambda: play.contentsMargins())
+        stretch = _safe(lambda: play.stretch(pidx), 0)
+        node["parentLayout"] = {
+            "type": type(play).__name__,
+            "margin": [pm.left(), pm.top(), pm.right(), pm.bottom()] if pm else [0, 0, 0, 0],
+            "spacing": _safe(lambda: play.spacing(), 0),
+            "index": pidx,
+            "stretch": int(stretch or 0),
         }
 
     # 源码创建位置（records 以控件对象本身为键，WeakKeyDictionary 自动清理）
@@ -363,7 +462,9 @@ def child_widgets(w, include_windows: bool = False):
     return out
 
 
-def build_windows(source_records: dict, exclude_ids: set[int] | None = None) -> dict[str, Any]:
+def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
+                  pixmap_paths_from_icon: dict | None = None,
+                  exclude_ids: set[int] | None = None) -> dict[str, Any]:
     """枚举所有顶层窗口，递归序列化整棵树。"""
     from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -380,7 +481,7 @@ def build_windows(source_records: dict, exclude_ids: set[int] | None = None) -> 
             return None
         seen.add(rid)
         try:
-            node = serialize(w, source_records)
+            node = serialize(w, source_records, pixmap_paths_direct, pixmap_paths_from_icon)
         except Exception as e:
             node = {
                 "id": f"q{rid:x}", "cls": type(w).__name__, "role": "Unknown",
