@@ -105,7 +105,13 @@ def install() -> None:
             orig_icon_init(self, *args, **kwargs)
             try:
                 if args and isinstance(args[0], str):
+                    icon_paths[_ptr(self)] = args[0]
                     icon_paths[id(self)] = args[0]
+                    # 烧到 Python 属性上（值类型拷贝后可能丢，但 setPixmap 调用瞬间还在）
+                    try:
+                        self._qscope_path = args[0]
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
@@ -118,9 +124,23 @@ def install() -> None:
         def patched_icon_pixmap(self, *args, **kwargs):
             pm = orig_icon_pixmap(self, *args, **kwargs)
             try:
-                p = icon_paths.get(id(self))
+                # 鲁棒查询：_ptr -> id -> Python属性 -> 遍历取最近创建的
+                p = icon_paths.get(_ptr(self)) or icon_paths.get(id(self))
+                if not p:
+                    p = getattr(self, "_qscope_path", None)
+                if not p and icon_paths:
+                    # 取最后一个记录的路径（最近创建的 icon）
+                    for v in reversed(list(icon_paths.values())):
+                        if v:
+                            p = v
+                            break
                 if p and pm is not None and not pm.isNull():
                     pixmap_paths_from_icon[_ptr(pm)] = p
+                    pixmap_paths_from_icon[id(pm)] = p
+                    try:
+                        pm._qscope_path = p
+                    except Exception:
+                        pass
             except Exception:
                 pass
             return pm
@@ -138,11 +158,18 @@ def install() -> None:
                 orig_label_set_pixmap(self, pm)
                 try:
                     if pm is not None and not pm.isNull():
-                        p = pixmap_paths_direct.get(_ptr(pm)) or pixmap_paths_from_icon.get(_ptr(pm))
+                        # 鲁棒查询：_ptr -> id -> Python属性
+                        p = (pixmap_paths_direct.get(_ptr(pm))
+                             or pixmap_paths_from_icon.get(_ptr(pm))
+                             or pixmap_paths_direct.get(id(pm))
+                             or pixmap_paths_from_icon.get(id(pm))
+                             or getattr(pm, "_qscope_path", None))
                         if p:
                             widget_pixmap_paths[_ptr(self)] = p
-                            src = "direct" if _ptr(pm) in pixmap_paths_direct else "from_icon"
+                            widget_pixmap_paths[id(self)] = p
+                            src = "from_icon" if any(p == pixmap_paths_from_icon.get(k) for k in (_ptr(pm), id(pm))) else "direct"
                             widget_pixmap_source[_ptr(self)] = src
+                            widget_pixmap_source[id(self)] = src
                 except Exception:
                     pass
 

@@ -374,20 +374,24 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     if pm is not None and not pm.isNull():
         node["hasPixmap"] = True
         node["pixmapSize"] = {"w": pm.width(), "h": pm.height()}
-        # 优先通过控件查（setPixmap 时记录的，最可靠），再通过 pixmap 对象查
+        # 优先通过控件查（setPixmap 时记录的，最可靠）：同时用 _ptr 和 id
         p = None
         if widget_pixmap_paths:
-            p = widget_pixmap_paths.get(_ptr(w))
+            p = widget_pixmap_paths.get(_ptr(w)) or widget_pixmap_paths.get(id(w))
             if p:
                 node["pixmapPathSource"] = "from_widget"
         if p is None and pixmap_paths_direct:
-            p = pixmap_paths_direct.get(_ptr(pm))
+            p = pixmap_paths_direct.get(_ptr(pm)) or pixmap_paths_direct.get(id(pm))
             if p:
                 node["pixmapPathSource"] = "direct"
         if p is None and pixmap_paths_from_icon:
-            p = pixmap_paths_from_icon.get(_ptr(pm))
+            p = pixmap_paths_from_icon.get(_ptr(pm)) or pixmap_paths_from_icon.get(id(pm))
             if p:
                 node["pixmapPathSource"] = "from_icon"
+        if p is None:
+            p = getattr(pm, "_qscope_path", None)
+            if p:
+                node["pixmapPathSource"] = "from_attr"
         if p:
             node["pixmapPath"] = p
     else:

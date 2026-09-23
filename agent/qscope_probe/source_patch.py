@@ -521,6 +521,32 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             inserts.append((anchor, f'{widget_path}.setScaledContents({sc_val})',
                             "图片自适应（新增）"))
 
+    # 5.85) 图片显示尺寸（pixmapWidth/pixmapHeight）
+    # 主要处理 setPixmap(icon.pixmap(w, h)) 形式，修改 w/h 参数
+    if ("pixmapWidth" in uc or "pixmapHeight" in uc) and widget_path:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c6 = node.value
+            if not (isinstance(c6.func, ast.Attribute) and c6.func.attr == "setPixmap" and c6.args):
+                continue
+            try:
+                if ast.unparse(c6.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c6.args[0]
+            # setPixmap(icon.pixmap(w, h)) —— 修改 w/h 参数
+            if isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute) and arg0.func.attr == "pixmap":
+                if "pixmapWidth" in uc and len(arg0.args) >= 1 and isinstance(arg0.args[0], ast.Constant):
+                    spans.append((arg0.args[0].lineno, arg0.args[0].col_offset,
+                                  arg0.args[0].end_col_offset, str(int(float(uc["pixmapWidth"]))),
+                                  "图片宽度"))
+                if "pixmapHeight" in uc and len(arg0.args) >= 2 and isinstance(arg0.args[1], ast.Constant):
+                    spans.append((arg0.args[1].lineno, arg0.args[1].col_offset,
+                                  arg0.args[1].end_col_offset, str(int(float(uc["pixmapHeight"]))),
+                                  "图片高度"))
+
     # 5.9) 通用属性回写（windowTitle/enabled/toolTip/placeholderText/checked/value/尺寸约束）
     simple_setters = {
         "windowTitle": ("setWindowTitle", "窗口标题", True),
