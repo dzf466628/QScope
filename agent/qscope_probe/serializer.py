@@ -216,7 +216,33 @@ def widget_text(w) -> str:
     return _plain_text(text).strip()
 
 
-def serialize(w, source_records: dict[int, tuple[str | None, int | None]]) -> dict[str, Any]:
+def _is_in_layout(w) -> bool:
+    """判断控件是否被父级布局管理（直接 setGeometry 会被布局顶回来）。"""
+    parent = _safe(lambda: w.parentWidget())
+    lay = _safe(lambda: parent.layout()) if parent is not None else None
+    if lay is None:
+        return False
+
+    def visit(l) -> bool:
+        try:
+            count = l.count()
+        except Exception:
+            return False
+        for i in range(count):
+            it = l.itemAt(i)
+            if it is None:
+                continue
+            if it.widget() is w:
+                return True
+            sub = it.layout()
+            if sub is not None and visit(sub):
+                return True
+        return False
+
+    return visit(lay)
+
+
+def serialize(w, source_records) -> dict[str, Any]:
     """序列化单个控件（不含 children）。"""
     from PyQt6.QtGui import QPalette
 
@@ -236,6 +262,7 @@ def serialize(w, source_records: dict[int, tuple[str | None, int | None]]) -> di
         "hidden": bool(_safe(lambda: w.isHidden(), False)),
         "enabled": bool(_safe(lambda: w.isEnabled(), True)),
         "isWindow": bool(_safe(lambda: w.isWindow(), False)),
+        "inLayout": bool(_is_in_layout(w)),
     }
 
     # 富文本原文（QLabel 用 HTML 拼艺术字/拼色时，保留原始 HTML 另存一栏）
@@ -306,8 +333,8 @@ def serialize(w, source_records: dict[int, tuple[str | None, int | None]]) -> di
             "spacing": _safe(lambda: lay.spacing(), 0),
         }
 
-    # 源码创建位置
-    src = source_records.get(id(w))
+    # 源码创建位置（records 以控件对象本身为键，WeakKeyDictionary 自动清理）
+    src = source_records.get(w)
     if src and src[0]:
         node["srcFile"] = os.path.basename(src[0])
         node["srcPath"] = f"{src[0]}:{src[1]}"

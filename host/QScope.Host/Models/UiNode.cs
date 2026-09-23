@@ -25,6 +25,7 @@ public class UiNode
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [JsonPropertyName("checked")] public bool? Checked { get; set; }
     [JsonPropertyName("isWindow")] public bool IsWindow { get; set; }
+    [JsonPropertyName("inLayout")] public bool InLayout { get; set; }
 
     [JsonPropertyName("windowKind")] public string? WindowKind { get; set; }
     [JsonPropertyName("windowTitle")] public string? WindowTitle { get; set; }

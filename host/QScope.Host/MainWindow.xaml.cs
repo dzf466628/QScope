@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
     private readonly HashSet<string> _expandedIds = new();
+    private readonly AppSettings _settings = AppSettings.Load();
 
     private string? _workdir;
     private string? _pythonExe;
@@ -43,6 +44,45 @@ public partial class MainWindow : Window
             AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
         else
             AppendLog($"探针目录就绪：{_agentDir}");
+
+        RestoreSettings();
+    }
+
+    /// <summary>启动时还原上次的工程 / Python / 窗口布局。</summary>
+    private void RestoreSettings()
+    {
+        if (_settings.WindowWidth is { } w && _settings.WindowHeight is { } h)
+        {
+            Width = w; Height = h;
+            if (_settings.WindowLeft is { } l && _settings.WindowTop is { } t)
+            { Left = l; Top = t; }
+        }
+        ChkInternal.IsChecked = _settings.ShowInternal;
+
+        if (!string.IsNullOrEmpty(_settings.Workdir) && Directory.Exists(_settings.Workdir))
+        {
+            _workdir = _settings.Workdir;
+            TxtWorkdir.Text = _workdir;
+            if (File.Exists(Path.Combine(_workdir, "main.py")))
+                _entry = "main.py";
+            _pythonExe = File.Exists(_settings.PythonExe) ? _settings.PythonExe : null;
+            if (_pythonExe == null)
+                _pythonExe = FindVenvPython(_workdir) ?? FindGlobalPython();
+            TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
+            AppendLog($"已还原上次工程：{_workdir}");
+        }
+    }
+
+    private void SaveSettings()
+    {
+        _settings.Workdir = _workdir;
+        _settings.PythonExe = _pythonExe;
+        _settings.WindowLeft = Left;
+        _settings.WindowTop = Top;
+        _settings.WindowWidth = Width;
+        _settings.WindowHeight = Height;
+        _settings.ShowInternal = ChkInternal.IsChecked == true;
+        _settings.Save();
     }
 
     // ---------------- 工程选择 / Python 探测 ----------------
@@ -481,7 +521,8 @@ public partial class MainWindow : Window
             return (n.Cls.Contains(kw, StringComparison.OrdinalIgnoreCase)
                 || n.ObjectName.Contains(kw, StringComparison.OrdinalIgnoreCase)
                 || n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || (n.WindowTitle?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false));
+                || (n.WindowTitle?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (n.SrcFile?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
         bool Eval(UiNode n)
@@ -557,11 +598,13 @@ public partial class MainWindow : Window
             AddRow(idGroup, "富文本 HTML", rtBox);
         }
 
-        var geo = NewGroup("几何（回车实时改）");
-        AddRow(geo, "X", MakeEditor(n.X.ToString(), "x", n.Id));
-        AddRow(geo, "Y", MakeEditor(n.Y.ToString(), "y", n.Id));
-        AddRow(geo, "宽度", MakeEditor(n.W.ToString(), "w", n.Id));
-        AddRow(geo, "高度", MakeEditor(n.H.ToString(), "h", n.Id));
+        var geo = NewGroup(n.InLayout ? "几何（受父布局管理，只读）" : "几何（回车实时改）");
+        if (n.InLayout)
+            AddRow(geo, "说明", "父级布局自动分配位置/大小，手动改动会被立即顶回");
+        AddRow(geo, "X", GeoEditor(n.X.ToString(), "x", n.Id, n.InLayout));
+        AddRow(geo, "Y", GeoEditor(n.Y.ToString(), "y", n.Id, n.InLayout));
+        AddRow(geo, "宽度", GeoEditor(n.W.ToString(), "w", n.Id, n.InLayout));
+        AddRow(geo, "高度", GeoEditor(n.H.ToString(), "h", n.Id, n.InLayout));
         AddRow(geo, "屏幕位置", $"{n.ScreenX}, {n.ScreenY}");
         if (n.SizeHint != null) AddRow(geo, "sizeHint", $"{n.SizeHint.W} × {n.SizeHint.H}");
         if (n.SizePolicy != null) AddRow(geo, "sizePolicy", $"{n.SizePolicy.H} / {n.SizePolicy.V}");
@@ -690,18 +733,27 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1),
             AcceptsReturn = false,
         };
+        string _original = tb.Text?.Trim() ?? "";
         void Commit()
         {
             if (_rendering) return;
             string v = tb.Text?.Trim() ?? "";
-            if (string.IsNullOrEmpty(v)) return;
+            if (string.IsNullOrEmpty(v) || v == _original) return;
             _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
+            _original = v;
         }
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Commit();
+        return tb;
+    }
+
+    private TextBox GeoEditor(string value, string prop, string nodeId, bool locked)
+    {
+        var tb = MakeEditor(value, prop, nodeId);
+        if (locked) tb.IsEnabled = false;
         return tb;
     }
 
@@ -790,6 +842,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { _session.Stop(); } catch { /* ignore */ }
+        try { SaveSettings(); } catch { /* ignore */ }
         base.OnClosed(e);
     }
 }

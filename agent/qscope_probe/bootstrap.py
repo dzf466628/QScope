@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import sys
 import traceback
+import weakref
 
 
 def _workdirs() -> list[str]:
@@ -33,8 +34,10 @@ def install() -> None:
     workdirs = _workdirs()
     agent_dir = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-    # 源码创建位置登记表：id(widget) -> (file, line)
-    source_records: dict[int, tuple[str | None, int | None]] = {}
+    # 源码创建位置登记表：widget -> (file, line)。
+    # 用 WeakKeyDictionary：控件被 GC 后条目自动摘除，既不泄漏，也避免
+    # CPython 复用 id() 地址导致新控件被错挂旧控件的源码位置。
+    source_records: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
     def user_frame() -> tuple[str | None, int | None]:
         frames = traceback.extract_stack()
@@ -51,7 +54,9 @@ def install() -> None:
     def patched_widget_init(self, *args, **kwargs):
         orig_widget_init(self, *args, **kwargs)
         try:
-            source_records[id(self)] = user_frame()
+            rec = user_frame()
+            if rec[0] is not None:
+                source_records[self] = rec
         except Exception:
             pass
 
