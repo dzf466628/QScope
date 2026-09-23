@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+from PyQt6 import sip
 import queue
 import tempfile
 import threading
@@ -110,13 +111,18 @@ class ProbeRuntime:
     def __init__(self, app, source_records: dict, workdirs: list[str],
                  pixmap_paths_direct: dict | None = None,
                  pixmap_paths_from_icon: dict | None = None,
-                 icon_paths: dict | None = None):
+                 icon_paths: dict | None = None,
+                 widget_pixmap_paths: dict | None = None,
+                 widget_pixmap_source: dict | None = None):
         self.app = app
         self.records = source_records
         self.workdirs = workdirs
         self.pixmap_paths_direct = pixmap_paths_direct or {}
         self.pixmap_paths_from_icon = pixmap_paths_from_icon or {}
         self.icon_paths = icon_paths or {}
+        # 控件 -> 图片路径映射（setPixmap 调用时记录，最可靠）
+        self.widget_pixmap_paths = widget_pixmap_paths or {}
+        self.widget_pixmap_source = widget_pixmap_source or {}
         # 合并查询用：优先直接路径，再用图标间接路径
         self.pixmap_paths = {**self.pixmap_paths_from_icon, **self.pixmap_paths_direct}
 
@@ -221,6 +227,12 @@ class ProbeRuntime:
 
         def _on_quit():
             self._quitting = True
+            # 关闭 stdin，让 stdin 读取线程退出（避免解释器关闭时守护线程阻塞崩溃）
+            try:
+                import sys as _sys
+                _sys.stdin.close()
+            except Exception:
+                pass
             for t_name in ("_dump_timer", "_reconcile_timer", "_cmd_timer"):
                 t = getattr(self, t_name, None)
                 if t is not None:
@@ -228,6 +240,11 @@ class ProbeRuntime:
                         t.stop()
                     except Exception:
                         pass
+            # 立即退出，跳过 Python 解释器清理（守护线程可能还在 IO 上阻塞）
+            try:
+                os._exit(0)
+            except Exception:
+                pass
 
         self.app.aboutToQuit.connect(_on_quit)
 
@@ -276,7 +293,7 @@ class ProbeRuntime:
 
     def dump(self, reason: str = "") -> None:
         try:
-            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, exclude_ids=self._overlay_ids())
+            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, exclude_ids=self._overlay_ids())
             # 树已全量遍历，顺手刷新薄元素拾取缓存
             self._thin_cache = self._collect_thin()
             self.tree_ver += 1
@@ -395,7 +412,7 @@ class ProbeRuntime:
 
     def emit_click(self, w) -> None:
         try:
-            info = serialize(w, self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon)
+            info = serialize(w, self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths)
             _atomic_write(self.click_file, json.dumps(info, ensure_ascii=False))
             print(f"QSCOPE=click id={info['id']}", flush=True)
         except Exception as e:
@@ -438,6 +455,13 @@ class ProbeRuntime:
         return True
 
     # ---------------- 源码回写 ----------------
+    @staticmethod
+    def _ptr(obj):
+        try:
+            return sip.unwrapinstance(obj)
+        except Exception:
+            return id(obj)
+
     def _build_current(self, w) -> dict:
         """汇总控件当前值 + 用户改动 + 父布局源码位置，供 build_patch 使用。"""
         from .serializer import widget_text, _is_in_layout, _find_parent_layout, _looks_rich
@@ -460,6 +484,18 @@ class ProbeRuntime:
         uc = self._user_changes.get(w)
         if uc:
             cur["userChanges"] = dict(uc)
+        # 原图片路径（绝对路径）：用于保存时把新图片复制覆盖到原位置，文件名不变
+        try:
+            pm = w.pixmap()
+            if pm is not None and not pm.isNull():
+                orig_path = self.pixmap_paths.get(self._ptr(pm))
+                if orig_path:
+                    # 相对路径转绝对路径（相对于工程工作目录）
+                    if not os.path.isabs(orig_path) and self.workdirs:
+                        orig_path = os.path.abspath(os.path.join(self.workdirs[0], orig_path))
+                    cur["originalPixmapPath"] = orig_path
+        except Exception:
+            pass
         # 父布局当前完整边距/间距（回写用；布局变量由源码里的 addWidget 反推）
         play, _idx = _find_parent_layout(w)
         if play is not None:
@@ -506,6 +542,7 @@ class ProbeRuntime:
 
         all_files: dict[str, dict] = {}
         all_skipped: list[str] = []
+        all_file_copies: list[dict] = []
         total_edits = 0
 
         for w in list(self._user_changes.keys()):
@@ -521,6 +558,7 @@ class ProbeRuntime:
                         all_files[fp] = {"file": fp, "edits": [], "lines": patch["_lines"]}
                     all_files[fp]["edits"].extend(patch["edits"])
                     total_edits += len(patch["edits"])
+                all_file_copies.extend(patch.get("file_copies", []))
                 all_skipped.extend(patch["skipped"])
             except Exception as e:
                 self.log(f"PATCH_ALL widget error: {e!r}")
@@ -534,6 +572,7 @@ class ProbeRuntime:
             "widget": "",
             "edits": [],
             "skipped": all_skipped,
+            "file_copies": all_file_copies,
             "multiFiles": list(all_files.values()),
         }
         self._pending_patch = payload
@@ -552,9 +591,12 @@ class ProbeRuntime:
         if mf:
             msgs = []
             all_ok = True
-            for fp in mf:
+            copies = self._pending_patch.get("file_copies", [])
+            for i, fp in enumerate(mf):
+                # 最后一个文件带上 file_copies（只执行一次）
                 fake_patch = {"file": fp["file"], "edits": fp["edits"],
-                              "_lines": fp["lines"]}
+                              "_lines": fp["lines"],
+                              "file_copies": copies if i == len(mf) - 1 else []}
                 ok, msg = source_patch.apply_patch(fake_patch)
                 msgs.append(msg)
                 if not ok:
@@ -664,7 +706,7 @@ class ProbeRuntime:
             if pm.isNull():
                 raise ValueError(f"图片加载失败: {value}")
             w.setPixmap(pm)
-            self.pixmap_paths[id(pm)] = value
+            self.pixmap_paths[self._ptr(pm)] = value
         elif prop == "scaledContents":
             # 图片自适应控件大小
             setter = getattr(w, "setScaledContents", None)
@@ -672,6 +714,28 @@ class ProbeRuntime:
                 setter(value in ("1", "true", "True", "on"))
             else:
                 raise ValueError(f"{type(w).__name__} 不支持 setScaledContents")
+        elif prop in ("pixmapWidth", "pixmapHeight"):
+            # 图片显示尺寸：缩放当前 pixmap
+            pm = getattr(w, "pixmap", lambda: None)()
+            if pm is None or pm.isNull():
+                raise ValueError(f"{type(w).__name__} 没有图片")
+            from PyQt6.QtCore import Qt
+            w_new = int(float(value)) if prop == "pixmapWidth" else pm.width()
+            h_new = int(float(value)) if prop == "pixmapHeight" else pm.height()
+            w_new = max(1, w_new)
+            h_new = max(1, h_new)
+            # 保存原路径映射（缩放后 setPixmap 会触发 patch，但新 pixmap 查不到路径）
+            orig_path = self.widget_pixmap_paths.get(self._ptr(w))
+            orig_src = self.widget_pixmap_source.get(self._ptr(w))
+            new_pm = pm.scaled(w_new, h_new,
+                               Qt.AspectRatioMode.IgnoreAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            w.setPixmap(new_pm)
+            # 恢复路径映射
+            if orig_path:
+                self.widget_pixmap_paths[self._ptr(w)] = orig_path
+                if orig_src:
+                    self.widget_pixmap_source[self._ptr(w)] = orig_src
         elif prop == "windowTitle":
             w.setWindowTitle(value)
         elif prop == "enabled":
@@ -792,18 +856,24 @@ class ProbeRuntime:
 
         # 宿主明确以 UTF-8 写入；对旧版本宿主或系统代码页输入做降级处理，
         # 避免一个坏字节直接杀掉整个命令线程。
-        stream = getattr(sys.stdin, "buffer", sys.stdin)
-        for raw in stream:
-            if isinstance(raw, bytes):
-                try:
-                    line = raw.decode("utf-8")
-                except UnicodeDecodeError:
-                    line = raw.decode(locale.getpreferredencoding(False), errors="replace")
-            else:
-                line = raw
-            line = line.strip()
-            if line:
-                self._cmds.put(line)
+        try:
+            stream = getattr(sys.stdin, "buffer", sys.stdin)
+            for raw in stream:
+                if isinstance(raw, bytes):
+                    try:
+                        line = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        line = raw.decode(locale.getpreferredencoding(False), errors="replace")
+                else:
+                    line = raw
+                line = line.strip()
+                if line:
+                    self._cmds.put(line)
+        except (ValueError, OSError, EOFError):
+            # stdin 被关闭或管道断开，线程正常退出
+            pass
+        except Exception:
+            pass
 
     def poll_commands(self) -> None:
         import sys

@@ -43,7 +43,7 @@ try:
     # 验证：对齐被修改
     align_edit = [e for e in patch["edits"] if "对齐" in e["note"]]
     assert align_edit, "没有对齐改动"
-    assert "setAlignment(4)" in align_edit[0]["new"], f"对齐值不对: {align_edit[0]['new']}"
+    assert "setAlignment(Qt.AlignmentFlag(4))" in align_edit[0]["new"], f"对齐值不对: {align_edit[0]['new']}"
     print("[OK] 对齐回写正确")
 
     # 落盘验证
@@ -54,7 +54,7 @@ try:
     print(result)
     assert "font-style: italic" in result
     assert "text-decoration: underline line-through" in result
-    assert "setAlignment(4)" in result
+    assert "setAlignment(Qt.AlignmentFlag(4))" in result
     import py_compile
     py_compile.compile(path, doraise=True)
     print("[OK] 落盘后语法正确")

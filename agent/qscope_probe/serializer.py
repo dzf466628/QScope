@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """控件序列化：把活的 QWidget 树翻译成纯 JSON 数据。"""
 from __future__ import annotations
+from PyQt6 import sip
 
 import math
 import os
@@ -36,6 +37,13 @@ def _hex(color) -> str:
         return "#{:02X}{:02X}{:02X}".format(color.red(), color.green(), color.blue())
     except Exception:
         return ""
+
+
+def _ptr(obj):
+    try:
+        return sip.unwrapinstance(obj)
+    except Exception:
+        return id(obj)
 
 
 def _safe(call, default=None):
@@ -253,7 +261,7 @@ def _is_in_layout(w) -> bool:
     return lay is not None
 
 
-def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap_paths_from_icon: dict | None = None) -> dict[str, Any]:
+def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap_paths_from_icon: dict | None = None, widget_pixmap_paths: dict | None = None) -> dict[str, Any]:
     """序列化单个控件（不含 children）。"""
     from PyQt6.QtGui import QPalette
 
@@ -366,14 +374,18 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     if pm is not None and not pm.isNull():
         node["hasPixmap"] = True
         node["pixmapSize"] = {"w": pm.width(), "h": pm.height()}
-        # 优先查直接加载路径，再查从图标生成的间接路径
+        # 优先通过控件查（setPixmap 时记录的，最可靠），再通过 pixmap 对象查
         p = None
-        if pixmap_paths_direct:
-            p = pixmap_paths_direct.get(id(pm))
+        if widget_pixmap_paths:
+            p = widget_pixmap_paths.get(_ptr(w))
+            if p:
+                node["pixmapPathSource"] = "from_widget"
+        if p is None and pixmap_paths_direct:
+            p = pixmap_paths_direct.get(_ptr(pm))
             if p:
                 node["pixmapPathSource"] = "direct"
         if p is None and pixmap_paths_from_icon:
-            p = pixmap_paths_from_icon.get(id(pm))
+            p = pixmap_paths_from_icon.get(_ptr(pm))
             if p:
                 node["pixmapPathSource"] = "from_icon"
         if p:
@@ -464,6 +476,7 @@ def child_widgets(w, include_windows: bool = False):
 
 def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   pixmap_paths_from_icon: dict | None = None,
+                  widget_pixmap_paths: dict | None = None,
                   exclude_ids: set[int] | None = None) -> dict[str, Any]:
     """枚举所有顶层窗口，递归序列化整棵树。"""
     from PyQt6.QtWidgets import QApplication, QWidget
@@ -481,7 +494,7 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
             return None
         seen.add(rid)
         try:
-            node = serialize(w, source_records, pixmap_paths_direct, pixmap_paths_from_icon)
+            node = serialize(w, source_records, pixmap_paths_direct, pixmap_paths_from_icon, widget_pixmap_paths)
         except Exception as e:
             node = {
                 "id": f"q{rid:x}", "cls": type(w).__name__, "role": "Unknown",

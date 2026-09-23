@@ -4,31 +4,6 @@
         Title="QScope · UI 探测器" Height="820" Width="1280"
         Icon="Assets/QScope.png"
         WindowStartupLocation="CenterScreen">
-    <Window.Resources>
-        <!-- 无限画布网格背景 -->
-        <DrawingBrush x:Key="CanvasGridBg" Viewport="0,0,24,24" ViewportUnits="Absolute" TileMode="Tile">
-            <DrawingBrush.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="#141418">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,24,24"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing>
-                        <GeometryDrawing.Geometry>
-                            <GeometryGroup>
-                                <LineGeometry StartPoint="0,0" EndPoint="24,0"/>
-                                <LineGeometry StartPoint="0,0" EndPoint="0,24"/>
-                            </GeometryGroup>
-                        </GeometryDrawing.Geometry>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#26262E" Thickness="1"/>
-                        </GeometryDrawing.Pen>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingBrush.Drawing>
-        </DrawingBrush>
-    </Window.Resources>
     <Grid Opacity="0">
         <Grid.Triggers>
             <EventTrigger RoutedEvent="Grid.Loaded">
@@ -46,7 +21,6 @@
             <RowDefinition Height="150"/>
         </Grid.RowDefinitions>
 
-        <!-- ============ 顶部会话栏 ============ -->
         <Border Grid.Row="0" Background="{StaticResource PanelBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,8">
             <StackPanel>
@@ -79,14 +53,6 @@
                     <CheckBox x:Name="ChkInternal" Content="显示 Qt 内部窗口" VerticalAlignment="Center"
                               Margin="12,0,0,0" Foreground="{StaticResource TextBrush}"
                               Checked="Filter_Changed" Unchecked="Filter_Changed"/>
-                    <!-- 模式切换 -->
-                    <Border Width="1" Background="{StaticResource BorderBrush}" Margin="8,2"/>
-                    <RadioButton x:Name="RbPluginMode" Content="插件模式" GroupName="ViewMode"
-                                 VerticalAlignment="Center" Margin="4,0" Foreground="{StaticResource TextBrush}"
-                                 IsChecked="True" Checked="ModeChanged"/>
-                    <RadioButton x:Name="RbCanvasMode" Content="软件模式" GroupName="ViewMode"
-                                 VerticalAlignment="Center" Margin="4,0" Foreground="{StaticResource TextBrush}"
-                                 Checked="ModeChanged"/>
                     <Border Width="1" Background="{StaticResource BorderBrush}" Margin="8,2"/>
                     <Ellipse x:Name="DotState" Width="9" Height="9" Fill="#666670" VerticalAlignment="Center"
                              RenderTransformOrigin="0.5,0.5">
@@ -102,15 +68,12 @@
             </StackPanel>
         </Border>
 
-        <!-- ============ 主区域：树 + 画布 + 属性 ============ -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="280"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="380"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 左：窗口/控件树 -->
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
                 <DockPanel>
@@ -156,38 +119,13 @@
                 </DockPanel>
             </Border>
 
-            <!-- 中：无限画布（软件模式） -->
-            <Grid Grid.Column="1" x:Name="CanvasHost" Visibility="Collapsed"
-                  Background="{StaticResource CanvasGridBg}">
-                <ScrollViewer x:Name="CanvasScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                              ScrollChanged="CanvasScroller_ScrollChanged">
-                    <Grid x:Name="CanvasGrid" Width="6000" Height="4000" Background="Transparent">
-                        <!-- 连线层（在 Win32 窗口下方） -->
-                        <Canvas x:Name="ConnectionCanvas" Background="Transparent"/>
-                        <!-- 画布提示 -->
-                        <TextBlock x:Name="CanvasHint" Text="软件模式：测试软件窗口将嵌入此画布"
-                                   Foreground="{StaticResource TextDimBrush}" FontSize="14"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Margin="0,100,0,0"/>
-                    </Grid>
-                </ScrollViewer>
-                <!-- 画布工具栏（缩放信息等） -->
-                <Border VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                        Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
-                        BorderThickness="1,1,0,0" Padding="8,4" Margin="0,0,0,0">
-                    <TextBlock x:Name="CanvasInfo" Text="画布 6000×4000" Foreground="{StaticResource TextDimBrush}" FontSize="11"/>
-                </Border>
-            </Grid>
-
-            <!-- 右：属性检查器 -->
-            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
                 <StackPanel x:Name="PropsPanel">
                     <TextBlock Text="未选中控件" Margin="10,14" Foreground="{StaticResource TextDimBrush}"/>
                 </StackPanel>
             </ScrollViewer>
         </Grid>
 
-        <!-- ============ 底部日志 ============ -->
         <Border Grid.Row="2" Background="#18181C" BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,1,0,0">
             <DockPanel>

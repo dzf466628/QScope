@@ -48,13 +48,13 @@ try:
     assert "RepoPulse666" in text_edit[0]["new"], "文本替换没有新文字"
     print("\n[OK] 富文本回写保留了字号")
 
-    # 验证 2：颜色新增的 setStyleSheet 插在 f-string setStyleSheet 之后
+    # 验证 2：颜色直接追加到 f-string setStyleSheet 末尾（不再新增行）
     color_edit = [e for e in patch["edits"] if "颜色" in e["note"]]
     assert color_edit, "没有颜色改动"
-    # f-string setStyleSheet 在第 9 行，新增行的 anchor 应该是 9（insertAfter）
-    assert color_edit[0]["line"] == 9, f"颜色新增行应锚定第 9 行(f-string setStyleSheet)，实际锚定第 {color_edit[0]['line']} 行"
+    # f-string setStyleSheet 在第 9 行，直接修改该行
+    assert color_edit[0]["line"] == 9, f"颜色应修改第 9 行(f-string setStyleSheet)，实际第 {color_edit[0]['line']} 行"
     assert "color: #C22573" in color_edit[0]["new"], f"颜色值不对: {color_edit[0]['new']}"
-    print("[OK] 颜色新增行插在原有 setStyleSheet 之后，不会被覆盖")
+    print("[OK] 颜色直接追加到 f-string setStyleSheet 末尾")
 
     # 实际落盘验证
     ok, msg = sp.apply_patch({"file": path, "edits": patch["edits"]})
@@ -66,16 +66,12 @@ try:
     # 验证落盘后：富文本保留字号
     assert "font-size:39px" in result, "落盘后丢失字号"
     assert "RepoPulse666" in result, "落盘后丢失新文字"
-    # 验证颜色 setStyleSheet 在 f-string 之后
+    # 验证颜色追加在 f-string 末尾（只有一行 setStyleSheet）
     lines = result.splitlines()
     ss_lines = [i for i, ln in enumerate(lines) if "setStyleSheet" in ln]
-    assert len(ss_lines) >= 2, f"应该有两行 setStyleSheet，实际 {len(ss_lines)}"
-    # 新增的纯字符串 setStyleSheet 应该在 f-string 之后
-    pure_ss = [i for i in ss_lines if '"color: #C22573' in lines[i]]
-    fstring_ss = [i for i in ss_lines if "f\"color" in lines[i]]
-    assert pure_ss and fstring_ss and pure_ss[0] > fstring_ss[0], \
-        f"新增 setStyleSheet({pure_ss}) 应在 f-string({fstring_ss}) 之后"
-    print("[OK] 落盘后颜色在 f-string 之后，不会被覆盖")
+    assert len(ss_lines) == 1, f"应该只有一行 setStyleSheet，实际 {len(ss_lines)}"
+    assert "color: #C22573" in lines[ss_lines[0]], "颜色没有追加到 f-string 末尾"
+    print("[OK] 落盘后颜色追加在 f-string 末尾，只有一行 setStyleSheet")
 
     import py_compile
     py_compile.compile(path, doraise=True)

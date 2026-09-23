@@ -78,6 +78,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     inserts: list[tuple[int, str, str]] = []
     inserts_before: list[tuple[int, str, str]] = []
     skipped: list[str] = []
+    # 文件复制（图片替换：把新图复制到原目录，文件名用新图自己的名字）
+    file_copies: list[dict[str, str]] = []
 
     def indent_of(line_no: int) -> str:
         txt = original[line_no - 1] if 0 < line_no <= len(original) else ""
@@ -219,18 +221,33 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                     continue
             except Exception:
                 continue
-            last_ss_line = node.lineno
+            # 记录调用结束行（多行调用时插入新行要在结束行之后，不能插中间）
+            last_ss_line = getattr(node, "end_lineno", node.lineno)
             arg = c.args[0]
-            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
-                # f-string / 变量等无法直接修改，跳过但保留 last_ss_line
+            is_str = isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+            is_fstring = isinstance(arg, ast.JoinedStr)
+            if not (is_str or is_fstring):
+                # 变量等无法修改
+                found_ss = True
+                skipped.append("样式：源码 setStyleSheet 用了变量，暂不自动回写（可手动编辑）")
                 continue
             if getattr(arg, "end_lineno", arg.lineno) != arg.lineno:
-                skipped.append("样式：源码中 setStyleSheet 跨多行，暂不自动回写（可手动编辑）")
+                skipped.append("样式：setStyleSheet 的字符串参数跨多行，暂不自动回写（可手动编辑）")
                 found_ss = True
                 continue
-            new_css = arg.value.rstrip().rstrip(";") + "; " + " ".join(build_css_extra())
-            spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
-                          repr(new_css), "颜色/字号"))
+            css_extra = " ".join(build_css_extra())
+            if is_str:
+                new_css = arg.value.rstrip().rstrip(";") + "; " + css_extra
+                spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
+                              repr(new_css), "颜色/字号"))
+            else:
+                # f-string：读取原始文本，在闭合引号前追加 CSS，保留变量引用
+                old_text = original[arg.lineno - 1][arg.col_offset:arg.end_col_offset]
+                content = old_text[:-1]  # 去掉闭合引号
+                sep = " " if content.rstrip().endswith(";") else "; "
+                new_text = content + sep + css_extra + old_text[-1]
+                spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
+                              new_text, "颜色/字号"))
             found_ss = True
         if not found_ss:
             # 没有可直接修改的 setStyleSheet：新增一行注入样式。
@@ -334,6 +351,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     # 5.5) 文字对齐（setAlignment）
     if "alignment" in uc and widget_path:
         align_val = uc["alignment"]
+        # 运行时 alignment 是整数，回写时包成 Qt.AlignmentFlag(N)
+        align_repr = f"Qt.AlignmentFlag({align_val})"
         found_align = False
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
@@ -349,12 +368,12 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             # 第一个参数可能是 Qt.AlignmentFlag 的位或，直接替换整个第一个参数
             arg0 = c3.args[0]
             spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
-                          align_val, "文字对齐"))
+                          align_repr, "文字对齐"))
             found_align = True
         if not found_align:
             # 没有 setAlignment：在构造函数后新增
             anchor = getattr(creation_stmt, "end_lineno", None) or src_line
-            inserts.append((anchor, f'{widget_path}.setAlignment({align_val})',
+            inserts.append((anchor, f'{widget_path}.setAlignment({align_repr})',
                             "文字对齐（新增）"))
 
     # 5.6) SVG 描边颜色/宽度回写
@@ -379,9 +398,31 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         else:
             skipped.append("SVG 描边：未找到源码中的 SVG 字符串常量（可能是变量或 f-string，需手动修改）")
 
-    # 5.7) 图片路径回写（setPixmap(QPixmap("path")) 或 QIcon("path")）
+    # 5.7) 图片路径回写
+    # 支持两种模式：
+    #   A) setPixmap(QPixmap("path"))       -> 直接改 path
+    #   B) setPixmap(icon.pixmap(w, h))     -> 追溯 icon 的定义，改 QIcon("path")
     if "pixmapPath" in uc and widget_path:
+        new_src_path = uc["pixmapPath"]  # 用户选的新图片（可能是绝对路径）
+        orig_path = current.get("originalPixmapPath")
+        # 如果有原图片路径：把新图复制到原目录，文件名用新图自己的名字，源码里只改文件名
+        if orig_path and os.path.isfile(new_src_path):
+            import os as _os
+            new_filename = _os.path.basename(new_src_path)
+            target_dir = _os.path.dirname(orig_path)
+            target_path = _os.path.join(target_dir, new_filename)
+            # 记录文件复制（apply_patch 时执行）
+            file_copies.append({"from": new_src_path, "to": target_path})
+            # 源码里替换成新文件名（保持原路径格式，只改文件名）
+            replace_val = repr(new_filename)
+            note = "图片文件名（已复制到原目录）"
+        else:
+            # 没有原图片路径（动态生成的图）：直接替换成用户选的路径
+            replace_val = repr(new_src_path)
+            note = "图片路径"
+
         found_pix = False
+        icon_var = None  # 模式 B 时记录 icon 变量名
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
                 continue
@@ -393,16 +434,68 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                     continue
             except Exception:
                 continue
-            # setPixmap(QPixmap("path")) —— 第一个参数是 QPixmap(...) 调用
             arg0 = c4.args[0]
-            if isinstance(arg0, ast.Call) and arg0.args:
-                inner = arg0.args[0]
-                if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+            # 模式 A: setPixmap(QPixmap("path"))
+            if isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Name) and arg0.func.id == "QPixmap":
+                if arg0.args and isinstance(arg0.args[0], ast.Constant) and isinstance(arg0.args[0].value, str):
+                    inner = arg0.args[0]
                     spans.append((inner.lineno, inner.col_offset, inner.end_col_offset,
-                                  repr(uc["pixmapPath"]), "图片路径"))
+                                  replace_val, note))
                     found_pix = True
+                    break
+            # 模式 B: setPixmap(icon.pixmap(w, h)) —— 记录 icon 变量名，后面追溯
+            if isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute) and arg0.func.attr == "pixmap":
+                try:
+                    icon_var = ast.unparse(arg0.func.value)
+                except Exception:
+                    icon_var = None
+        # 模式 B: 找 icon_var = QIcon("path") 或 icon_var = QIcon() + addFile
+        if not found_pix and icon_var:
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Assign):
+                    continue
+                try:
+                    if ast.unparse(node.targets[0]) != icon_var:
+                        continue
+                except Exception:
+                    continue
+                # icon_var = QIcon("path") 或 QIcon(str("path")) 或 QIcon(Path("path")) 等
+                if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "QIcon":
+                    if node.value.args:
+                        # 递归找参数里的第一个字符串常量（支持 str(...) / Path(...) / 路径拼接）
+                        str_const = None
+                        for sub in ast.walk(node.value.args[0]):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                str_const = sub
+                                break
+                        if str_const is not None:
+                            spans.append((str_const.lineno, str_const.col_offset, str_const.end_col_offset,
+                                          replace_val, note))
+                            found_pix = True
+                            break
+                # icon_var = QIcon() —— 找后面的 addFile 调用
+                if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "QIcon":
+                    for n2 in ast.walk(tree):
+                        if not (isinstance(n2, ast.Expr) and isinstance(n2.value, ast.Call)):
+                            continue
+                        cc = n2.value
+                        if not (isinstance(cc.func, ast.Attribute) and cc.func.attr == "addFile" and cc.args):
+                            continue
+                        try:
+                            if ast.unparse(cc.func.value) != icon_var:
+                                continue
+                        except Exception:
+                            continue
+                        if isinstance(cc.args[0], ast.Constant) and isinstance(cc.args[0].value, str):
+                            inner = cc.args[0]
+                            spans.append((inner.lineno, inner.col_offset, inner.end_col_offset,
+                                          replace_val, note))
+                            found_pix = True
+                            break
+                    if found_pix:
+                        break
         if not found_pix:
-            skipped.append('图片路径：未找到 setPixmap(QPixmap("...")) 调用，需手动修改')
+            skipped.append('图片路径：未找到 setPixmap(QPixmap("...")) 或 QIcon("...") 定义，需手动修改')
 
     # 5.8) scaledContents（图片自适应）
     if "scaledContents" in uc and widget_path:
@@ -500,6 +593,65 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             inserts.append((anchor, f'{widget_path}.{method}({val})',
                             f"{note}（新增）"))
 
+    # 5.10) styleSheet 直接编辑（替换整个 setStyleSheet 参数）
+    if "styleSheet" in uc and widget_path:
+        ss_val = uc["styleSheet"]
+        found_ss = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c8 = node.value
+            if not (isinstance(c8.func, ast.Attribute) and c8.func.attr == "setStyleSheet" and c8.args):
+                continue
+            try:
+                if ast.unparse(c8.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c8.args[0]
+            # f-string 或复杂表达式不直接替换，跳过
+            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                              repr(ss_val), "样式表"))
+                found_ss = True
+            elif isinstance(arg0, ast.JoinedStr):
+                skipped.append("样式表：setStyleSheet 使用了 f-string/变量，需手动修改")
+                found_ss = True
+        if not found_ss:
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.setStyleSheet({repr(ss_val)})',
+                            "样式表（新增）"))
+
+    # 5.11) visible 可见性
+    if "visible" in uc and widget_path:
+        vis_val = "True" if uc["visible"] in ("1", "true", "True", "on") else "False"
+        found_vis = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c9 = node.value
+            if not (isinstance(c9.func, ast.Attribute) and c9.func.attr in ("setVisible", "setHidden") and c9.args):
+                continue
+            try:
+                if ast.unparse(c9.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg0 = c9.args[0]
+            if isinstance(arg0, ast.Constant):
+                # setHidden(True) 等价于 setVisible(False)
+                if c9.func.attr == "setHidden":
+                    real_val = "False" if vis_val == "True" else "True"
+                else:
+                    real_val = vis_val
+                spans.append((arg0.lineno, arg0.col_offset, arg0.end_col_offset,
+                              real_val, "可见性"))
+                found_vis = True
+        if not found_vis:
+            anchor = getattr(creation_stmt, "end_lineno", None) or src_line
+            inserts.append((anchor, f'{widget_path}.setVisible({vis_val})',
+                            "可见性（新增）"))
+
     # 按行、按列倒序把单行 span 合成到原始行上
     by_line: dict[int, list[tuple[int, int, str]]] = {}
     notes: dict[int, str] = {}
@@ -569,6 +721,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         "widget": widget_path or "<匿名>",
         "edits": edits,
         "skipped": skipped,
+        "file_copies": file_copies,
         "_lines": lines,
     }
 
@@ -627,4 +780,22 @@ def apply_patch(patch: dict[str, Any]) -> tuple[bool, str]:
     with open(tmp, "wb") as f:
         f.write(nl.join(lines).encode("utf-8"))
     os.replace(tmp, path)
-    return True, f"已写入 {len(patch['edits'])} 处改动 -> {path}"
+
+    # 执行文件复制（图片替换：新图复制到原目录）
+    copied = 0
+    for fc in patch.get("file_copies", []):
+        try:
+            src_file = fc["from"]
+            dst_file = fc["to"]
+            if os.path.isfile(src_file):
+                os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                import shutil
+                shutil.copy2(src_file, dst_file)
+                copied += 1
+        except Exception as e:
+            return False, f"写入源码成功，但复制图片失败：{e}"
+
+    msg = f"已写入 {len(patch['edits'])} 处改动 -> {path}"
+    if copied:
+        msg += f"，已复制 {copied} 张图片到工程目录"
+    return True, msg

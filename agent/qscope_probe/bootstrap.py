@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+from PyQt6 import sip
 import sys
 import traceback
 import weakref
@@ -22,6 +23,14 @@ def _workdirs() -> list[str]:
         if part.strip():
             dirs.append(os.path.normcase(os.path.abspath(part.strip())))
     return dirs
+
+
+def _ptr(obj):
+    """获取 C++ 对象指针，比 id() 稳定（同一 C++ 对象的 Python wrapper 可能不同）。"""
+    try:
+        return sip.unwrapinstance(obj)
+    except Exception:
+        return id(obj)
 
 
 def install() -> None:
@@ -45,6 +54,10 @@ def install() -> None:
     pixmap_paths_from_icon: dict[int, str] = {} # 从 QIcon.pixmap() 生成
     # QIcon 源路径记录：id(icon) -> 文件路径。
     icon_paths: dict[int, str] = {}
+    # 控件 -> 图片路径映射（在 setPixmap 调用时记录，避免 QLabel 内部复制 pixmap 导致指针查不到）
+    widget_pixmap_paths: dict[int, str] = {}
+    # 控件 -> 图片来源（direct / from_icon）
+    widget_pixmap_source: dict[int, str] = {}
 
     def user_frame() -> tuple[str | None, int | None]:
         frames = traceback.extract_stack()
@@ -78,7 +91,7 @@ def install() -> None:
             orig_pixmap_init(self, *args, **kwargs)
             try:
                 if args and isinstance(args[0], str):
-                    pixmap_paths_direct[id(self)] = args[0]
+                    pixmap_paths_direct[_ptr(self)] = args[0]
             except Exception:
                 pass
 
@@ -107,12 +120,35 @@ def install() -> None:
             try:
                 p = icon_paths.get(id(self))
                 if p and pm is not None and not pm.isNull():
-                    pixmap_paths_from_icon[id(pm)] = p
+                    pixmap_paths_from_icon[_ptr(pm)] = p
             except Exception:
                 pass
             return pm
 
         QIcon.pixmap = patched_icon_pixmap  # type: ignore[assignment]
+
+        # Patch QLabel.setPixmap：在调用瞬间把控件和图片路径关联起来。
+        # QLabel 内部可能复制 pixmap，导致后续 label.pixmap() 返回的对象指针不同，
+        # 所以在 setPixmap 时直接记录控件 -> 路径映射。
+        try:
+            from PyQt6.QtWidgets import QLabel
+            orig_label_set_pixmap = QLabel.setPixmap
+
+            def patched_label_set_pixmap(self, pm):
+                orig_label_set_pixmap(self, pm)
+                try:
+                    if pm is not None and not pm.isNull():
+                        p = pixmap_paths_direct.get(_ptr(pm)) or pixmap_paths_from_icon.get(_ptr(pm))
+                        if p:
+                            widget_pixmap_paths[_ptr(self)] = p
+                            src = "direct" if _ptr(pm) in pixmap_paths_direct else "from_icon"
+                            widget_pixmap_source[_ptr(self)] = src
+                except Exception:
+                    pass
+
+            QLabel.setPixmap = patched_label_set_pixmap  # type: ignore[assignment]
+        except Exception:
+            pass
     except Exception:
         pass  # PyQt6 无 QPixmap/QIcon 时跳过
 
@@ -127,7 +163,7 @@ def install() -> None:
         try:
             from .runtime import ProbeRuntime
 
-            rt = ProbeRuntime(app_self, source_records, workdirs, pixmap_paths_direct, pixmap_paths_from_icon, icon_paths)
+            rt = ProbeRuntime(app_self, source_records, workdirs, pixmap_paths_direct, pixmap_paths_from_icon, icon_paths, widget_pixmap_paths, widget_pixmap_source)
             rt.start()
             # 挂到 app 上防 GC，同时方便外部调试
             app_self._QSCOPE_runtime = rt  # type: ignore[attr-defined]

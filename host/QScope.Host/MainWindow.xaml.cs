@@ -1,11 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using QScope.Host.Models;
 using QScope.Host.Services;
@@ -15,29 +13,6 @@ namespace QScope.Host;
 public partial class MainWindow : Window
 {
     // ========== Win32 API（窗口嵌入用） ==========
-    [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-    [DllImport("user32.dll")] private static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
-    [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr hWnd);
-    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
-    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
-    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
-    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
-    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
-    private const int SW_SHOW = 5;
-    private const uint GW_OWNER = 4;
-    private const uint PW_RENDERFULLCONTENT = 2;
-    private const uint SRCCOPY = 0x00CC0020;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int Left, Top, Right, Bottom; }
 
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
@@ -52,26 +27,6 @@ public partial class MainWindow : Window
     private bool _syncingFromProbe;
     private bool _rendering;
     private string? _pendingPickId;  // 拾取后待树刷新完成再选中
-
-    // ========== 软件模式（画布嵌入） ==========
-    private bool _canvasMode;
-    private readonly Dictionary<IntPtr, WindowCard> _cards = new();
-    private System.Windows.Threading.DispatcherTimer? _embedTimer;
-    private int? _targetPid;
-
-    private class WindowCard
-    {
-        public IntPtr Hwnd;
-        public string NodeId = "";
-        public string Title = "";
-        public IntPtr OwnerHwnd = IntPtr.Zero;
-        public int X, Y, W, H;
-        public Border Card = null!;
-        public Image Img = null!;
-        public TextBlock TitleText = null!;
-        public bool Dragging;
-        public Point DragOffset;
-    }
 
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
     private static readonly Brush OkBrush = (Brush)Application.Current.FindResource("OkBrush");
@@ -96,16 +51,6 @@ public partial class MainWindow : Window
 
         RestoreSettings();
 
-        // 软件模式：定时刷新嵌入窗口位置和连线
-        _embedTimer = new System.Windows.Threading.DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(200),
-        };
-        _embedTimer.Tick += (_, _) =>
-        {
-            if (_canvasMode) RefreshScreenshots();
-        };
-        _embedTimer.Start();
     }
 
     /// <summary>启动时还原上次的工程 / Python / 窗口布局。</summary>
@@ -387,11 +332,74 @@ public partial class MainWindow : Window
         _rootList.Clear();
         _expandedIds.Clear();
         _selected = null;
+        _pendingPickId = null;
+        _syncingFromProbe = false;
         PropsPanel.Children.Clear();
         PropsPanel.Children.Add(new TextBlock
         {
             Text = "未选中控件", Margin = new Thickness(10, 14, 0, 0), Foreground = DimBrush,
         });
+        TxtLog.Clear();
+        TxtStats.Text = "";
+
+        // 清理上次探针残留的临时文件（树/点击 JSON）
+        try
+        {
+            string tmp = Path.GetTempPath();
+            foreach (var f2 in Directory.GetFiles(tmp, "QSCOPE_*.json"))
+            {
+                try { File.Delete(f2); } catch { }
+            }
+        }
+        catch { }
+
+        // 清理测试工程 __pycache__，避免旧字节码导致异常
+        int pycCleaned = 0;
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(_workdir!, "__pycache__", SearchOption.AllDirectories))
+            {
+                try { Directory.Delete(dir, true); pycCleaned++; } catch { }
+            }
+        }
+        catch { }
+
+        // 语法检查：入口文件编译不通过就不启动
+        bool syntaxOk = true;
+        string syntaxErr = "";
+        try
+        {
+            var check = Process.Start(new ProcessStartInfo
+            {
+                FileName = _pythonExe,
+                Arguments = $"-m py_compile \"{entryPath}\"",
+                WorkingDirectory = _workdir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+            });
+            if (check != null)
+            {
+                syntaxErr = check.StandardError.ReadToEnd();
+                check.WaitForExit(5000);
+                syntaxOk = check.ExitCode == 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            syntaxErr = ex.Message;
+        }
+        if (!syntaxOk)
+        {
+            MessageBox.Show(this,
+                $"入口文件有语法错误，启动可能失败：\n\n{syntaxErr}\n" +
+                $"请先修复源码中的语法错误再启动。",
+                "QScope · 语法检查", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        AppendLog($"启动前清理完成：树/选中/临时文件已重置，清理 __pycache__ {pycCleaned} 个"
+                  + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
         _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath);
     }
 
@@ -438,23 +446,6 @@ public partial class MainWindow : Window
         if (!running) BtnPick.IsChecked = false;
         DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
         TxtState.Text = running ? "已注入，正在探测" : "未连接";
-
-        // 软件模式：启动后自动嵌入，停止后取消嵌入
-        if (running && _canvasMode)
-        {
-            _targetPid = _session.TargetPid;
-            // 延迟一下等窗口创建完成
-            Dispatcher.InvokeAsync(async () =>
-            {
-                await System.Threading.Tasks.Task.Delay(800);
-                if (_canvasMode && _session.IsRunning) CreateWindowCards();
-            });
-        }
-        else if (!running)
-        {
-            ClearCards();
-            _targetPid = null;
-        }
 
         // 已连接时状态点轻微呼吸脉冲；断开时停掉并复位
         if (running)
@@ -557,15 +548,6 @@ public partial class MainWindow : Window
         }), System.Windows.Threading.DispatcherPriority.Loaded);
         ApplyFilter();
 
-        // 软件模式：树刷新后自动嵌入窗口
-        if (_canvasMode && _session.IsRunning)
-        {
-            _targetPid = _session.TargetPid;
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (_canvasMode) CreateWindowCards();
-            }), System.Windows.Threading.DispatcherPriority.Background);
-        }
     }
 
     private void LinkNode(UiNode node, UiNode? parent)
@@ -879,8 +861,17 @@ public partial class MainWindow : Window
         // 图片信息（有 pixmap 的控件）
         if (n.HasPixmap)
         {
-            var pixInfo = n.PixmapSize != null ? $"{n.PixmapSize.W} × {n.PixmapSize.H} px" : "已加载";
-            AddRow(look, "图片尺寸", pixInfo);
+            // 图片显示尺寸：宽/高可编辑（实时缩放 pixmap）
+            var pixSizeRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var pw = n.PixmapSize != null ? n.PixmapSize.W.ToString() : "0";
+            var ph = n.PixmapSize != null ? n.PixmapSize.H.ToString() : "0";
+            pixSizeRow.Children.Add(MakeNumericEditor(pw, "pixmapWidth", n.Id, min: 1, max: 4096, step: 1, width: 70));
+            var xLabel = new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush, Margin = new Thickness(4, 0, 4, 0) };
+            pixSizeRow.Children.Add(xLabel);
+            pixSizeRow.Children.Add(MakeNumericEditor(ph, "pixmapHeight", n.Id, min: 1, max: 4096, step: 1, width: 70));
+            var pxLabel = new TextBlock { Text = " px", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush, Margin = new Thickness(4, 0, 0, 0) };
+            pixSizeRow.Children.Add(pxLabel);
+            AddRow(look, "图片尺寸", pixSizeRow);
 
             // 原始图片路径（只读显示），区分来源
             if (!string.IsNullOrEmpty(n.PixmapPath))
@@ -1560,292 +1551,8 @@ public partial class MainWindow : Window
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) => TxtLog.Clear();
 
-    // ==================== 软件模式（截图画布） ====================
-
-    private void ModeChanged(object sender, RoutedEventArgs e)
+    protected override void OnClosed(EventArgs e)
     {
-        if (_rendering) return;
-        if (RbCanvasMode == null || CanvasHost == null) return;
-        _canvasMode = RbCanvasMode.IsChecked == true;
-        if (_canvasMode)
-        {
-            CanvasHost.Visibility = Visibility.Visible;
-            if (_session.IsRunning)
-            {
-                _targetPid = _session.TargetPid;
-                CreateWindowCards();
-            }
-            AppendLog("切换到软件模式：测试软件窗口以截图形式显示在画布");
-        }
-        else
-        {
-            ClearCards();
-            CanvasHost.Visibility = Visibility.Collapsed;
-            AppendLog("切换到插件模式");
-        }
-    }
-
-    /// <summary>从树数据收集所有窗口，在画布上创建截图卡片。</summary>
-    private void CreateWindowCards()
-    {
-        if (!_canvasMode) return;
-
-        var winNodes = new List<UiNode>();
-        void Collect(UiNode n)
-        {
-            if (n.IsWindow && n.Hwnd != null && n.Hwnd != 0)
-                winNodes.Add(n);
-            foreach (var k in n.Kids) Collect(k);
-        }
-        foreach (var r in _rootList) Collect(r);
-
-        // 移除已不存在的卡片
-        var aliveHwnds = new HashSet<IntPtr>(winNodes.Select(n => new IntPtr((long)n.Hwnd!)));
-        var toRemove = _cards.Keys.Where(h => !aliveHwnds.Contains(h)).ToList();
-        foreach (var h in toRemove)
-        {
-            CanvasGrid.Children.Remove(_cards[h].Card);
-            _cards.Remove(h);
-        }
-
-        int offsetX = 60, offsetY = 60;
-        foreach (var n in winNodes)
-        {
-            var hwnd = new IntPtr((long)n.Hwnd!);
-            if (hwnd == IntPtr.Zero) continue;
-            if (!IsWindowVisible(hwnd)) continue;
-
-            if (!_cards.TryGetValue(hwnd, out var card))
-            {
-                card = new WindowCard
-                {
-                    Hwnd = hwnd,
-                    NodeId = n.Id,
-                    Title = n.WindowTitle ?? n.Cls,
-                    X = offsetX,
-                    Y = offsetY,
-                    W = Math.Max(200, n.W),
-                    H = Math.Max(150, n.H),
-                };
-                offsetX += 50; offsetY += 50;
-                BuildCardUI(card);
-                _cards[hwnd] = card;
-                CanvasGrid.Children.Add(card.Card);
-            }
-            card.Title = n.WindowTitle ?? n.Cls;
-            card.TitleText.Text = card.Title;
-        }
-
-        CanvasHint.Visibility = _cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        CanvasInfo.Text = $"画布 6000×4000 · {_cards.Count} 个窗口（截图模式）";
-        RefreshScreenshots();
-        UpdateConnections();
-    }
-
-    /// <summary>构建单个窗口卡片的 UI（标题栏 + 截图）。</summary>
-    private void BuildCardUI(WindowCard card)
-    {
-        var titleBar = new Border
-        {
-            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x32)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96)),
-            BorderThickness = new Thickness(1, 1, 1, 0),
-            Padding = new Thickness(8, 4, 8, 4),
-            Cursor = System.Windows.Input.Cursors.Hand,
-        };
-        card.TitleText = new TextBlock
-        {
-            Text = card.Title,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
-            FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        titleBar.Child = card.TitleText;
-
-        card.Img = new Image
-        {
-            Width = card.W,
-            Height = card.H,
-            Stretch = System.Windows.Media.Stretch.None,
-            StretchDirection = StretchDirection.DownOnly,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-
-        var imgBorder = new Border
-        {
-            Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1E)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96)),
-            BorderThickness = new Thickness(1),
-            Child = card.Img,
-            Width = card.W,
-            Height = card.H,
-        };
-
-        var container = new StackPanel { Orientation = Orientation.Vertical };
-        container.Children.Add(titleBar);
-        container.Children.Add(imgBorder);
-
-        card.Card = new Border
-        {
-            Child = container,
-            Width = card.W,
-            Height = card.H + 28,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect
-            {
-                Color = Color.FromRgb(0xFF, 0x32, 0x96),
-                BlurRadius = 12,
-                ShadowDepth = 0,
-                Opacity = 0.3,
-            },
-        };
-        Canvas.SetLeft(card.Card, card.X);
-        Canvas.SetTop(card.Card, card.Y);
-        Canvas.SetZIndex(card.Card, 10);
-
-        // 拖拽
-        titleBar.MouseLeftButtonDown += (s, e) =>
-        {
-            card.Dragging = true;
-            card.DragOffset = e.GetPosition(CanvasGrid);
-            card.DragOffset.X -= card.X;
-            card.DragOffset.Y -= card.Y;
-            titleBar.CaptureMouse();
-            Canvas.SetZIndex(card.Card, 100);
-        };
-        titleBar.MouseLeftButtonUp += (s, e) =>
-        {
-            card.Dragging = false;
-            titleBar.ReleaseMouseCapture();
-            Canvas.SetZIndex(card.Card, 10);
-        };
-        titleBar.MouseMove += (s, e) =>
-        {
-            if (!card.Dragging) return;
-            var p = e.GetPosition(CanvasGrid);
-            card.X = (int)(p.X - card.DragOffset.X);
-            card.Y = (int)(p.Y - card.DragOffset.Y);
-            Canvas.SetLeft(card.Card, card.X);
-            Canvas.SetTop(card.Card, card.Y);
-            UpdateConnections();
-        };
-    }
-
-    /// <summary>定时刷新所有窗口截图。</summary>
-    private void RefreshScreenshots()
-    {
-        if (!_canvasMode) return;
-        foreach (var card in _cards.Values)
-        {
-            try
-            {
-                var bmp = CaptureWindow(card.Hwnd);
-                if (bmp != null)
-                {
-                    card.Img.Source = bmp;
-                    card.Img.Width = bmp.PixelWidth;
-                    card.Img.Height = bmp.PixelHeight;
-                    card.W = bmp.PixelWidth;
-                    card.H = bmp.PixelHeight;
-                    card.Card.Width = card.W;
-                    card.Card.Height = card.H + 28;
-                }
-            }
-            catch { }
-        }
-    }
-
-    /// <summary>用 PrintWindow 截取窗口画面。</summary>
-    private BitmapSource? CaptureWindow(IntPtr hwnd)
-    {
-        if (!GetWindowRect(hwnd, out var rect)) return null;
-        int w = rect.Right - rect.Left;
-        int h = rect.Bottom - rect.Top;
-        if (w <= 0 || h <= 0) return null;
-
-        IntPtr hdcScreen = GetWindowDC(hwnd);
-        IntPtr hdcMem = CreateCompatibleDC(hdcScreen);
-        IntPtr hBitmap = CreateCompatibleBitmap(hdcScreen, w, h);
-        IntPtr hOld = SelectObject(hdcMem, hBitmap);
-
-        try
-        {
-            // PrintWindow 可以抓取被遮挡的窗口
-            bool ok = PrintWindow(hwnd, hdcMem, PW_RENDERFULLCONTENT);
-            if (!ok)
-            {
-                // 降级用 BitBlt 抓可见区域
-                BitBlt(hdcMem, 0, 0, w, h, hdcScreen, 0, 0, SRCCOPY);
-            }
-
-            var bmp = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
-                hBitmap, IntPtr.Zero, Int32Rect.Empty,
-                System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
-            bmp.Freeze();
-            return bmp;
-        }
-        finally
-        {
-            SelectObject(hdcMem, hOld);
-            DeleteObject(hBitmap);
-            DeleteDC(hdcMem);
-            ReleaseDC(hwnd, hdcScreen);
-        }
-    }
-
-    /// <summary>画布滚动时不需要特殊处理（卡片是 WPF 元素，自动跟随滚动）。</summary>
-    private void CanvasScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
-    {
-        // WPF 元素自动跟随 ScrollViewer 滚动，无需手动处理
-    }
-
-    /// <summary>根据 owner 关系画连线。</summary>
-    private void UpdateConnections()
-    {
-        ConnectionCanvas.Children.Clear();
-        if (_cards.Count < 2) return;
-
-        var brush = new SolidColorBrush(Color.FromRgb(0xFF, 0x32, 0x96));
-        brush.Opacity = 0.6;
-
-        foreach (var card in _cards.Values)
-        {
-            var owner = GetWindow(card.Hwnd, GW_OWNER);
-            if (owner == IntPtr.Zero || !_cards.TryGetValue(owner, out var parent))
-                continue;
-
-            double x1 = parent.X + parent.W;
-            double y1 = parent.Y + parent.H / 2.0 + 14;
-            double x2 = card.X;
-            double y2 = card.Y + card.H / 2.0 + 14;
-
-            var line = new System.Windows.Shapes.Line
-            {
-                X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
-                Stroke = brush,
-                StrokeThickness = 2,
-                StrokeDashArray = new DoubleCollection(new double[] { 4, 3 }),
-            };
-            Canvas.SetZIndex(line, 5);
-            ConnectionCanvas.Children.Add(line);
-        }
-    }
-
-    /// <summary>清除所有卡片。</summary>
-    private void ClearCards()
-    {
-        foreach (var card in _cards.Values)
-        {
-            CanvasGrid.Children.Remove(card.Card);
-        }
-        _cards.Clear();
-        ConnectionCanvas.Children.Clear();
-    }
-
-        protected override void OnClosed(EventArgs e)
-    {
-        try { ClearCards(); } catch { /* ignore */ }
         try { _session.Stop(); } catch { /* ignore */ }
         try { SaveSettings(); } catch { /* ignore */ }
         base.OnClosed(e);
