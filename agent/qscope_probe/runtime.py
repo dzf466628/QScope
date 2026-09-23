@@ -205,7 +205,7 @@ class ProbeRuntime:
 
         # 500ms 防抖 dump；2s 窗口签名对账
         self._dump_timer = QTimer()
-        self._dump_timer.setInterval(500)
+        self._dump_timer.setInterval(1000)
         self._dump_timer.timeout.connect(self._tick)
         self._dump_timer.start()
 
@@ -227,12 +227,9 @@ class ProbeRuntime:
 
         def _on_quit():
             self._quitting = True
-            # 关闭 stdin，让 stdin 读取线程退出（避免解释器关闭时守护线程阻塞崩溃）
-            try:
-                import sys as _sys
-                _sys.stdin.close()
-            except Exception:
-                pass
+            # 注意：不要在这里 close(stdin)——stdin 守护线程正阻塞在 readline() 上，
+            # Windows 下关闭被其他线程读取的管道会死锁，导致 os._exit 永远执行不到。
+            # os._exit(0) 会直接终止整个进程（含所有守护线程），无需手动关 stdin。
             for t_name in ("_dump_timer", "_reconcile_timer", "_cmd_timer"):
                 t = getattr(self, t_name, None)
                 if t is not None:
@@ -601,13 +598,14 @@ class ProbeRuntime:
                 msgs.append(msg)
                 if not ok:
                     all_ok = False
-            self.log("; ".join(msgs))
+            combined = "; ".join(msgs)
+            self.log(("APPLY_OK: " if all_ok else "APPLY_FAIL: ") + combined)
             if all_ok:
                 self._pending_patch = None
             return
 
         ok, msg = source_patch.apply_patch(self._pending_patch)
-        self.log(msg)
+        self.log(("APPLY_OK: " if ok else "APPLY_FAIL: ") + msg)
         if ok:
             self._pending_patch = None
 
@@ -660,6 +658,15 @@ class ProbeRuntime:
                 w.setWindowTitle(value)
             elif not set_custom_text(w, value):
                 raise ValueError(f"{type(w).__name__} has no editable text property")
+        elif prop == "plainText":
+            # 清除富文本格式：去掉所有 HTML 标签后设为纯文本，之后颜色/字号设置才能生效
+            setter = getattr(w, "setText", None)
+            if callable(setter):
+                import re as _re
+                plain = _re.sub(r"<[^>]+>", "", value)
+                setter(plain)
+            elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
+                w.setWindowTitle(value)
         elif prop == "fontSize":
             self._style_override(w, "font-size", f"{max(1, int(float(value)))}px")
         elif prop == "bold":
@@ -904,10 +911,9 @@ class ProbeRuntime:
                     self.clear_highlights()
                 elif line == "QUIT":
                     self.log("quit requested")
-                    try:
-                        self.app.quit()
-                    finally:
-                        os._exit(0)
+                    # 直接 os._exit，不经过 app.quit()：app.quit() 会同步触发 aboutToQuit，
+                    # 若 aboutToQuit 处理器中有阻塞操作会导致这里的 finally 不可达。
+                    os._exit(0)
                 else:
                     self.log(f"unknown cmd: {line}")
             except Exception as e:

@@ -1,11 +1,23 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Windows;
 
 namespace QScope.Host.Models;
 
-public class UiNode
+public class UiNode : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>
+    /// 增量 merge 更新完字段后调用：空字符串会让 WPF 刷新该节点的所有绑定，
+    /// 无需为每个属性写 setter 通知。
+    /// </summary>
+    public void RaiseDisplayChanged()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+    }
+
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("cls")] public string Cls { get; set; } = "";
     [JsonPropertyName("role")] public string Role { get; set; } = "";
@@ -24,6 +36,7 @@ public class UiNode
     [JsonPropertyName("hidden")] public bool Hidden { get; set; }
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [JsonPropertyName("checked")] public bool? Checked { get; set; }
+    [JsonPropertyName("value")] public double? Value { get; set; }
     [JsonPropertyName("toolTip")] public string? ToolTip { get; set; }
     [JsonPropertyName("placeholderText")] public string? PlaceholderText { get; set; }
     [JsonPropertyName("minimumSize")] public SizeInfo? MinimumSize { get; set; }

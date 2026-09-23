@@ -4,6 +4,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Interop;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using QScope.Host.Models;
 using QScope.Host.Services;
@@ -12,10 +14,27 @@ namespace QScope.Host;
 
 public partial class MainWindow : Window
 {
+    // ========== Win32 API（禁用最大化按钮） ==========
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        const int GWL_STYLE = -16;
+        const int WS_MAXIMIZEBOX = 0x10000;
+        int style = GetWindowLong(hwnd, GWL_STYLE);
+        SetWindowLong(hwnd, GWL_STYLE, style & ~WS_MAXIMIZEBOX);
+    }
+
     // ========== Win32 API（窗口嵌入用） ==========
 
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
+    private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
     private readonly HashSet<string> _expandedIds = new();
     private readonly AppSettings _settings = AppSettings.Load();
 
@@ -38,8 +57,14 @@ public partial class MainWindow : Window
         _agentDir = ProbeSession.LocateAgentDir();
         Tree.ItemsSource = _rootList;
 
+        _progressTimer.Tick += (_, _) =>
+        {
+            _progressValue = Math.Min(95, _progressValue + _rng.Next(1, 4));
+            ProgressBar.Value = _progressValue;
+            TxtProgressPct.Text = _progressValue + "%";
+        };
         _session.OnLog += msg => Dispatcher.Invoke(() => AppendLog(msg));
-        _session.OnTree += snap => Dispatcher.Invoke(() => RenderTree(snap));
+        _session.OnTree += snap => Dispatcher.BeginInvoke(() => RenderTree(snap));
         _session.OnClick += node => Dispatcher.Invoke(() => SelectFromProbe(node));
         _session.OnPatch += patch => Dispatcher.Invoke(() => ShowPatchDialog(patch));
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
@@ -62,7 +87,6 @@ public partial class MainWindow : Window
             if (_settings.WindowLeft is { } l && _settings.WindowTop is { } t)
             { Left = l; Top = t; }
         }
-        ChkInternal.IsChecked = _settings.ShowInternal;
 
         if (!string.IsNullOrEmpty(_settings.Workdir) && Directory.Exists(_settings.Workdir))
         {
@@ -86,7 +110,6 @@ public partial class MainWindow : Window
         _settings.WindowTop = Top;
         _settings.WindowWidth = Width;
         _settings.WindowHeight = Height;
-        _settings.ShowInternal = ChkInternal.IsChecked == true;
         _settings.Save();
     }
 
@@ -329,6 +352,7 @@ public partial class MainWindow : Window
                     MessageBoxButton.OKCancel) != MessageBoxResult.OK)
                 return;
         }
+        SetBusy(true);
         _rootList.Clear();
         _expandedIds.Clear();
         _selected = null;
@@ -337,7 +361,7 @@ public partial class MainWindow : Window
         PropsPanel.Children.Clear();
         PropsPanel.Children.Add(new TextBlock
         {
-            Text = "未选中控件", Margin = new Thickness(10, 14, 0, 0), Foreground = DimBrush,
+            Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
         });
         TxtLog.Clear();
         TxtStats.Text = "";
@@ -349,17 +373,6 @@ public partial class MainWindow : Window
             foreach (var f2 in Directory.GetFiles(tmp, "QSCOPE_*.json"))
             {
                 try { File.Delete(f2); } catch { }
-            }
-        }
-        catch { }
-
-        // 清理测试工程 __pycache__，避免旧字节码导致异常
-        int pycCleaned = 0;
-        try
-        {
-            foreach (var dir in Directory.GetDirectories(_workdir!, "__pycache__", SearchOption.AllDirectories))
-            {
-                try { Directory.Delete(dir, true); pycCleaned++; } catch { }
             }
         }
         catch { }
@@ -398,15 +411,16 @@ public partial class MainWindow : Window
                 "QScope · 语法检查", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
-        AppendLog($"启动前清理完成：树/选中/临时文件已重置，清理 __pycache__ {pycCleaned} 个"
+        AppendLog($"启动前清理完成：树/选中/临时文件已重置"
                   + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
         _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath);
     }
 
-    private void BtnStop_Click(object sender, RoutedEventArgs e) => _session.Stop();
+    private void BtnStop_Click(object sender, RoutedEventArgs e) { _session.Stop(); SetBusy(false); }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
+        SetBusy(true);
         _session.SendCommand("TREE");
         AppendLog("已请求重抓控件树");
     }
@@ -419,6 +433,7 @@ public partial class MainWindow : Window
             return;
         }
         BtnSaveAll.IsEnabled = false;
+        SetBusy(true);
         AppendLog("正在收集所有改动并生成补丁…");
         _session.SendCommand("PATCH_ALL");
     }
@@ -426,6 +441,8 @@ public partial class MainWindow : Window
     private void BtnPick_Checked(object sender, RoutedEventArgs e)
     {
         _session.SendCommand("PICK_ON");
+        IconPick.Background = (SolidColorBrush)FindResource("AccentBrush");
+        IconPick.Foreground = Brushes.White;
         AppendLog("拾取模式：在目标程序窗口上点击任意控件（点击会被拦截，不触发业务）");
     }
 
@@ -433,6 +450,14 @@ public partial class MainWindow : Window
     {
         _session.SendCommand("PICK_OFF");
         _session.SendCommand("CLEAR");
+        IconPick.Background = Brushes.Transparent;
+        IconPick.ClearValue(ForegroundProperty);
+    }
+
+    private void IconPick_Click(object sender, RoutedEventArgs e)
+    {
+        // 左侧图标栏的拾取按钮：切换顶部拾取开关的选中态
+        BtnPick.IsChecked = !BtnPick.IsChecked;
     }
 
     private System.Windows.Media.Animation.Storyboard? _pulse;
@@ -446,6 +471,7 @@ public partial class MainWindow : Window
         if (!running) BtnPick.IsChecked = false;
         DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
         TxtState.Text = running ? "已注入，正在探测" : "未连接";
+        if (running) SetBusy(false);
 
         // 已连接时状态点轻微呼吸脉冲；断开时停掉并复位
         if (running)
@@ -489,28 +515,39 @@ public partial class MainWindow : Window
 
     private void RenderTree(TreeSnapshot snap)
     {
+        if (snap.Windows == null)
+        {
+            _rootList.Clear();
+            _expandedIds.Clear();
+            ApplyFilter();
+            SetBusy(false);
+            return;
+        }
+
+        // 保存滚动位置，增量更新后恢复，避免树跳动把用户正在查看的内容挤走
+        double savedScroll = 0;
+        var treeScroll = FindTreeScrollViewer();
+        if (treeScroll != null) savedScroll = treeScroll.VerticalOffset;
+
         // 保存旧展开状态
         foreach (var n in Traverse(_rootList))
             if (n.IsExpanded) _expandedIds.Add(n.Id);
 
-        _rootList.Clear();
-        if (snap.Windows == null)
-        {
-            _expandedIds.Clear();
-            return;
-        }
-
-        int windowCount = snap.Windows.Count;
+        // LinkNode 新树（构建 Parent/Kids 关系，应用记忆的展开状态）
         foreach (var w in snap.Windows)
         {
             LinkNode(w, null);
             w.IsExpanded = true; // 窗口默认展开
-            _rootList.Add(w);
         }
+
+        // 增量 merge：保留未变化节点的 TreeViewItem 容器，只增删/更新变化节点，避免全树闪烁
+        MergeNodes(_rootList, snap.Windows);
 
         // 只保留仍存在于新树中的展开 id（控件销毁后指针 id 可能被新控件复用）
         var liveIds = new HashSet<string>(Traverse(_rootList).Select(n => n.Id));
         _expandedIds.IntersectWith(liveIds);
+
+        int windowCount = snap.Windows.Count;
 
         int realWindows = snap.Windows.Count(w => w.Internal != true);
         TxtStats.Text =
@@ -548,6 +585,41 @@ public partial class MainWindow : Window
         }), System.Windows.Threading.DispatcherPriority.Loaded);
         ApplyFilter();
 
+        // 恢复滚动位置（延迟到布局完成后），避免增量更新导致树跳动
+        if (treeScroll != null)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                treeScroll.ScrollToVerticalOffset(savedScroll);
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        SetBusy(false);
+
+    }
+
+    private ScrollViewer? FindTreeScrollViewer()
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(Tree); i++)
+        {
+            var child = VisualTreeHelper.GetChild(Tree, i);
+            if (child is ScrollViewer sv) return sv;
+            var deep = FindScrollViewer(child);
+            if (deep != null) return deep;
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer sv) return sv;
+            var result = FindScrollViewer(child);
+            if (result != null) return result;
+        }
+        return null;
     }
 
     private void LinkNode(UiNode node, UiNode? parent)
@@ -561,6 +633,124 @@ public partial class MainWindow : Window
                 node.Kids.Add(c);
             }
         if (_expandedIds.Contains(node.Id)) node.IsExpanded = true;
+    }
+
+    /// <summary>比较两个节点的显示关键字段，判断是否需要刷新 UI。</summary>
+    private static bool NodeDisplayChanged(UiNode a, UiNode b)
+    {
+        return a.Cls != b.Cls
+            || a.ObjectName != b.ObjectName
+            || a.Name != b.Name
+            || a.WindowTitle != b.WindowTitle
+            || a.WindowKind != b.WindowKind
+            || a.Visible != b.Visible
+            || a.Hidden != b.Hidden
+            || a.Enabled != b.Enabled
+            || a.Modal != b.Modal
+            || a.W != b.W || a.H != b.H
+            || a.IsWindow != b.IsWindow
+            || a.Internal != b.Internal
+            || a.ChildCount != b.ChildCount;
+    }
+
+    /// <summary>
+    /// 递归增量合并：按稳定 Id 匹配，保留未变化节点的 TreeViewItem 容器，
+    /// 只更新匹配节点的数据、插入新节点、删除消失节点，避免全树 Clear 闪烁。
+    /// </summary>
+    private static void MergeNodes(ObservableCollection<UiNode> existing, List<UiNode> incoming)
+    {
+        var oldMap = new Dictionary<string, UiNode>();
+        foreach (var n in existing) oldMap[n.Id] = n;
+
+        var kept = new HashSet<string>();
+        int target = 0;
+
+        foreach (var newNode in incoming)
+        {
+            if (oldMap.TryGetValue(newNode.Id, out var oldNode))
+            {
+                kept.Add(newNode.Id);
+                // 只对显示关键字段真正变化的节点做数据复制和绑定刷新，
+                // 未变化节点跳过，避免 UI 线程无意义的全量刷新
+                if (NodeDisplayChanged(newNode, oldNode))
+                {
+                    CopyNodeData(newNode, oldNode);
+                    oldNode.RaiseDisplayChanged();
+                }
+                // 递归合并子节点（子节点可能独立变化）
+                MergeNodes(oldNode.Kids, newNode.Kids.ToList());
+                // 位置变化时移动（ObservableCollection.Move 不重建容器）
+                int cur = existing.IndexOf(oldNode);
+                if (cur != target) existing.Move(cur, target);
+            }
+            else
+            {
+                // 全新节点：插入到目标位置
+                kept.Add(newNode.Id);
+                existing.Insert(target, newNode);
+                oldMap[newNode.Id] = newNode;
+            }
+            target++;
+        }
+
+        // 删除新树中已不存在的旧节点（倒序删除避免索引错乱）
+        for (int i = existing.Count - 1; i >= 0; i--)
+        {
+            if (!kept.Contains(existing[i].Id))
+                existing.RemoveAt(i);
+        }
+    }
+
+    /// <summary>把 src（新快照）的数据字段复制到 dst（现有节点），不动 Kids/Parent/IsExpanded。</summary>
+    private static void CopyNodeData(UiNode src, UiNode dst)
+    {
+        dst.Cls = src.Cls;
+        dst.Role = src.Role;
+        dst.ObjectName = src.ObjectName;
+        dst.Name = src.Name;
+        dst.RichText = src.RichText;
+        dst.X = src.X; dst.Y = src.Y; dst.W = src.W; dst.H = src.H;
+        dst.ScreenX = src.ScreenX; dst.ScreenY = src.ScreenY;
+        dst.Visible = src.Visible;
+        dst.Hidden = src.Hidden;
+        dst.Enabled = src.Enabled;
+        dst.Checked = src.Checked;
+        dst.Value = src.Value;
+        dst.ToolTip = src.ToolTip;
+        dst.PlaceholderText = src.PlaceholderText;
+        dst.MinimumSize = src.MinimumSize;
+        dst.MaximumSize = src.MaximumSize;
+        dst.IsWindow = src.IsWindow;
+        dst.InLayout = src.InLayout;
+        dst.WindowKind = src.WindowKind;
+        dst.WindowTitle = src.WindowTitle;
+        dst.Modal = src.Modal;
+        dst.Hwnd = src.Hwnd;
+        dst.OwnerWindowId = src.OwnerWindowId;
+        dst.OwnerWindowTitle = src.OwnerWindowTitle;
+        dst.Internal = src.Internal;
+        dst.SizeHint = src.SizeHint;
+        dst.SizePolicy = src.SizePolicy;
+        dst.Font = src.Font;
+        dst.Fg = src.Fg; dst.Bg = src.Bg;
+        dst.StyleSheet = src.StyleSheet;
+        dst.Alignment = src.Alignment;
+        dst.HasPixmap = src.HasPixmap;
+        dst.PixmapSize = src.PixmapSize;
+        dst.PixmapPath = src.PixmapPath;
+        dst.PixmapPathSource = src.PixmapPathSource;
+        dst.ScaledContents = src.ScaledContents;
+        dst.HasIcon = src.HasIcon;
+        dst.IconSize = src.IconSize;
+        dst.IsCustomPaint = src.IsCustomPaint;
+        dst.SvgStroke = src.SvgStroke;
+        dst.SvgStrokeWidth = src.SvgStrokeWidth;
+        dst.Layout = src.Layout;
+        dst.ParentLayout = src.ParentLayout;
+        dst.SrcFile = src.SrcFile;
+        dst.SrcPath = src.SrcPath;
+        dst.SrcLine = src.SrcLine;
+        dst.ChildCount = src.ChildCount;
     }
 
     private static IEnumerable<UiNode> Traverse(IEnumerable<UiNode> roots)
@@ -671,7 +861,7 @@ public partial class MainWindow : Window
     private void ApplyFilter()
     {
         string kw = TxtSearch.Text.Trim();
-        bool showInternal = ChkInternal.IsChecked == true;
+        bool showInternal = true; // 默认显示 Qt 内部窗口
 
         bool KeywordMatch(UiNode n)
         {
@@ -689,6 +879,8 @@ public partial class MainWindow : Window
             foreach (var k in n.Kids)
                 if (Eval(k)) kidVisible = true;
             bool self = KeywordMatch(n);
+            // 默认不显示隐藏控件（灰色节点），除非它有可见子节点需要展开
+            if (!_showHidden && !n.Visible) self = false;
             bool visible = self || kidVisible;
             if (n.IsWindow && n.Internal == true && !showInternal) visible = false;
             n.UIVisible = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -738,18 +930,7 @@ public partial class MainWindow : Window
         AddRow(idGroup, "运行时 id", n.Id);
         if (!string.IsNullOrWhiteSpace(n.RichText))
         {
-            // QLabel 富文本（HTML 拼艺术字/拼色）：纯文本已显示在上面，这里保留原始 HTML
-            var rtBox = new TextBox
-            {
-                Text = n.RichText,
-                IsReadOnly = true,
-                TextWrapping = TextWrapping.Wrap,
-                FontFamily = new FontFamily("Cascadia Mono,Consolas"),
-                FontSize = 11,
-                MaxHeight = 150,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            };
-            AddRow(idGroup, "富文本 HTML", rtBox);
+            AddRow(idGroup, "富文本编辑", MakeRichTextEditor(n.RichText, n.Id));
         }
 
         var geo = NewGroup(n.InLayout ? "几何（受父布局管理，只读）" : "几何（回车实时改）");
@@ -782,7 +963,7 @@ public partial class MainWindow : Window
         var look = NewGroup($"外观（{wCategory}·回车实时改）");
         if (hasFont)
         {
-            AddRow(look, "字体族", MakeEditor(n.Font!.Family, "fontFamily", n.Id));
+            AddRow(look, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
             var fRow = new StackPanel { Orientation = Orientation.Horizontal };
             fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
             fRow.Children.Add(new TextBlock
@@ -804,7 +985,7 @@ public partial class MainWindow : Window
         }
         // 文字类控件显示前景色；所有控件显示背景色
         if (hasText || hasFont)
-            AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id);
+            AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null);
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
         // 文字对齐（有 alignment 的控件，如 QLabel/QPushButton）
@@ -825,7 +1006,8 @@ public partial class MainWindow : Window
         // 数值（SpinBox/Slider/ProgressBar 等）
         if (n.Cls.Contains("SpinBox") || n.Cls.Contains("Slider") || n.Cls.Contains("ProgressBar") || n.Cls.Contains("Dial") || n.Cls.Contains("ScrollBar"))
         {
-            AddRow(look, "当前值", MakeNumericEditor("0", "value", n.Id, min: -100000, max: 1000000, step: 1, width: 80));
+            string initVal = n.Value.HasValue ? n.Value.Value.ToString() : "0";
+            AddRow(look, "当前值", MakeNumericEditor(initVal, "value", n.Id, min: -100000, max: 1000000, step: 1, width: 80));
         }
 
         // 最小/最大尺寸约束
@@ -886,11 +1068,7 @@ public partial class MainWindow : Window
                     BorderBrush = (Brush)FindResource("BorderBrush"),
                     BorderThickness = new Thickness(1),
                     FontFamily = new FontFamily("Cascadia Mono,Consolas"),
-                    FontSize = 11,
                 };
-                string pathLabel = n.PixmapPathSource == "from_icon" ? "图片来源（图标）" : "图片路径";
-                AddRow(look, pathLabel, pathBox);
-            }
 
             // 换图片：路径输入框 + 选择文件按钮
             var picRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -998,9 +1176,7 @@ public partial class MainWindow : Window
                 Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
                 Foreground = WhiteBrush,
                 BorderBrush = (Brush)FindResource("BorderBrush"),
-                BorderThickness = new Thickness(1),
-                AcceptsReturn = true,
-            };
+                BorderThickness = new Thickness(1), AcceptsReturn = true, };
             string _qssOrig = n.StyleSheet;
             box.KeyDown += (_, e) =>
             {
@@ -1029,7 +1205,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(n.SrcPath))
         {
             AddRow(src, "创建位置", n.SrcPath);
-            var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };
+            var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };;
             var btnCode = new Button
             {
                 Content = "在 VSCode 中打开", Style = (Style)FindResource("AccentBtn"),
@@ -1048,6 +1224,7 @@ public partial class MainWindow : Window
         {
             AddRow(src, "创建位置", "无（Qt 内部创建，非用户代码）");
         }
+        }
     }
 
     private GroupBox NewGroup(string header)
@@ -1065,10 +1242,10 @@ public partial class MainWindow : Window
     private static void AddRow(GroupBox gb, string label, string? value)
     {
         var panel = (StackPanel)gb.Content;
-        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        var grid = new Grid { Margin = new Thickness(0, 1, 0, 1) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var l = new TextBlock { Text = label, Foreground = DimBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 8, 2) };
+        var l = new TextBlock { Text = label, Foreground = DimBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 6, 1) };
         var v = new TextBlock { Text = value ?? "", Foreground = WhiteBrush, TextWrapping = TextWrapping.Wrap };
         Grid.SetColumn(l, 0);
         Grid.SetColumn(v, 1);
@@ -1080,10 +1257,10 @@ public partial class MainWindow : Window
     private static void AddRow(GroupBox gb, string label, UIElement element)
     {
         var panel = (StackPanel)gb.Content;
-        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        var grid = new Grid { Margin = new Thickness(0, 1, 0, 1) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var l = new TextBlock { Text = label, Foreground = DimBrush, Margin = new Thickness(0, 2, 8, 2) };
+        var l = new TextBlock { Text = label, Foreground = DimBrush, Margin = new Thickness(0, 1, 6, 1) };
         Grid.SetColumn(l, 0);
         Grid.SetColumn(element, 1);
         grid.Children.Add(l);
@@ -1129,6 +1306,137 @@ public partial class MainWindow : Window
     }
 
     /// <summary>数字微调控件：输入框 + 上下箭头按钮，点击/按住可增减。</summary>
+    /// <summary>富文本 HTML 编辑器：可直接编辑 HTML，工具栏快速插入加粗/斜体/下划线/颜色标签。</summary>
+    private FrameworkElement MakeRichTextEditor(string html, string nodeId)
+    {
+        var panel = new StackPanel();
+
+        // ---- 工具栏 ----
+        var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var tb = new TextBox
+        {
+            Text = html,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Cascadia Mono,Consolas"),
+            FontSize = 11,
+            MaxHeight = 120,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = Brushes.White,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4, 2, 4, 2),
+        };
+
+        void WrapSel(string openTag, string closeTag)
+        {
+            if (tb.SelectionLength > 0)
+            {
+                string sel = tb.SelectedText;
+                int start = tb.SelectionStart;
+                tb.SelectedText = openTag + sel + closeTag;
+                tb.Select(start + openTag.Length, sel.Length);
+            }
+            else
+            {
+                int pos = tb.CaretIndex;
+                tb.Text = tb.Text.Insert(pos, openTag + closeTag);
+                tb.Select(pos + openTag.Length, 0);
+            }
+            tb.Focus();
+        }
+
+        Button MakeBtn(string label, string tooltip, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = label,
+                ToolTip = tooltip,
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(0, 0, 4, 0),
+                Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+                Foreground = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x4C)),
+                BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand, };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+
+        toolbar.Children.Add(MakeBtn("B", "加粗", () => WrapSel("<b>", "</b>")));
+        toolbar.Children.Add(MakeBtn("I", "斜体", () => WrapSel("<i>", "</i>")));
+        toolbar.Children.Add(MakeBtn("U", "下划线", () => WrapSel("<u>", "</u>")));
+
+        var colorBtn = MakeBtn("颜色", "给选中文字加颜色", () =>
+        {
+            var dlg = new Views.ColorPickerDialog(Colors.White) { Owner = this };
+            if (dlg.ShowDialog() == true)
+            {
+                var hex = $"#{dlg.Selected.R:X2}{dlg.Selected.G:X2}{dlg.Selected.B:X2}";
+                WrapSel($"<span style='color:{hex}'>", "</span>");
+            }
+        });
+        toolbar.Children.Add(colorBtn);
+
+        var clearBtn = MakeBtn("清除格式", "去掉所有HTML标签转纯文本", () =>
+        {
+            _session.SendCommand($"SET:{nodeId[1..]}:plainText:{tb.Text}");
+            AppendLog($"已清除富文本格式：{nodeId}");
+        });
+        toolbar.Children.Add(clearBtn);
+
+        // 失焦自动应用
+        tb.LostFocus += (_, _) =>
+        {
+            if (_rendering) return;
+            _session.SendCommand($"SET:{nodeId[1..]}:text:{tb.Text}");
+        };
+
+        panel.Children.Add(toolbar);
+        panel.Children.Add(tb);
+        return panel;
+    }
+
+    private ComboBox MakeFontComboBox(string currentFont, string nodeId)
+    {
+        var cb = new ComboBox
+        {
+            IsEditable = true,
+            IsTextSearchEnabled = true,
+            Padding = new Thickness(6, 1, 2, 1),
+            MinWidth = 100,
+            MaxHeight = 24,
+        };
+        // 填充系统字体
+        foreach (var ff in Fonts.SystemFontFamilies.OrderBy(f => f.Source))
+        {
+            cb.Items.Add(ff.Source);
+        }
+        // 设置当前值
+        cb.Text = currentFont ?? "";
+        if (!string.IsNullOrEmpty(currentFont) && cb.Items.Contains(currentFont))
+            cb.SelectedItem = currentFont;
+
+        string _original = cb.Text?.Trim() ?? "";
+        void Commit()
+        {
+            if (_rendering) return;
+            string v = cb.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(v) || v == _original) return;
+            _session.SendCommand($"SET:{nodeId[1..]}:fontFamily:{v}");
+            _original = v;
+        }
+        cb.SelectionChanged += (_, _) => Commit();
+        cb.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
+        };
+        cb.LostFocus += (_, _) => Commit();
+        return cb;
+    }
+
     private FrameworkElement MakeNumericEditor(string value, string prop, string nodeId,
         double min = 0, double max = 100000, double step = 1, double? width = null)
     {
@@ -1159,8 +1467,7 @@ public partial class MainWindow : Window
         {
             Content = "▲",
             FontSize = 8,
-            Padding = new Thickness(0),
-            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+            Padding = new Thickness(0), Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
             Foreground = DimBrush,
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(0, 1, 1, 0),
@@ -1173,8 +1480,7 @@ public partial class MainWindow : Window
         {
             Content = "▼",
             FontSize = 8,
-            Padding = new Thickness(0),
-            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+            Padding = new Thickness(0), Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
             Foreground = DimBrush,
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(0, 0, 1, 1),
@@ -1297,7 +1603,7 @@ public partial class MainWindow : Window
         return cb;
     }
 
-    private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId)
+    private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId, string? note = null)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal };
         var tb = MakeEditor(hex.ToUpperInvariant(), prop, nodeId);
@@ -1310,8 +1616,7 @@ public partial class MainWindow : Window
             {
                 Width = 22, Height = 22, CornerRadius = new CornerRadius(3),
                 Background = new SolidColorBrush(color),
-                BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 6, 0),
+                BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 6, 0),
                 Cursor = System.Windows.Input.Cursors.Hand,
                 ToolTip = "点击选取颜色",
             };
@@ -1330,6 +1635,36 @@ public partial class MainWindow : Window
         }
         catch { /* 颜色解析失败：只留 hex 输入框 */ }
         panel.Children.Add(tb);
+        if (!string.IsNullOrEmpty(note))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = note,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xA0, 0x40)),
+                FontSize = 10,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = "该控件使用富文本（HTML），内联颜色优先级高于文字颜色设置",
+            });
+            // 富文本控件：清除格式按钮，转成纯文本后颜色设置才能生效
+            var clearBtn = new Button
+            {
+                Content = "清除格式",
+                FontSize = 10,
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(6, 0, 0, 0),
+                Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x42)),
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0xA0, 0x40)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x60)),
+                BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "清除富文本格式（HTML标签），转为纯文本后文字颜色设置才能生效", };
+            clearBtn.Click += (_, _) =>
+            {
+                // 用当前节点的纯文本（Name）发送 plainText 命令
+                _session.SendCommand($"SET:{nodeId[1..]}:plainText:{tb.Text}");
+                AppendLog($"已清除富文本格式：{nodeId}");
+            };
+            panel.Children.Add(clearBtn);
+        }
         AddRow(gb, label, panel);
     }
 
@@ -1340,7 +1675,7 @@ public partial class MainWindow : Window
         var bg = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F));
         var panel = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2C));
         var border = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F));
-        var red = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x9E));
+        var red = new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0x9A));
         var green = new SolidColorBrush(Color.FromRgb(0x6B, 0xE8, 0x9E));
         var yellow = new SolidColorBrush(Color.FromRgb(0xFF, 0xB0, 0x20));
 
@@ -1369,9 +1704,7 @@ public partial class MainWindow : Window
         // 底部按钮
         var btnBar = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 10, 0, 0),
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 10),
         };
         var btnApply = new Button
         {
@@ -1476,10 +1809,34 @@ public partial class MainWindow : Window
         root.Children.Add(scroll);
         win.Content = root;
 
-        btnApply.Click += (_, _) =>
+        btnApply.Click += async (_, _) =>
         {
+            btnApply.IsEnabled = false;
+            btnApply.Content = "正在保存…";
             _session.SendCommand("APPLY");
-            AppendLog("已请求写入源码");
+            AppendLog("已请求写入源码，等待结果…");
+            // 等待探针返回 APPLY_OK / APPLY_FAIL，超时 5 秒
+            var result = await _session.WaitForLogAsync("APPLY_", 5000);
+            if (result == null)
+            {
+                AppendLog("APPLY 超时未收到结果，请查看日志确认");
+                btnApply.Content = "保存（超时）";
+                SetBusy(false);
+            }
+            else if (result.Contains("APPLY_OK"))
+            {
+                AppendLog("源码写入成功：" + result);
+                btnApply.Content = "保存成功 ✓";
+                SetBusy(false);
+            }
+            else
+            {
+                AppendLog("源码写入失败：" + result);
+                btnApply.Content = "保存失败 ✗";
+                SetBusy(false);
+                btnApply.IsEnabled = true; // 允许重试
+                return;
+            }
             win.Close();
         };
         btnCancel.Click += (_, _) => win.Close();
@@ -1537,6 +1894,37 @@ public partial class MainWindow : Window
 
     // ---------------- 日志 ----------------
 
+    private readonly System.Windows.Threading.DispatcherTimer _progressTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(120)
+    };
+    private static readonly Random _rng = new();
+    private int _progressValue;
+
+    private void SetBusy(bool busy)
+    {
+        if (busy)
+        {
+            _progressValue = 0;
+            ProgressBar.Value = 0;
+            TxtProgressPct.Text = "0%";
+            if (!_progressTimer.IsEnabled) _progressTimer.Start();
+        }
+        else
+        {
+            _progressTimer.Stop();
+            ProgressBar.Value = 100;
+            TxtProgressPct.Text = "100%";
+            // 短暂停留显示完成，再回到 0 待命
+            System.Threading.Tasks.Task.Delay(500).ContinueWith(_ =>
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    ProgressBar.Value = 0;
+                    TxtProgressPct.Text = "0%";
+                })));
+        }
+    }
+
     private void AppendLog(string msg)
     {
         string line = $"[{DateTime.Now:HH:mm:ss}] {msg}\n";
@@ -1547,9 +1935,11 @@ public partial class MainWindow : Window
             TxtLog.Text = string.Join("\n", TxtLog.Text.Split('\n').TakeLast(400));
         }
         TxtLog.ScrollToEnd();
+        // 同步显示最新一条到状态栏
+        TxtStatusLog.Text = msg;
     }
 
-    private void BtnClearLog_Click(object sender, RoutedEventArgs e) => TxtLog.Clear();
+    private void BtnClearLog_Click(object sender, RoutedEventArgs e) { TxtLog.Clear(); TxtStatusLog.Text = ""; }
 
     protected override void OnClosed(EventArgs e)
     {

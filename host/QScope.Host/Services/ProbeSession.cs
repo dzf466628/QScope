@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using QScope.Host.Models;
 
 namespace QScope.Host.Services;
@@ -15,6 +16,9 @@ public class ProbeSession
     private Process? _proc;
     private string _session = "";
     private string _workdir = "";
+    private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
+    private TreeSnapshot? _pendingTree;
+    private bool _treePending;
 
     public bool IsRunning => _proc is { HasExited: false };
     public int? TargetPid => _proc is { HasExited: false } ? _proc.Id : null;
@@ -224,22 +228,33 @@ public class ProbeSession
     {
         try
         {
+            TreeSnapshot? snap = null;
             for (int i = 0; i < 20; i++)
             {
                 try
                 {
                     string json = File.ReadAllText(TreeFile, Encoding.UTF8);
-                    var snap = JsonSerializer.Deserialize<TreeSnapshot>(json, JsonOpts);
-                    if (snap != null)
-                    {
-                        OnTree?.Invoke(snap);
-                        return;
-                    }
+                    snap = JsonSerializer.Deserialize<TreeSnapshot>(json, JsonOpts);
+                    if (snap != null) break;
                 }
                 catch (IOException)
                 {
                     Thread.Sleep(30); // 探针正在原子写，等一下
                 }
+            }
+            if (snap == null) return;
+            // 节流：200ms 窗口内的多次树更新合并为最后一次，避免 UI 频繁重建闪烁
+            _pendingTree = snap;
+            if (!_treePending)
+            {
+                _treePending = true;
+                Task.Run(async () =>
+                {
+                    await Task.Delay(200);
+                    var tree = _pendingTree;
+                    _treePending = false;
+                    if (tree != null) OnTree?.Invoke(tree);
+                });
             }
         }
         catch (Exception e)
@@ -287,5 +302,36 @@ public class ProbeSession
         }
     }
 
-    private void Log(string msg) => OnLog?.Invoke(msg);
+    private void Log(string msg)
+    {
+        OnLog?.Invoke(msg);
+        lock (_logWaiters)
+        {
+            for (int i = _logWaiters.Count - 1; i >= 0; i--)
+            {
+                var (prefix, tcs) = _logWaiters[i];
+                if (msg.Contains(prefix, StringComparison.Ordinal))
+                {
+                    _logWaiters.RemoveAt(i);
+                    tcs.TrySetResult(msg);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 异步等待一条包含指定前缀的探针日志，超时返回 null。
+    /// </summary>
+    public async Task<string?> WaitForLogAsync(string prefix, int timeoutMs = 5000)
+    {
+        var tcs = new TaskCompletionSource<string>();
+        lock (_logWaiters) _logWaiters.Add((prefix, tcs));
+        var winner = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+        if (winner != tcs.Task)
+        {
+            lock (_logWaiters) _logWaiters.Remove((prefix, tcs));
+            return null;
+        }
+        return await tcs.Task;
+    }
 }

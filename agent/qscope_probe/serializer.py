@@ -141,8 +141,10 @@ class HeadRestTailAdapter(CustomTextAdapter):
             base = base[: -len(version)].rstrip()
             new_version = version
         elif " " in base:
+            import re as _re
             candidate, maybe_version = base.rsplit(" ", 1)
-            if maybe_version.lower().startswith("v"):
+            # 严格匹配版本号：v 开头后跟数字，如 v1、v2.0、v1.2.3-beta
+            if _re.match(r"^v\d+", maybe_version, _re.IGNORECASE):
                 base, new_version = candidate, maybe_version
 
         head_len, tail_len = len(head), len(tail)
@@ -214,8 +216,6 @@ def widget_text(w) -> str:
             pass
     if not text:
         text = custom_painted_text(w)
-    if not text:
-        text = _safe(lambda: w.toolTip(), "") or ""
     if not text and _safe(lambda: w.isWindow()):
         text = _safe(lambda: w.windowTitle(), "") or ""
     if not text:
@@ -315,6 +315,11 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         node["checked"] = bool(checked)
     node["enabled"] = bool(_safe(lambda: w.isEnabled(), True))
 
+    # 数值控件当前值（QSpinBox/QDoubleSpinBox/QSlider/QScrollBar/QProgressBar/QDial 等）
+    val = _safe(lambda: w.value())
+    if val is not None and isinstance(val, (int, float)):
+        node["value"] = val
+
     # 工具提示 / 占位符
     tt = _safe(lambda: w.toolTip(), "")
     if tt:
@@ -348,9 +353,15 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     # 字体 / 颜色（最终生效值）
     f = _safe(lambda: w.font())
     if f is not None:
+        # pointSize() 返回 -1 表示使用 pixelSize；都为 -1 时用 pointSizeF() 取实际渲染大小
+        fsize = _safe(lambda: f.pointSize(), 0)
+        if fsize == -1:
+            fsize = _safe(lambda: f.pixelSize(), 0)
+        if fsize == -1 or fsize == 0:
+            fsize = _safe(lambda: round(f.pointSizeF()), 0)
         node["font"] = {
             "family": _safe(lambda: f.family(), ""),
-            "size": _safe(lambda: f.pointSize(), 0),
+            "size": fsize,
             "bold": bool(_safe(lambda: f.bold(), False)),
             "italic": bool(_safe(lambda: f.italic(), False)),
             "underline": bool(_safe(lambda: f.underline(), False)),

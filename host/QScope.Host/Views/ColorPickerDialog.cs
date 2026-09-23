@@ -19,7 +19,7 @@ public class ColorPickerDialog : Window
     private static readonly string[] Presets =
     {
         "#1B1B1F", "#26262C", "#33333D", "#45454F", "#666670", "#9AA0A6", "#C9C9D4", "#FFFFFF",
-        "#FF3296", "#FF6BB3", "#C22573", "#AF52DE", "#7B61FF", "#3B82F6", "#34C759", "#FFB020",
+        "#EE335E", "#FF7A9A", "#C22573", "#AF52DE", "#7B61FF", "#3B82F6", "#34C759", "#FFB020",
         "#FF453A", "#FF6B6B", "#FF9F43", "#F7DC6F", "#2ECC71", "#1ABC9C", "#48DBFB", "#54A0FF",
         "#0F0F12", "#18181C", "#222228", "#2D2D35", "#3D2A35", "#5B5F6B", "#718096", "#E8ECF2",
         "#1A3A5F", "#14452F", "#4A1F2D", "#3A1F4A", "#1F3A3A", "#4A3A1F", "#2A2A35", "#121214",
