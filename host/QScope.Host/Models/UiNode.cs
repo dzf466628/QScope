@@ -24,6 +24,7 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("objectName")] public string ObjectName { get; set; } = "";
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("richText")] public string? RichText { get; set; }
+    [JsonPropertyName("richSegments")] public List<RichSegmentInfo>? RichSegments { get; set; }
 
     [JsonPropertyName("x")] public int X { get; set; }
     [JsonPropertyName("y")] public int Y { get; set; }
@@ -144,6 +145,19 @@ public class FontInfo
 {
     [JsonPropertyName("family")] public string Family { get; set; } = "";
     [JsonPropertyName("size")] public int Size { get; set; }
+    [JsonPropertyName("bold")] public bool Bold { get; set; }
+    [JsonPropertyName("italic")] public bool Italic { get; set; }
+    [JsonPropertyName("underline")] public bool Underline { get; set; }
+    [JsonPropertyName("strikeout")] public bool Strikeout { get; set; }
+}
+
+public class RichSegmentInfo
+{
+    [JsonPropertyName("index")] public int Index { get; set; }
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    [JsonPropertyName("color")] public string Color { get; set; } = "";
+    [JsonPropertyName("fontSize")] public int FontSize { get; set; }
+    [JsonPropertyName("fontFamily")] public string FontFamily { get; set; } = "";
     [JsonPropertyName("bold")] public bool Bold { get; set; }
     [JsonPropertyName("italic")] public bool Italic { get; set; }
     [JsonPropertyName("underline")] public bool Underline { get; set; }

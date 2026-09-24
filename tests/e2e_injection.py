@@ -46,6 +46,13 @@ class MainWin(QMainWindow):
         btn.setObjectName("okButton")
         self.btn = btn
         btn.move(20, 20)
+        logo = QLabel(self)
+        logo.setObjectName("logo")
+        logo.setText(
+            "<span style='color:#FF0000; font-size:30px;'>A</span>"
+            "<span style='color:#0000FF; font-family:Consolas;'>BC</span>"
+        )
+        logo.move(20, 60)
         self.resize(300, 200)
 
 
@@ -154,6 +161,20 @@ def main() -> None:
             fail(f"按钮源码定位异常：{button.get('srcPath')!r}")
         print(f"[e2e] 找到按钮，源码位置 {button['srcPath']}")
 
+        logo = None
+
+        def find_logo(node):
+            nonlocal logo
+            if node.get("objectName") == "logo":
+                logo = node
+                return True
+            return any(find_logo(c) for c in node.get("children", []))
+
+        any(find_logo(w) for w in target["windows"])
+        if logo is None or len(logo.get("richSegments", [])) != 2:
+            fail(f"富文本片段解析异常：{logo!r}")
+        print("[e2e] 富文本片段解析正常：2 个片段")
+
         # 4) SET 改文本
         before_ver = target["version"]
         hexid = button["id"][1:]  # 去掉 q 前缀
@@ -196,9 +217,40 @@ def main() -> None:
             fail(f"SET 未生效，按钮文本仍为 {updated.get('name')!r}")
         print("[e2e] SET 文本生效：", updated["name"])
 
+        # 5) SETSEG 只修改第二个富文本片段，第一段样式保持不变
+        logo_id = logo["id"][1:]
+        seg_before = target["version"]
+        proc.stdin.write(f"SETSEG:{logo_id}:1:fontSize:18\n")
+        proc.stdin.flush()
+
+        seg_updated = None
+
+        def segment_updated(line: str) -> bool:
+            nonlocal seg_updated
+            if not line.startswith("QSCOPE=tree"):
+                return False
+            try:
+                with open(tree_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                return False
+            if data.get("version", 0) <= seg_before:
+                return False
+            for w in data.get("windows", []):
+                if find_logo(w) and logo and len(logo.get("richSegments", [])) == 2:
+                    seg_updated = logo
+                    return logo["richSegments"][1].get("fontSize") == 18
+            return False
+
+        if read_until(segment_updated, 10) is None:
+            fail(f"SETSEG 未生效：{seg_updated!r}")
+        if seg_updated["richSegments"][0].get("fontSize") != 30:
+            fail(f"SETSEG 错误影响了第一片段：{seg_updated!r}")
+        print("[e2e] SETSEG 只修改第二片段，第一片段保持不变")
+
         # SET 后由 dump 刷新整树（不再单独回传 click 快照）
 
-        # 5) 其余命令不报错
+        # 6) 其余命令不报错
         for cmd in ("TREE", "PICK_ON", "PICK_OFF", "CLEAR"):
             proc.stdin.write(cmd + "\n")
             proc.stdin.flush()
@@ -207,7 +259,7 @@ def main() -> None:
             fail(f"命令执行过程中目标进程意外退出 code={proc.returncode}")
         print("[e2e] TREE/PICK_ON/PICK_OFF/CLEAR 正常")
 
-        # 6) QUIT 应让进程自行退出
+        # 7) QUIT 应让进程自行退出
         proc.stdin.write("QUIT\n")
         proc.stdin.flush()
         try:

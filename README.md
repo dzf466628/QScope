@@ -83,7 +83,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 | 通道 | 内容 |
 |---|---|
-| 主壳 → 探针（stdin） | `TREE` 立即重抓；`PICK_ON` / `PICK_OFF` 拾取开关；`SELECT:<id>` 选中；`SET:<id>:<属性>:<值>` 实时改；`PATCH:<id>` 生成单控件补丁；`PATCH_ALL` 汇总所有改动；`APPLY` 落盘；`CLEAR` 清高亮；`QUIT` 退出 |
+| 主壳 → 探针（stdin） | `TREE` 立即重抓；`PICK_ON` / `PICK_OFF` 拾取开关；`SELECT:<id>` 选中；`SET:<id>:<属性>:<值>` 实时改；`SETSEG:<id>:<片段索引>:<属性>:<值>` 独立修改富文本片段；`PATCH:<id>` 生成单控件补丁；`PATCH_ALL` 汇总所有改动；`APPLY` 落盘；`CLEAR` 清高亮；`QUIT` 退出 |
 | 探针 → 主壳（stdout） | `QSCOPE=ready/tree/click/patch/log session=<会话> ...` 短通知，主壳校验会话后再去读对应 JSON |
 | `%TEMP%` JSON | `QSCOPE_tree_<会话>.json`（控件树）、`QSCOPE_click_<会话>.json`（选中节点）、`QSCOPE_patch_<会话>.json`（源码补丁），均为「先写临时文件再替换」的原子写；不同实例不会互相清理文件 |
 
@@ -109,7 +109,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `qscope_probe/__init__.py` | 包标识与版本号。 |
 | `qscope_probe/bootstrap.py` | **注入起点**。monkey-patch `QWidget.__init__`：控件诞生时用 `traceback.extract_stack()` 抓调用栈，定位到工程内源码的 `file:line`（存进 WeakKeyDictionary，控件销毁自动清）；patch `QApplication.__init__`：App 就绪后 new 一个 `ProbeRuntime` 并启动。 |
 | `qscope_probe/runtime.py` | **运行时核心**。命令分发、多窗口发现与定时对账、`SELECT`/`SET`/`PATCH`/`PATCH_ALL`/`APPLY` 处理、实时改属性（几何/文本/颜色/字号/加粗/布局）、拾取（含 ≤3px 薄元素邻域吸附）、高亮 overlay、事件过滤器、stdin 线程与三个定时器。 |
-| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。 |
+| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存并拆成 `richSegments`）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。 |
 | `qscope_probe/source_patch.py` | **源码回写**。用 AST 把运行时改动映射回源码行：文本（含多行拼接整块替换）、绝对定位几何、颜色/字号/加粗（改/插 `setStyleSheet`）、布局（由 `布局.addWidget(控件)` 反推归属，改边距/间距/拉伸，缺语句则补行）。按字节处理中文列偏移，按行倒序落盘，写前校验。 |
 
 ### 主壳 `host/QScope.Host/`（WPF / .NET 8）
@@ -172,6 +172,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - **颜色**：前景 / 背景，点色块开取色器选取（底层改的是颜色编码，操作更简单）。
 - **字体**：字号、加粗。
 - **布局**：所属布局的内边距（左/上/右/下）、间距、控件拉伸比例。
+- **富文本片段**：同一个 QLabel 内的不同文字片段可分别改颜色、字号、字体和粗体/斜体/下划线/删除线，仍保持一个控件和原有布局。
 - **几何**：仅对**绝对定位**（不在布局里）的控件改 X/Y/宽高；布局管理的控件位置由布局分配，改边距/间距/拉伸即可。
 
 > 说明：颜色/字号/加粗通过注入 `setStyleSheet` 的 CSS 生效（QSS 优先级高于

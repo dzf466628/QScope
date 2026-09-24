@@ -3,12 +3,36 @@ rem IMPORTANT: keep this file pure ASCII with CRLF line endings. Non-ASCII text
 rem saved as UTF-8 is misparsed by cmd.exe under the system OEM code page.
 setlocal
 cd /d "%~dp0"
+chcp 65001 >nul
 
 set "EXE=host\QScope.Host\bin\Debug\net8.0-windows\QScope.exe"
 set "PROJ=host\QScope.Host\QScope.Host.csproj"
+set "SMOKE_EXE=tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe"
+set "SMOKE_PROJ=tests\HostSmoke\HostSmoke.csproj"
+set "ROOT=%~dp0"
+
+rem ---- Quick commands ----
+rem start.bat              launch the QScope host (default)
+rem start.bat test         run all Python regression scripts
+rem start.bat e2e          run the injection end-to-end test
+rem start.bat smoke [dir]  build and run the C# host smoke test
+rem start.bat open-tests   open the tests folder in Explorer
+rem start.bat help         show this help
+if /i "%~1"=="test" goto :test_all
+if /i "%~1"=="tests" goto :test_all
+if /i "%~1"=="--test" goto :test_all
+if /i "%~1"=="e2e" goto :test_e2e
+if /i "%~1"=="--e2e" goto :test_e2e
+if /i "%~1"=="smoke" goto :test_smoke
+if /i "%~1"=="--smoke" goto :test_smoke
+if /i "%~1"=="open-tests" goto :open_tests
+if /i "%~1"=="--open-tests" goto :open_tests
+if /i "%~1"=="help" goto :help
+if /i "%~1"=="--help" goto :help
 
 rem ---- Args: --no-build launches directly; --build (or build) forces a rebuild ----
 set "SKIP_BUILD=0"
+set "FORCE_BUILD=0"
 if /i "%~1"=="--no-build" set "SKIP_BUILD=1"
 if /i "%~1"=="--build" set "FORCE_BUILD=1"
 if /i "%~1"=="build" set "FORCE_BUILD=1"
@@ -65,4 +89,123 @@ if not exist "%EXE%" (
 rem A per-user .NET install is not registered globally; the apphost needs DOTNET_ROOT
 if not defined DOTNET_ROOT if exist "%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe" set "DOTNET_ROOT=%LOCALAPPDATA%\Microsoft\dotnet"
 start "" "%EXE%"
+exit /b 0
+
+:find_python
+set "PYTHON_EXE="
+if defined QScopePython if exist "%QScopePython%" set "PYTHON_EXE=%QScopePython%"
+if not defined PYTHON_EXE if exist "%ROOT%.venv\Scripts\python.exe" set "PYTHON_EXE=%ROOT%.venv\Scripts\python.exe"
+if not defined PYTHON_EXE if exist "%ROOT%venv\Scripts\python.exe" set "PYTHON_EXE=%ROOT%venv\Scripts\python.exe"
+if not defined PYTHON_EXE if exist "%ROOT%env\Scripts\python.exe" set "PYTHON_EXE=%ROOT%env\Scripts\python.exe"
+if not defined PYTHON_EXE for /f "delims=" %%i in ('where python 2^>nul') do if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
+if not defined PYTHON_EXE for /f "delims=" %%i in ('where py 2^>nul') do if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
+exit /b 0
+
+:prepare_python
+call :find_python
+if defined PYTHON_EXE exit /b 0
+echo [QScope] Python was not found.
+echo [QScope] Install Python 3 or set QScopePython to python.exe.
+pause
+exit /b 1
+
+:test_env
+call :prepare_python
+if errorlevel 1 exit /b 1
+set "PYTHONPATH=%ROOT%agent;%PYTHONPATH%"
+set "QT_QPA_PLATFORM=offscreen"
+exit /b 0
+
+:test_all
+call :test_env
+if errorlevel 1 exit /b 1
+echo [QScope] Running Python regression tests...
+"%PYTHON_EXE%" "%ROOT%tests\run_all.py"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] Python regression tests passed.
+) else (
+    echo [QScope] Python regression tests finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+:test_e2e
+call :test_env
+if errorlevel 1 exit /b 1
+echo [QScope] Running injection end-to-end test...
+"%PYTHON_EXE%" "%ROOT%tests\e2e_injection.py"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] E2E test passed.
+) else (
+    echo [QScope] E2E test failed. Code=%RC%
+)
+pause
+exit /b %RC%
+
+:test_smoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building HostSmoke...
+"%DOTNET%" build "%SMOKE_PROJ%" -c Debug --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] HostSmoke build failed.
+    pause
+    exit /b 1
+)
+if not exist "%SMOKE_EXE%" (
+    echo [QScope] HostSmoke executable was not produced.
+    pause
+    exit /b 1
+)
+echo [QScope] Running HostSmoke...
+if "%~2"=="" (
+    "%SMOKE_EXE%"
+) else (
+    "%SMOKE_EXE%" "%~2"
+)
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] HostSmoke passed.
+) else (
+    echo [QScope] HostSmoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+:open_tests
+start "" explorer.exe "%ROOT%tests"
+exit /b 0
+
+:help
+echo.
+echo QScope launcher
+echo.
+echo   start.bat              Build and launch the QScope host
+echo   start.bat --no-build   Launch the existing host build
+echo   start.bat --build      Force a host rebuild, then launch
+echo   start.bat test        Run all Python regression scripts
+echo   start.bat e2e         Run the injection end-to-end test
+echo   start.bat smoke       Build and run the C# HostSmoke test
+echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
+echo   start.bat open-tests  Open the tests folder
+echo.
+pause
+exit /b 0
+
+:find_dotnet
+set "DOTNET="
+for /f "delims=" %%i in ('where dotnet 2^>nul') do if not defined DOTNET set "DOTNET=%%i"
+if not defined DOTNET if exist "%ProgramFiles%\dotnet\dotnet.exe" set "DOTNET=%ProgramFiles%\dotnet\dotnet.exe"
+if not defined DOTNET if exist "%ProgramFiles(x86)%\dotnet\dotnet.exe" set "DOTNET=%ProgramFiles(x86)%\dotnet\dotnet.exe"
+if not defined DOTNET if exist "%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe" set "DOTNET=%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe"
 exit /b 0

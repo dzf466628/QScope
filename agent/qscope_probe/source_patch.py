@@ -98,6 +98,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     # 用户实际改过的属性（提前取，后续各段只处理真正改动的属性，
     # 让 skipped 列表只报与用户改动相关的警告）
     uc = current.get("userChanges") or {}
+    rich_segment_changed = any(str(p).startswith("richSegment:") for p in uc)
 
     widget_selector = "QWidget"
     if creation is not None and isinstance(creation.func, ast.Name):
@@ -142,7 +143,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     text_noted = False
     rich_style_changed = bool(current.get("richText")) and any(
         p in uc for p in ("fg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily"))
-    if ("text" in uc or rich_style_changed) and creation is not None:
+    if ("text" in uc or rich_style_changed or rich_segment_changed) and creation is not None:
         for arg in creation.args:
             if is_user_text_const(arg):
                 result = patch_str(arg, "文本")
@@ -160,7 +161,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                             break
                     except Exception:
                         continue
-    if not text_done and ("text" in uc or rich_style_changed):
+    if not text_done and ("text" in uc or rich_style_changed or rich_segment_changed):
         skipped.append("文本：构造处与 setText 均未找到可替换的字符串字面量")
 
     # 3) 几何（仅当 x/y/w/h 被改过）

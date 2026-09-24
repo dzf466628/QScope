@@ -26,7 +26,8 @@ import tempfile
 import threading
 import time
 
-from .serializer import build_windows, serialize, child_widgets, set_custom_text
+from .serializer import (build_windows, serialize, child_widgets, set_custom_text,
+                         custom_text_segments, update_custom_text_segment)
 
 
 def _atomic_write(path: str, data: str) -> None:
@@ -736,6 +737,36 @@ class ProbeRuntime:
         except Exception as e:
             self.log(f"SET {prop} error: {e!r}")
 
+    def handle_set_segment(self, payload: str) -> None:
+        """格式 SETSEG:<hexid>:<segmentIndex>:<prop>:<value>。"""
+        parts = payload.split(":", 3)
+        if len(parts) != 4:
+            self.log(f"bad SETSEG: {payload!r}")
+            return
+        hexid, raw_index, prop, value = parts
+        try:
+            index = int(raw_index)
+        except ValueError:
+            self.log(f"bad SETSEG index: {raw_index!r}")
+            return
+        w = self.find_widget(hexid)
+        if w is None:
+            self.log(f"SETSEG widget not found: {hexid}")
+            return
+        try:
+            from .serializer import _looks_rich, update_rich_segment
+            old = w.text() if hasattr(w, "text") else ""
+            if isinstance(old, str) and _looks_rich(old):
+                w.setText(update_rich_segment(old, index, prop, value))
+            else:
+                update_custom_text_segment(w, index, prop, value)
+            self._user_changes.setdefault(w, {})[f"richSegment:{index}:{prop}"] = value
+            if w is self.selected_widget:
+                self.highlight(w, "#FF3296", select=True)
+            self.dump("setseg")
+        except Exception as e:
+            self.log(f"SETSEG {prop} error: {e!r}")
+
     def apply_set(self, w, prop: str, value: str) -> None:
         from PyQt6.QtCore import QRect
         from PyQt6.QtGui import QPalette, QColor, QFont
@@ -1162,6 +1193,8 @@ class ProbeRuntime:
                     self.select_by_id(line[7:].strip())
                 elif line.startswith("SET:"):
                     self.handle_set(line[4:].strip())
+                elif line.startswith("SETSEG:"):
+                    self.handle_set_segment(line[7:].strip())
                 elif line.startswith("PATCH:"):
                     self.handle_patch(line[6:].strip())
                 elif line == "PATCH_ALL":

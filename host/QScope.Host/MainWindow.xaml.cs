@@ -686,6 +686,22 @@ public partial class MainWindow : Window
     private static bool FontEqual(FontInfo? a, FontInfo? b) => (a == null && b == null) || (a != null && b != null && a.Family == b.Family && a.Size == b.Size && a.Bold == b.Bold && a.Italic == b.Italic && a.Underline == b.Underline && a.Strikeout == b.Strikeout);
     private static bool LayoutEqual(LayoutInfo? a, LayoutInfo? b) => (a == null && b == null) || (a != null && b != null && a.Type == b.Type && a.Spacing == b.Spacing && (a.Margin ?? new()).SequenceEqual(b.Margin ?? new()));
     private static bool ParentLayoutEqual(ParentLayoutInfo? a, ParentLayoutInfo? b) => (a == null && b == null) || (a != null && b != null && a.Type == b.Type && a.Spacing == b.Spacing && a.Index == b.Index && a.Stretch == b.Stretch && (a.Margin ?? new()).SequenceEqual(b.Margin ?? new()));
+    private static bool RichSegmentsEqual(List<RichSegmentInfo>? a, List<RichSegmentInfo>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a == null || b == null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            var x = a[i];
+            var y = b[i];
+            if (x.Index != y.Index || x.Text != y.Text || x.Color != y.Color
+                || x.FontSize != y.FontSize || x.FontFamily != y.FontFamily
+                || x.Bold != y.Bold || x.Italic != y.Italic
+                || x.Underline != y.Underline || x.Strikeout != y.Strikeout)
+                return false;
+        }
+        return true;
+    }
     private static bool NodeDisplayChanged(UiNode a, UiNode b)
     {
         return a.Cls != b.Cls
@@ -693,6 +709,7 @@ public partial class MainWindow : Window
             || a.Name != b.Name
             || a.WindowTitle != b.WindowTitle
             || a.WindowKind != b.WindowKind
+            || !RichSegmentsEqual(a.RichSegments, b.RichSegments)
             || a.Visible != b.Visible
             || a.Hidden != b.Hidden
             || a.Enabled != b.Enabled
@@ -775,6 +792,7 @@ public partial class MainWindow : Window
         dst.ObjectName = src.ObjectName;
         dst.Name = src.Name;
         dst.RichText = src.RichText;
+        dst.RichSegments = src.RichSegments;
         dst.X = src.X; dst.Y = src.Y; dst.W = src.W; dst.H = src.H;
         dst.ScreenX = src.ScreenX; dst.ScreenY = src.ScreenY;
         dst.Visible = src.Visible;
@@ -1027,7 +1045,7 @@ public partial class MainWindow : Window
             AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
         else
             AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
-        if (hasFont && hasText)
+        if (hasFont && hasText && n.RichSegments is not { Count: > 0 })
         {
             AddRow(textGroup, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
             var fRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -1046,6 +1064,32 @@ public partial class MainWindow : Window
             styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
             styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
             AddRow(textGroup, "装饰", styleRow2);
+        }
+
+        if (n.RichSegments is { Count: > 0 } segments)
+        {
+            var segGroup = NewGroup("富文本片段（独立编辑）");
+            AddRow(segGroup, "说明", "每个片段单独修改颜色、字号、字体和样式；仍保留为一个 QLabel");
+            foreach (var seg in segments)
+            {
+                string shown = string.IsNullOrWhiteSpace(seg.Text) ? "（空白）" : seg.Text;
+                AddRow(segGroup, $"片段 {seg.Index + 1}", new TextBlock
+                {
+                    Text = shown,
+                    Foreground = WhiteBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    ToolTip = shown,
+                });
+                AddSegmentColorEditable(segGroup, "颜色", seg.Color, seg.Index, n.Id);
+                AddRow(segGroup, "字号", MakeSegmentEditor(seg.FontSize > 0 ? seg.FontSize.ToString() : "", seg.Index, "fontSize", n.Id));
+                AddRow(segGroup, "字体", MakeSegmentEditor(seg.FontFamily, seg.Index, "fontFamily", n.Id));
+                var segStyles = new StackPanel { Orientation = Orientation.Horizontal };
+                segStyles.Children.Add(MakeSegmentStyleCheck("加粗", seg.Bold, seg.Index, "bold", n.Id));
+                segStyles.Children.Add(MakeSegmentStyleCheck("斜体", seg.Italic, seg.Index, "italic", n.Id));
+                segStyles.Children.Add(MakeSegmentStyleCheck("下划线", seg.Underline, seg.Index, "underline", n.Id));
+                segStyles.Children.Add(MakeSegmentStyleCheck("删除线", seg.Strikeout, seg.Index, "strikeout", n.Id));
+                AddRow(segGroup, "样式", segStyles);
+            }
         }
 
         var geo = NewGroup(n.InLayout ? "几何（受父布局管理，只读）" : "几何（回车实时改）");
@@ -1075,7 +1119,7 @@ public partial class MainWindow : Window
 
         var look = NewGroup($"外观（{wCategory}·回车实时改）");
         // 有文字的控件显示前景色；所有控件显示背景色
-        if (hasText)
+        if (hasText && n.RichSegments is not { Count: > 0 })
             AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null);
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
@@ -1412,6 +1456,97 @@ public partial class MainWindow : Window
         };
         tb.LostFocus += (_, _) => Commit();
         return tb;
+    }
+
+    private TextBox MakeSegmentEditor(string value, int segmentIndex, string prop, string nodeId)
+    {
+        var tb = new TextBox
+        {
+            Text = value ?? "",
+            Padding = new Thickness(4, 2, 4, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            AcceptsReturn = false,
+        };
+        string original = tb.Text ?? "";
+        void Commit()
+        {
+            if (_rendering) return;
+            string v = tb.Text ?? "";
+            if (v == original) return;
+            _session.SendCommand($"SETSEG:{nodeId[1..]}:{segmentIndex}:{prop}:{v}");
+            original = v;
+        }
+        _propertyCommitters.Add(Commit);
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
+        };
+        tb.LostFocus += (_, _) => Commit();
+        return tb;
+    }
+
+    private CheckBox MakeSegmentStyleCheck(string label, bool initial, int segmentIndex, string prop, string nodeId)
+    {
+        var chk = new CheckBox
+        {
+            Content = label,
+            IsChecked = initial,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        chk.Checked += (_, _) =>
+        {
+            if (!_rendering) _session.SendCommand($"SETSEG:{nodeId[1..]}:{segmentIndex}:{prop}:1");
+        };
+        chk.Unchecked += (_, _) =>
+        {
+            if (!_rendering) _session.SendCommand($"SETSEG:{nodeId[1..]}:{segmentIndex}:{prop}:0");
+        };
+        return chk;
+    }
+
+    private void AddSegmentColorEditable(GroupBox gb, string label, string hex, int segmentIndex, string nodeId)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        string initial = string.IsNullOrWhiteSpace(hex) ? "" : hex.ToUpperInvariant();
+        var tb = MakeSegmentEditor(initial, segmentIndex, "color", nodeId);
+        tb.Width = 110;
+        try
+        {
+            var color = string.IsNullOrWhiteSpace(hex)
+                ? Colors.White
+                : (Color)ColorConverter.ConvertFromString(hex);
+            var swatch = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(color),
+                BorderBrush = Brushes.Gray,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "点击选取颜色",
+            };
+            swatch.MouseLeftButtonUp += (_, _) =>
+            {
+                var dlg = new Views.ColorPickerDialog(color) { Owner = this };
+                if (dlg.ShowDialog() == true)
+                {
+                    var chosen = dlg.Selected;
+                    swatch.Background = new SolidColorBrush(chosen);
+                    tb.Text = $"#{chosen.R:X2}{chosen.G:X2}{chosen.B:X2}";
+                    tb.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
+                }
+            };
+            panel.Children.Add(swatch);
+        }
+        catch { }
+        panel.Children.Add(tb);
+        AddRow(gb, label, panel);
     }
 
     private FrameworkElement GeoEditor(string value, string prop, string nodeId, bool locked,

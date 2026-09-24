@@ -3,8 +3,10 @@
 from __future__ import annotations
 from PyQt6 import sip
 
+import html as _html
 import math
 import os
+import re
 from typing import Any
 
 # 控件类名 -> 归一化角色
@@ -112,6 +114,135 @@ def _rich_style(t: str) -> dict[str, str]:
     return out
 
 
+def _style_from_tag(token: str, inherited: dict[str, str]) -> dict[str, str]:
+    """Merge a basic HTML tag's inline style into the inherited CSS map."""
+    out = dict(inherited)
+    m = re.match(r"<\s*([A-Za-z0-9]+)\b([^>]*)>", token, re.S)
+    if not m:
+        return out
+    tag = m.group(1).lower()
+    attrs = m.group(2) or ""
+    if tag in ("b", "strong"):
+        out["font-weight"] = "bold"
+    elif tag in ("i", "em"):
+        out["font-style"] = "italic"
+    elif tag == "u":
+        old = out.get("text-decoration", "")
+        out["text-decoration"] = (old + " underline").strip()
+    style_m = re.search(r"\bstyle\s*=\s*(['\"])(.*?)\1", attrs, re.I | re.S)
+    if style_m:
+        for part in style_m.group(2).split(";"):
+            if ":" not in part:
+                continue
+            key, value = part.split(":", 1)
+            out[key.strip().lower()] = value.strip()
+    color_m = re.search(r"\bcolor\s*=\s*(['\"])(.*?)\1", attrs, re.I | re.S)
+    if color_m and "color" not in out:
+        out["color"] = color_m.group(2).strip()
+    return out
+
+
+def _rich_text_nodes(t: str) -> list[dict[str, Any]]:
+    """Return visible text nodes with raw offsets and inherited inline CSS."""
+    if not isinstance(t, str) or not _looks_rich(t):
+        return []
+    nodes: list[dict[str, Any]] = []
+    stack: list[dict[str, str]] = [{}]
+    tag_stack: list[str] = []
+    token_re = re.compile(r"<[^>]*>|[^<]+", re.S)
+    for match in token_re.finditer(t):
+        token = match.group(0)
+        if token.startswith("<"):
+            close = re.match(r"<\s*/\s*([A-Za-z0-9]+)", token)
+            if close:
+                closing = close.group(1).lower()
+                while tag_stack:
+                    tag = tag_stack.pop()
+                    stack.pop()
+                    if tag == closing:
+                        break
+                continue
+            opening = re.match(r"<\s*([A-Za-z0-9]+)\b", token)
+            if not opening or token.rstrip().endswith("/>"):
+                continue
+            tag = opening.group(1).lower()
+            tag_stack.append(tag)
+            stack.append(_style_from_tag(token, stack[-1]))
+            continue
+        if not token.strip():
+            continue
+        style = dict(stack[-1])
+        text = _html.unescape(token)
+        size_m = re.search(r"[-+]?\d+(?:\.\d+)?", style.get("font-size", ""))
+        decoration = style.get("text-decoration", "").lower()
+        weight = style.get("font-weight", "").lower()
+        nodes.append({
+            "index": len(nodes),
+            "text": text,
+            "start": match.start(),
+            "end": match.end(),
+            "_style": style,
+            "color": style.get("color", ""),
+            "fontSize": max(1, round(float(size_m.group(0)))) if size_m else 0,
+            "fontFamily": style.get("font-family", "").strip(" '\""),
+            "bold": weight in ("bold", "bolder") or (weight.isdigit() and int(weight) >= 600),
+            "italic": style.get("font-style", "").lower() in ("italic", "oblique"),
+            "underline": "underline" in decoration,
+            "strikeout": "line-through" in decoration,
+        })
+    return nodes
+
+
+def rich_segments(t: str) -> list[dict[str, Any]]:
+    """Serialize visible rich-text runs for the host property editor."""
+    return [{k: v for k, v in node.items() if not k.startswith("_") and k not in ("start", "end")}
+            for node in _rich_text_nodes(t)]
+
+
+def update_rich_segment(t: str, index: int, prop: str, value: str) -> str:
+    """Wrap one visible rich-text run with a targeted style override."""
+    nodes = _rich_text_nodes(t)
+    if index < 0 or index >= len(nodes):
+        raise IndexError(f"rich-text segment out of range: {index}")
+    node = nodes[index]
+    style = dict(node.get("_style", {}))
+    truthy = str(value).lower() in ("1", "true", "yes", "on")
+    if prop == "color":
+        style["color"] = value.strip()
+    elif prop == "fontSize":
+        style["font-size"] = f"{max(1, int(float(value)))}px"
+    elif prop == "fontFamily":
+        family = value.strip().replace("\\", "\\\\").replace("'", "\\'")
+        style["font-family"] = f"'{family}'"
+    elif prop == "bold":
+        style["font-weight"] = "bold" if truthy else "normal"
+    elif prop == "italic":
+        style["font-style"] = "italic" if truthy else "normal"
+    elif prop in ("underline", "strikeout"):
+        decoration = set(style.get("text-decoration", "").lower().split())
+        has_underline = "underline" in decoration
+        has_strikeout = "line-through" in decoration
+        if prop == "underline":
+            has_underline = truthy
+        else:
+            has_strikeout = truthy
+        parts = []
+        if has_underline:
+            parts.append("underline")
+        if has_strikeout:
+            parts.append("line-through")
+        style["text-decoration"] = " ".join(parts) or "none"
+    elif prop == "text":
+        raw = _html.escape(str(value), quote=False)
+        css = " ".join(f"{k}: {v};" for k, v in style.items())
+        return t[:node["start"]] + f"<span style='{css}'>{raw}</span>" + t[node["end"]:]
+    else:
+        raise ValueError(f"unknown rich-text segment property: {prop}")
+    css = " ".join(f"{k}: {v};" for k, v in style.items())
+    raw = t[node["start"]:node["end"]]
+    return t[:node["start"]] + f"<span style='{css}'>{raw}</span>" + t[node["end"]:]
+
+
 # ---------------- 自绘控件文本适配 ----------------
 # 少数控件不用 setText，而是在 paintEvent 里按若干字符串字段自绘
 # （典型：把 Logo 拆成 _head/_rest/_tail/_version 分段绘制的 AppNameLabel）。
@@ -132,6 +263,8 @@ class CustomTextAdapter:
 
 
 class HeadRestTailAdapter(CustomTextAdapter):
+    SEGMENT_FIELDS = ("_head", "_rest", "_tail", "_version")
+
     """适配把文本拆成 _head/_rest/_tail（+可选 _version）分段自绘的控件。
 
     这类控件常在构造时用 QFontMetrics 缓存固定宽度（_fm_head/_fm_base/
@@ -214,6 +347,113 @@ def custom_painted_text(w) -> str:
         except Exception:
             continue
     return ""
+
+
+
+
+def _custom_segment_style(w, field: str) -> dict[str, Any]:
+    """Read best-effort per-segment style attributes exposed by custom widgets."""
+    stem = field.lstrip("_")
+    out: dict[str, Any] = {}
+
+    def first_attr(names):
+        for name in names:
+            if hasattr(w, name):
+                try:
+                    return getattr(w, name)
+                except Exception:
+                    continue
+        return None
+
+    color = first_attr((f"{field}_color", f"{stem}_color", f"{field}Color", f"{stem}Color"))
+    if color is not None:
+        if isinstance(color, str):
+            out["color"] = color
+        else:
+            value = _hex(color)
+            if value:
+                out["color"] = value
+
+    font = first_attr((f"{field}_font", f"{stem}_font", f"{field}Font", f"{stem}Font"))
+    if font is None:
+        font = _safe(lambda: w.font())
+    if font is not None:
+        family = _safe(lambda: font.family(), "") or ""
+        size = _safe(lambda: font.pointSizeF(), 0) or 0
+        if size <= 0:
+            size = _safe(lambda: font.pointSize(), 0) or 0
+        if family:
+            out["fontFamily"] = str(family)
+        if size:
+            out["fontSize"] = max(1, round(float(size)))
+        out["bold"] = bool(_safe(lambda: font.bold(), False))
+        out["italic"] = bool(_safe(lambda: font.italic(), False))
+        out["underline"] = bool(_safe(lambda: font.underline(), False))
+        out["strikeout"] = bool(_safe(lambda: font.strikeOut(), False))
+    return out
+
+
+def custom_text_segments(w) -> list[dict[str, Any]]:
+    """Serialize custom-painted text fields using the same shape as richSegments."""
+    for adapter in CUSTOM_TEXT_ADAPTERS:
+        try:
+            if not adapter.matches(w):
+                continue
+            fields = getattr(adapter, "SEGMENT_FIELDS", ())
+            result: list[dict[str, Any]] = []
+            for field in fields:
+                value = getattr(w, field, None)
+                if not isinstance(value, str) or not value:
+                    continue
+                item = {"index": len(result), "text": value, "_field": field}
+                item.update(_custom_segment_style(w, field))
+                item.setdefault("color", "")
+                item.setdefault("fontFamily", "")
+                item.setdefault("fontSize", 0)
+                for key in ("bold", "italic", "underline", "strikeout"):
+                    item.setdefault(key, False)
+                result.append(item)
+            return result
+        except Exception:
+            continue
+    return []
+
+
+def update_custom_text_segment(w, index: int, prop: str, value: str) -> bool:
+    """Update one custom-painted text field or an exposed per-segment style."""
+    segments = custom_text_segments(w)
+    if index < 0 or index >= len(segments):
+        raise IndexError(f"custom-text segment out of range: {index}")
+    field = segments[index].get("_field")
+    if not field:
+        raise ValueError("custom text segment has no field mapping")
+    if prop == "text":
+        setattr(w, field, str(value))
+    else:
+        stem = str(field).lstrip("_")
+        candidates = {
+            "color": (f"{field}_color", f"{stem}_color", f"{field}Color", f"{stem}Color"),
+            "fontFamily": (f"{field}_fontFamily", f"{stem}_fontFamily", f"{field}FontFamily", f"{stem}FontFamily"),
+            "fontSize": (f"{field}_fontSize", f"{stem}_fontSize", f"{field}FontSize", f"{stem}FontSize"),
+            "bold": (f"{field}_bold", f"{stem}_bold", f"{field}Bold", f"{stem}Bold"),
+            "italic": (f"{field}_italic", f"{stem}_italic", f"{field}Italic", f"{stem}Italic"),
+            "underline": (f"{field}_underline", f"{stem}_underline", f"{field}Underline", f"{stem}Underline"),
+            "strikeout": (f"{field}_strikeout", f"{stem}_strikeout", f"{field}Strikeout", f"{stem}Strikeout"),
+        }.get(prop, ())
+        target = next((name for name in candidates if hasattr(w, name)), None)
+        if target is None:
+            raise ValueError(f"custom text segment does not expose {prop}")
+        if prop == "fontSize":
+            setattr(w, target, max(1, int(float(value))))
+        elif prop in ("bold", "italic", "underline", "strikeout"):
+            setattr(w, target, str(value).lower() in ("1", "true", "yes", "on"))
+        else:
+            setattr(w, target, str(value))
+    for meth in ("updateGeometry", "update"):
+        fn = getattr(w, meth, None)
+        if callable(fn):
+            fn()
+    return True
 
 
 def set_custom_text(w, value: str) -> bool:
@@ -328,6 +568,15 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         rt = _safe(lambda: w.text(), "") or ""
         if isinstance(rt, str) and _looks_rich(rt):
             node["richText"] = rt
+            node["richSegments"] = rich_segments(rt)
+    if "richSegments" not in node:
+        custom_segments = custom_text_segments(w)
+        if custom_segments:
+            node["richSegments"] = [
+                {k: v for k, v in item.items() if not k.startswith("_")}
+                for item in custom_segments
+            ]
+            node["customTextSegments"] = True
 
     # 屏幕坐标
     if g:
