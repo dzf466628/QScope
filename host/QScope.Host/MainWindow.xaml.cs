@@ -69,7 +69,21 @@ public partial class MainWindow : Window
         _session.OnLog += msg => Dispatcher.Invoke(() => AppendLog(msg));
         _session.OnTree += snap => Dispatcher.BeginInvoke(() => RenderTree(snap));
         _session.OnClick += node => Dispatcher.Invoke(() => SelectFromProbe(node));
-        _session.OnPatch += patch => Dispatcher.Invoke(() => ShowPatchDialog(patch));
+        // 补丁生成后始终显示预览窗口；实际写入由预览窗口中的“保存修改”执行。
+        _session.OnPatch += patch => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                AppendLog("补丁已生成，打开源码回写预览…");
+                ShowPatchDialog(patch);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("打开源码回写预览失败：" + ex.Message);
+                BtnSaveAll.IsEnabled = true;
+                SetBusy(false);
+            }
+        }));
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
         _session.OnPreview += path => Dispatcher.Invoke(() => UpdatePreview(path));
 
@@ -433,6 +447,11 @@ public partial class MainWindow : Window
             AppendLog("请先在树或拾取中选中一个控件");
             return;
         }
+        if (!_session.IsRunning)
+        {
+            AppendLog("目标程序未运行，无法生成源码补丁。请先启动注入。");
+            return;
+        }
         BtnSaveAll.IsEnabled = false;
         SetBusy(true);
         // 直接执行当前属性面板登记的提交函数，不能依赖 WPF 的失焦事件。
@@ -440,10 +459,29 @@ public partial class MainWindow : Window
         {
             try { commit(); } catch (Exception ex) { AppendLog("提交属性失败：" + ex.Message); }
         }
-        Keyboard.ClearFocus();
-        await Task.Delay(180);
-        AppendLog("正在收集所有改动并生成补丁…");
-        _session.SendCommand("PATCH_ALL");
+        try
+        {
+            Keyboard.ClearFocus();
+            // SET 命令在探针线程中顺序处理；留出一个短窗口，确保所有编辑值
+            // 已进入 _user_changes 后再生成补丁。
+            await Task.Delay(180);
+            AppendLog("正在收集所有改动并生成补丁…");
+            // 先注册等待器，避免 PATCH_ALL 很快返回时错过失败日志。
+            var patchResultTask = _session.WaitForLogAsync("PATCH_ALL:", 8000);
+            _session.SendCommand("PATCH_ALL");
+            if (await patchResultTask == null)
+            {
+                AppendLog("生成补丁超时：探针没有返回 PATCH_ALL 结果。");
+                BtnSaveAll.IsEnabled = true;
+                SetBusy(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog("生成补丁失败：" + ex.Message);
+            BtnSaveAll.IsEnabled = true;
+            SetBusy(false);
+        }
     }
 
     private void BtnPick_Checked(object sender, RoutedEventArgs e)
@@ -1898,6 +1936,7 @@ public partial class MainWindow : Window
         {
             btnApply.IsEnabled = false;
             btnApply.Content = "正在保存…";
+            AppendLog("正在保存预览中的修改…");
             // 先注册等待器，再发命令，避免快速返回的 APPLY_OK 在等待器建立前丢失。
             var resultTask = _session.WaitForLogAsync("APPLY_", 5000);
             _session.SendCommand("APPLY");
@@ -1907,6 +1946,7 @@ public partial class MainWindow : Window
             {
                 AppendLog("APPLY 超时未收到结果，请查看日志确认");
                 btnApply.Content = "保存（超时）";
+                btnApply.IsEnabled = true;
                 SetBusy(false);
             }
             else if (result.Contains("APPLY_OK"))
@@ -1914,6 +1954,8 @@ public partial class MainWindow : Window
                 AppendLog("源码写入成功：" + result);
                 btnApply.Content = "保存成功 ✓";
                 SetBusy(false);
+                // 写入后立即重抓，右侧属性和控件树显示源码中的最新状态。
+                _session.SendCommand("TREE");
             }
             else
             {
@@ -1926,8 +1968,14 @@ public partial class MainWindow : Window
             win.Close();
         };
         btnCancel.Click += (_, _) => win.Close();
+        win.Closed += (_, _) =>
+        {
+            // 取消、关闭或“没有可写入修改”都必须结束忙碌状态，否则下一次保存
+            // 会看起来像按钮失效。真正写入成功/失败时这里同样是幂等的。
+            BtnSaveAll.IsEnabled = true;
+            SetBusy(false);
+        };
         win.ShowDialog();
-        BtnSaveAll.IsEnabled = true;
     }
 
     private Brush AccentLightBrush() => (Brush)Application.Current.FindResource("AccentLightBrush");
