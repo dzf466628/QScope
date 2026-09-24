@@ -17,6 +17,7 @@ public class ProbeSession
     private string _session = "";
     private string _workdir = "";
     private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
+    private readonly object _stdinLock = new();
     private TreeSnapshot? _pendingTree;
     private bool _treePending;
 
@@ -29,6 +30,7 @@ public class ProbeSession
     public event Action<UiNode>? OnClick;
     public event Action<SourcePatch>? OnPatch;
     public event Action<bool>? OnStateChanged;
+    public event Action<string>? OnPreview;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -109,7 +111,8 @@ public class ProbeSession
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = Encoding.UTF8,
+            // Never emit a UTF-8 preamble into the binary length-framed stdin stream.
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
@@ -134,8 +137,9 @@ public class ProbeSession
             _proc.ErrorDataReceived += (_, e) => { if (e.Data != null) Log("[stderr] " + e.Data); };
             _proc.Exited += (_, _) =>
             {
+                var exited = _proc;
                 OnStateChanged?.Invoke(false);
-                Log($"目标进程已退出（ExitCode={_proc.ExitCode}）");
+                Log($"目标进程已退出（ExitCode={exited?.ExitCode}）");
             };
             if (!_proc.Start())
             {
@@ -176,8 +180,25 @@ public class ProbeSession
     {
         if (_proc is { HasExited: false })
         {
-            _proc.StandardInput.WriteLine(cmd);
-            _proc.StandardInput.Flush();
+            // 长度帧协议：@<字节长度>\n<命令内容>\n
+            // 命令内容可含换行（QSS / 富文本 HTML），按长度精确读取不会断行。
+            lock (_stdinLock)
+            {
+                try
+                {
+                    var data = Encoding.UTF8.GetBytes(cmd);
+                    var header = Encoding.UTF8.GetBytes($"@{data.Length}\n");
+                    var stream = _proc.StandardInput.BaseStream;
+                    stream.Write(header, 0, header.Length);
+                    stream.Write(data, 0, data.Length);
+                    stream.WriteByte((byte)'\n');
+                    stream.Flush();
+                }
+                catch (Exception e)
+                {
+                    OnLog?.Invoke($"发送命令失败：{e.Message}");
+                }
+            }
         }
     }
 
@@ -186,7 +207,19 @@ public class ProbeSession
         if (line.StartsWith("QSCOPE="))
         {
             string body = line["QSCOPE=".Length..];
-            string head = body.Split(' ')[0];
+            string sessionToken = $"session={_session}";
+            int token = body.IndexOf(sessionToken, StringComparison.Ordinal);
+            if (token < 0)
+            {
+                // 目标程序自己的输出可能恰好以 QSCOPE= 开头，缺少当前会话令牌时按普通输出处理。
+                Log("[app] " + line);
+                return;
+            }
+            // Remove only the session token, then normalize surrounding whitespace.
+            // Removing both adjacent spaces can concatenate protocol fields (for example
+            // `tree session=... ver=1` becoming `treever=1`).
+            body = body.Remove(token, sessionToken.Length).Trim();
+            string head = body.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
             switch (head)
             {
                 case "ready":
@@ -200,6 +233,10 @@ public class ProbeSession
                     break;
                 case "patch":
                     LoadPatch();
+                    break;
+                case "preview":
+                    // body 是预览图路径，直接转发给 UI
+                    OnPreview?.Invoke(body[head.Length..].Trim());
                     break;
                 case "log":
                     Log("[probe] " + body[3..].TrimStart());

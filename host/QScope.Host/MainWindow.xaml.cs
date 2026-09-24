@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using QScope.Host.Models;
@@ -35,6 +36,7 @@ public partial class MainWindow : Window
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
     private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
+    private bool _showInternal = false;
     private readonly HashSet<string> _expandedIds = new();
     private readonly AppSettings _settings = AppSettings.Load();
 
@@ -43,6 +45,7 @@ public partial class MainWindow : Window
     private string _entry = "main.py";
     private string? _agentDir;
     private UiNode? _selected;
+    private readonly List<Action> _propertyCommitters = new();
     private bool _syncingFromProbe;
     private bool _rendering;
     private string? _pendingPickId;  // 拾取后待树刷新完成再选中
@@ -68,6 +71,7 @@ public partial class MainWindow : Window
         _session.OnClick += node => Dispatcher.Invoke(() => SelectFromProbe(node));
         _session.OnPatch += patch => Dispatcher.Invoke(() => ShowPatchDialog(patch));
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
+        _session.OnPreview += path => Dispatcher.Invoke(() => UpdatePreview(path));
 
         if (_agentDir == null)
             AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
@@ -90,6 +94,9 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(_settings.Workdir) && Directory.Exists(_settings.Workdir))
         {
+            _showInternal = _settings.ShowInternal;
+            ChkInternal.IsChecked = _showInternal;
+            ChkHidden.IsChecked = _showHidden;
             _workdir = _settings.Workdir;
             TxtWorkdir.Text = _workdir;
             if (File.Exists(Path.Combine(_workdir, "main.py")))
@@ -104,6 +111,7 @@ public partial class MainWindow : Window
 
     private void SaveSettings()
     {
+        _settings.ShowInternal = _showInternal;
         _settings.Workdir = _workdir;
         _settings.PythonExe = _pythonExe;
         _settings.WindowLeft = Left;
@@ -363,19 +371,12 @@ public partial class MainWindow : Window
         {
             Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
         });
+        PreviewBorder.Visibility = Visibility.Collapsed;
+        PreviewImage.Source = null;
         TxtLog.Clear();
         TxtStats.Text = "";
 
-        // 清理上次探针残留的临时文件（树/点击 JSON）
-        try
-        {
-            string tmp = Path.GetTempPath();
-            foreach (var f2 in Directory.GetFiles(tmp, "QSCOPE_*.json"))
-            {
-                try { File.Delete(f2); } catch { }
-            }
-        }
-        catch { }
+        // 会话文件名包含随机 session，不清理其他实例的临时文件。
 
         // 语法检查：入口文件编译不通过就不启动
         bool syntaxOk = true;
@@ -425,7 +426,7 @@ public partial class MainWindow : Window
         AppendLog("已请求重抓控件树");
     }
 
-    private void BtnSaveAll_Click(object sender, RoutedEventArgs e)
+    private async void BtnSaveAll_Click(object sender, RoutedEventArgs e)
     {
         if (_selected == null)
         {
@@ -434,6 +435,13 @@ public partial class MainWindow : Window
         }
         BtnSaveAll.IsEnabled = false;
         SetBusy(true);
+        // 直接执行当前属性面板登记的提交函数，不能依赖 WPF 的失焦事件。
+        foreach (var commit in _propertyCommitters.ToArray())
+        {
+            try { commit(); } catch (Exception ex) { AppendLog("提交属性失败：" + ex.Message); }
+        }
+        Keyboard.ClearFocus();
+        await Task.Delay(180);
         AppendLog("正在收集所有改动并生成补丁…");
         _session.SendCommand("PATCH_ALL");
     }
@@ -636,6 +644,10 @@ public partial class MainWindow : Window
     }
 
     /// <summary>比较两个节点的显示关键字段，判断是否需要刷新 UI。</summary>
+    private static bool SizeEqual(SizeInfo? a, SizeInfo? b) => (a == null && b == null) || (a != null && b != null && a.W == b.W && a.H == b.H);
+    private static bool FontEqual(FontInfo? a, FontInfo? b) => (a == null && b == null) || (a != null && b != null && a.Family == b.Family && a.Size == b.Size && a.Bold == b.Bold && a.Italic == b.Italic && a.Underline == b.Underline && a.Strikeout == b.Strikeout);
+    private static bool LayoutEqual(LayoutInfo? a, LayoutInfo? b) => (a == null && b == null) || (a != null && b != null && a.Type == b.Type && a.Spacing == b.Spacing && (a.Margin ?? new()).SequenceEqual(b.Margin ?? new()));
+    private static bool ParentLayoutEqual(ParentLayoutInfo? a, ParentLayoutInfo? b) => (a == null && b == null) || (a != null && b != null && a.Type == b.Type && a.Spacing == b.Spacing && a.Index == b.Index && a.Stretch == b.Stretch && (a.Margin ?? new()).SequenceEqual(b.Margin ?? new()));
     private static bool NodeDisplayChanged(UiNode a, UiNode b)
     {
         return a.Cls != b.Cls
@@ -650,7 +662,23 @@ public partial class MainWindow : Window
             || a.W != b.W || a.H != b.H
             || a.IsWindow != b.IsWindow
             || a.Internal != b.Internal
-            || a.ChildCount != b.ChildCount;
+            || a.ChildCount != b.ChildCount
+            || a.RichText != b.RichText
+            || a.Checked != b.Checked || a.Value != b.Value
+            || a.ToolTip != b.ToolTip || a.PlaceholderText != b.PlaceholderText
+            || !SizeEqual(a.MinimumSize, b.MinimumSize) || !SizeEqual(a.MaximumSize, b.MaximumSize)
+            || !SizeEqual(a.SizeHint, b.SizeHint)
+            || a.SizePolicy?.H != b.SizePolicy?.H || a.SizePolicy?.V != b.SizePolicy?.V
+            || !FontEqual(a.Font, b.Font)
+            || a.Fg != b.Fg || a.Bg != b.Bg || a.StyleSheet != b.StyleSheet
+            || a.Alignment != b.Alignment
+            || a.HasPixmap != b.HasPixmap || !SizeEqual(a.PixmapSize, b.PixmapSize)
+            || a.PixmapPath != b.PixmapPath || a.PixmapPathSource != b.PixmapPathSource
+            || a.ScaledContents != b.ScaledContents || a.HasIcon != b.HasIcon
+            || !SizeEqual(a.IconSize, b.IconSize) || a.IconPath != b.IconPath || a.IconPathSource != b.IconPathSource
+            || a.IsCustomPaint != b.IsCustomPaint || a.SvgStroke != b.SvgStroke || a.SvgStrokeWidth != b.SvgStrokeWidth
+            || !LayoutEqual(a.Layout, b.Layout) || !ParentLayoutEqual(a.ParentLayout, b.ParentLayout)
+            || a.SrcFile != b.SrcFile || a.SrcPath != b.SrcPath || a.SrcLine != b.SrcLine;
     }
 
     /// <summary>
@@ -742,6 +770,8 @@ public partial class MainWindow : Window
         dst.ScaledContents = src.ScaledContents;
         dst.HasIcon = src.HasIcon;
         dst.IconSize = src.IconSize;
+        dst.IconPath = src.IconPath;
+        dst.IconPathSource = src.IconPathSource;
         dst.IsCustomPaint = src.IsCustomPaint;
         dst.SvgStroke = src.SvgStroke;
         dst.SvgStrokeWidth = src.SvgStrokeWidth;
@@ -844,7 +874,11 @@ public partial class MainWindow : Window
 
     private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (Tree.SelectedItem is not UiNode node) return;
+        if (Tree.SelectedItem is not UiNode node)
+        {
+            PreviewBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
         _selected = node;
         RenderProps(node);
         BtnSaveAll.IsEnabled = true;
@@ -857,11 +891,22 @@ public partial class MainWindow : Window
     private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
     private void Filter_Changed(object sender, RoutedEventArgs e) => ApplyFilter();
+    private void InternalFilter_Changed(object sender, RoutedEventArgs e)
+    {
+        _showInternal = ChkInternal.IsChecked == true;
+        _settings.ShowInternal = _showInternal;
+        ApplyFilter();
+    }
+    private void HiddenFilter_Changed(object sender, RoutedEventArgs e)
+    {
+        _showHidden = ChkHidden.IsChecked == true;
+        ApplyFilter();
+    }
 
     private void ApplyFilter()
     {
         string kw = TxtSearch.Text.Trim();
-        bool showInternal = true; // 默认显示 Qt 内部窗口
+        bool showInternal = _showInternal;
 
         bool KeywordMatch(UiNode n)
         {
@@ -909,6 +954,14 @@ public partial class MainWindow : Window
     private void RenderPropsCore(UiNode n)
     {
         PropsPanel.Children.Clear();
+        _propertyCommitters.Clear();
+
+        // ---- 预览区域（XAML 固定元素，不随属性面板重建，避免闪烁） ----
+        PreviewBorder.Visibility = Visibility.Visible;
+        PreviewLabel.Text = $"{n.Cls}  {n.ObjectName}";
+        var tmpPreview = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"QSCOPE_preview_{_session.Session}.png");
+        if (System.IO.File.Exists(tmpPreview))
+            UpdatePreview(tmpPreview);
 
         if (n.IsWindow)
         {
@@ -926,11 +979,35 @@ public partial class MainWindow : Window
         AddRow(idGroup, "类名", n.Cls);
         AddRow(idGroup, "角色", n.Role);
         AddRow(idGroup, "objectName", n.ObjectName);
-        AddRow(idGroup, "文本/标题", MakeEditor(n.Name ?? "", "text", n.Id));
         AddRow(idGroup, "运行时 id", n.Id);
+
+        // 文本和字体属于同一组编辑能力，统一放在一个区域，避免来回找属性。
+        bool hasFont = n.Font != null;
+        bool hasText = !string.IsNullOrEmpty(n.Name) || n.RichText != null;
+        var textGroup = NewGroup("文字与字体（回车实时改）");
         if (!string.IsNullOrWhiteSpace(n.RichText))
+            AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
+        else
+            AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
+        if (hasFont && hasText)
         {
-            AddRow(idGroup, "富文本编辑", MakeRichTextEditor(n.RichText, n.Id));
+            AddRow(textGroup, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
+            var fRow = new StackPanel { Orientation = Orientation.Horizontal };
+            fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
+            fRow.Children.Add(new TextBlock
+            {
+                Text = " pt", VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
+            });
+            AddRow(textGroup, "字号", fRow);
+            var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal };
+            styleRow1.Children.Add(MakeStyleCheck("加粗", n.Font.Bold, "bold", n.Id));
+            styleRow1.Children.Add(MakeStyleCheck("斜体", n.Font.Italic, "italic", n.Id));
+            AddRow(textGroup, "字形", styleRow1);
+            var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal };
+            styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
+            styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
+            AddRow(textGroup, "装饰", styleRow2);
         }
 
         var geo = NewGroup(n.InLayout ? "几何（受父布局管理，只读）" : "几何（回车实时改）");
@@ -956,35 +1033,11 @@ public partial class MainWindow : Window
         AddRow(state, "直接子控件", n.ChildCount.ToString());
 
         // 按控件能力分类显示外观属性
-        bool hasFont = n.Font != null;
-        bool hasText = !string.IsNullOrEmpty(n.Name) || n.RichText != null;
-        string wCategory = ClassifyWidget(n.Cls, hasText, n.Layout != null);
+        string wCategory = ClassifyWidget(n.Cls, hasText, n.Layout != null, n.HasPixmap);
 
         var look = NewGroup($"外观（{wCategory}·回车实时改）");
-        if (hasFont)
-        {
-            AddRow(look, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
-            var fRow = new StackPanel { Orientation = Orientation.Horizontal };
-            fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
-            fRow.Children.Add(new TextBlock
-            {
-                Text = " pt", VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
-            });
-            AddRow(look, "字号", fRow);
-
-            // 字体样式：加粗/斜体/下划线/删除线（一行放两个）
-            var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal };
-            styleRow1.Children.Add(MakeStyleCheck("加粗", n.Font.Bold, "bold", n.Id));
-            styleRow1.Children.Add(MakeStyleCheck("斜体", n.Font.Italic, "italic", n.Id));
-            AddRow(look, "字形", styleRow1);
-            var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal };
-            styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
-            styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
-            AddRow(look, "装饰", styleRow2);
-        }
-        // 文字类控件显示前景色；所有控件显示背景色
-        if (hasText || hasFont)
+        // 有文字的控件显示前景色；所有控件显示背景色
+        if (hasText)
             AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null);
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
@@ -1055,31 +1108,21 @@ public partial class MainWindow : Window
             pixSizeRow.Children.Add(pxLabel);
             AddRow(look, "图片尺寸", pixSizeRow);
 
-            // 原始图片路径（只读显示），区分来源
-            if (!string.IsNullOrEmpty(n.PixmapPath))
-            {
-                var pathBox = new TextBox
-                {
-                    Text = n.PixmapPath,
-                    IsReadOnly = true,
-                    Padding = new Thickness(4, 2, 4, 2),
-                    Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
-                    Foreground = DimBrush,
-                    BorderBrush = (Brush)FindResource("BorderBrush"),
-                    BorderThickness = new Thickness(1),
-                    FontFamily = new FontFamily("Cascadia Mono,Consolas"),
-                };
-
-            // 换图片：路径输入框 + 选择文件按钮
-            var picRow = new StackPanel { Orientation = Orientation.Horizontal };
-            var pathEdit = MakeEditor("", "pixmapPath", n.Id);
-            pathEdit.Width = 180;
-            pathEdit.ToolTip = "输入新图片路径，回车生效";
+            // 图片路径：可直接编辑回车换图；右侧"选择图片"按钮打开文件对话框
+            var picRow = new StackPanel { Orientation = Orientation.Vertical };
+            var pathEdit = MakeEditor(n.PixmapPath ?? "", "pixmapPath", n.Id);
+            pathEdit.HorizontalAlignment = HorizontalAlignment.Stretch;
+            pathEdit.MinWidth = 0;
+            pathEdit.ToolTip = string.IsNullOrEmpty(n.PixmapPath)
+                ? "未追踪到原始路径，可直接输入新路径回车生效"
+                : $"来源: {n.PixmapPathSource ?? "unknown"}；可直接编辑回车换图";
+            if (string.IsNullOrEmpty(n.PixmapPath))
+                pathEdit.Foreground = DimBrush;
             var btnPick = new Button
             {
                 Content = "选择图片",
                 Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(6, 0, 0, 0),
+                Margin = new Thickness(0, 4, 0, 0),
             };
             btnPick.Click += (_, _) =>
             {
@@ -1096,7 +1139,7 @@ public partial class MainWindow : Window
             };
             picRow.Children.Add(pathEdit);
             picRow.Children.Add(btnPick);
-            AddRow(look, "换图片", picRow);
+            AddRow(look, "图片路径", picRow);
 
             // 自适应大小（scaledContents）
             var chkScale = new CheckBox { Content = "自适应控件大小", VerticalAlignment = VerticalAlignment.Center };
@@ -1111,10 +1154,38 @@ public partial class MainWindow : Window
             };
             AddRow(look, "显示方式", chkScale);
         }
+
+        // 图标控件不一定有 pixmap（例如 QPushButton/QToolButton），单独显示图标入口。
         if (n.HasIcon)
         {
             var iconInfo = n.IconSize != null ? $"{n.IconSize.W} × {n.IconSize.H} px" : "已设置";
             AddRow(look, "图标尺寸", iconInfo);
+            if (!string.IsNullOrEmpty(n.IconPath) || n.HasIcon)
+            {
+                var iconRow = new StackPanel { Orientation = Orientation.Vertical };
+                var iconPathBox = MakeEditor(n.IconPath ?? "", "iconPath", n.Id);
+                iconPathBox.HorizontalAlignment = HorizontalAlignment.Stretch;
+                iconPathBox.MinWidth = 0;
+                iconPathBox.FontFamily = new FontFamily("Cascadia Mono,Consolas");
+                iconPathBox.ToolTip = string.IsNullOrEmpty(n.IconPath)
+                    ? "未追踪到原始路径，可输入新图标路径回车生效"
+                    : $"来源: {n.IconPathSource ?? "unknown"}；可编辑回车换图";
+                var iconPick = new Button
+                { Content = "选择图标", Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 4, 0, 0) };
+                iconPick.Click += (_, _) =>
+                {
+                    var dlg = new Microsoft.Win32.OpenFileDialog
+                    { Filter = "图标文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.svg|所有文件|*.*", Title = "选择图标" };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        iconPathBox.Text = dlg.FileName;
+                        _session.SendCommand($"SET:{n.Id[1..]}:iconPath:{dlg.FileName}");
+                    }
+                };
+                iconRow.Children.Add(iconPathBox);
+                iconRow.Children.Add(iconPick);
+                AddRow(look, "图标路径", iconRow);
+            }
         }
 
         // 自绘控件提示
@@ -1198,6 +1269,14 @@ public partial class MainWindow : Window
                     _qssOrig = box.Text;
                 }
             };
+            _propertyCommitters.Add(() =>
+            {
+                if (!_rendering && box.Text != _qssOrig)
+                {
+                    _session.SendCommand($"SET:{n.Id[1..]}:styleSheet:{box.Text}");
+                    _qssOrig = box.Text;
+                }
+            });
             AddRow(qss, "", box);
         }
 
@@ -1205,7 +1284,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(n.SrcPath))
         {
             AddRow(src, "创建位置", n.SrcPath);
-            var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };;
+            var btnPanel = new StackPanel { Orientation = Orientation.Horizontal };
             var btnCode = new Button
             {
                 Content = "在 VSCode 中打开", Style = (Style)FindResource("AccentBtn"),
@@ -1223,7 +1302,6 @@ public partial class MainWindow : Window
         else
         {
             AddRow(src, "创建位置", "无（Qt 内部创建，非用户代码）");
-        }
         }
     }
 
@@ -1280,15 +1358,16 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1),
             AcceptsReturn = false,
         };
-        string _original = tb.Text?.Trim() ?? "";
+        string _original = tb.Text ?? "";
         void Commit()
         {
             if (_rendering) return;
-            string v = tb.Text?.Trim() ?? "";
-            if (string.IsNullOrEmpty(v) || v == _original) return;
+            string v = tb.Text ?? "";
+            if (v == _original) return;
             _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
             _original = v;
         }
+        _propertyCommitters.Add(Commit);
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
@@ -1387,12 +1466,13 @@ public partial class MainWindow : Window
         });
         toolbar.Children.Add(clearBtn);
 
-        // 失焦自动应用
-        tb.LostFocus += (_, _) =>
+        void CommitRichText()
         {
-            if (_rendering) return;
-            _session.SendCommand($"SET:{nodeId[1..]}:text:{tb.Text}");
-        };
+            if (!_rendering) _session.SendCommand($"SET:{nodeId[1..]}:text:{tb.Text}");
+        }
+        _propertyCommitters.Add(CommitRichText);
+        // 失焦自动应用
+        tb.LostFocus += (_, _) => CommitRichText();
 
         panel.Children.Add(toolbar);
         panel.Children.Add(tb);
@@ -1423,12 +1503,13 @@ public partial class MainWindow : Window
         void Commit()
         {
             if (_rendering) return;
-            string v = cb.Text?.Trim() ?? "";
+            string v = (cb.SelectedItem as string ?? cb.Text)?.Trim() ?? "";
             if (string.IsNullOrEmpty(v) || v == _original) return;
             _session.SendCommand($"SET:{nodeId[1..]}:fontFamily:{v}");
             _original = v;
         }
-        cb.SelectionChanged += (_, _) => Commit();
+        _propertyCommitters.Add(Commit);
+        cb.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(Commit, System.Windows.Threading.DispatcherPriority.Input);
         cb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
@@ -1502,6 +1583,7 @@ public partial class MainWindow : Window
             _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
             _orig = v;
         }
+        _propertyCommitters.Add(Commit);
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
@@ -1532,8 +1614,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>控件类型分类（小白友好的中文标签）。</summary>
-    private static string ClassifyWidget(string cls, bool hasText, bool hasLayout)
+    private static string ClassifyWidget(string cls, bool hasText, bool hasLayout, bool hasPixmap = false)
     {
+        // 纯图片控件（有 pixmap 且无文字）优先归为图片类
+        if (hasPixmap && !hasText)
+            return "图片类";
         if (cls.EndsWith("Label") || cls.EndsWith("PushButton") || cls.EndsWith("ToolButton")
             || cls.EndsWith("CheckBox") || cls.EndsWith("RadioButton") || cls.EndsWith("GroupBox")
             || cls.EndsWith("CommandLinkButton") || cls == "QCommandLinkButton")
@@ -1813,10 +1898,11 @@ public partial class MainWindow : Window
         {
             btnApply.IsEnabled = false;
             btnApply.Content = "正在保存…";
+            // 先注册等待器，再发命令，避免快速返回的 APPLY_OK 在等待器建立前丢失。
+            var resultTask = _session.WaitForLogAsync("APPLY_", 5000);
             _session.SendCommand("APPLY");
             AppendLog("已请求写入源码，等待结果…");
-            // 等待探针返回 APPLY_OK / APPLY_FAIL，超时 5 秒
-            var result = await _session.WaitForLogAsync("APPLY_", 5000);
+            var result = await resultTask;
             if (result == null)
             {
                 AppendLog("APPLY 超时未收到结果，请查看日志确认");
@@ -1890,6 +1976,30 @@ public partial class MainWindow : Window
 
         MessageBox.Show("未找到 VSCode（code 命令不可用），路径已复制到剪贴板", "QScope");
         try { Clipboard.SetText(srcPath); } catch { /* ignore */ }
+    }
+
+    // ---------------- 控件预览 ----------------
+
+    private void UpdatePreview(string path)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return;
+            // 用 FileStream 读取，避免 WPF 锁定文件导致探针无法覆盖写入
+            var data = System.IO.File.ReadAllBytes(path);
+            var ms = new System.IO.MemoryStream(data);
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            PreviewImage.Source = bmp;
+        }
+        catch (Exception)
+        {
+            // 预览图读取失败（可能正在写入），忽略即可，下一次通知会重试
+        }
     }
 
     // ---------------- 日志 ----------------

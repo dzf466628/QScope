@@ -37,9 +37,19 @@ def _widget_path(target: ast.AST) -> str | None:
 
 def _read_lines(path: str) -> tuple[list[str], str]:
     with open(path, "rb") as f:
-        raw = f.read().decode("utf-8")
+        raw = f.read()
+    # Python UTF-8 BOM 文件可被 AST 正常解析，写回时保留 BOM。
+    raw = raw.decode("utf-8-sig")
     nl = "\r\n" if "\r\n" in raw else "\n"
     return raw.split(nl), nl
+
+
+def _has_utf8_bom(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(3) == b"\xef\xbb\xbf"
+    except OSError:
+        return False
 
 
 def _span_replace(line: str, col0: int, col1: int, repl: str) -> str:
@@ -89,6 +99,10 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     # 让 skipped 列表只报与用户改动相关的警告）
     uc = current.get("userChanges") or {}
 
+    widget_selector = "QWidget"
+    if creation is not None and isinstance(creation.func, ast.Name):
+        widget_selector = creation.func.id
+
     def patch_str(node: ast.Constant, note: str) -> tuple[bool, bool]:
         # 富文本控件：用运行时改字后的完整 HTML，保留字号/粗体等样式；
         # 普通控件用纯文本。
@@ -123,10 +137,12 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         return isinstance(node, ast.Constant) and isinstance(node.value, str) \
             and not node.value.startswith((":", "="))
 
-    # 2) text（仅当文本被改过）
+    # 2) text（文本或富文本内联样式被改过）
     text_done = False
     text_noted = False
-    if "text" in uc and creation is not None:
+    rich_style_changed = bool(current.get("richText")) and any(
+        p in uc for p in ("fg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily"))
+    if ("text" in uc or rich_style_changed) and creation is not None:
         for arg in creation.args:
             if is_user_text_const(arg):
                 result = patch_str(arg, "文本")
@@ -144,7 +160,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                             break
                     except Exception:
                         continue
-    if not text_done and "text" in uc:
+    if not text_done and ("text" in uc or rich_style_changed):
         skipped.append("文本：构造处与 setText 均未找到可替换的字符串字面量")
 
     # 3) 几何（仅当 x/y/w/h 被改过）
@@ -193,7 +209,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             ex.append("font-weight: bold;" if uc["bold"] in ("1", "true", "True", "on")
                       else "font-weight: normal;")
         if "fontFamily" in uc:
-            ex.append(f"font-family: {uc['fontFamily']};")
+            family = str(uc["fontFamily"]).strip().replace("\\", "\\\\").replace("'", "\\'")
+            ex.append(f"font-family: '{family}';")
         if "italic" in uc:
             ex.append("font-style: italic;" if uc["italic"] in ("1", "true", "True", "on")
                       else "font-style: normal;")
@@ -237,7 +254,10 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 continue
             css_extra = " ".join(build_css_extra())
             if is_str:
-                new_css = arg.value.rstrip().rstrip(";") + "; " + css_extra
+                if "{" in arg.value:
+                    new_css = arg.value.rstrip() + f"\n{widget_selector} {{ {css_extra} }}"
+                else:
+                    new_css = arg.value.rstrip().rstrip(";") + "; " + css_extra
                 spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
                               repr(new_css), "颜色/字号"))
             else:
@@ -245,7 +265,12 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 old_text = original[arg.lineno - 1][arg.col_offset:arg.end_col_offset]
                 content = old_text[:-1]  # 去掉闭合引号
                 sep = " " if content.rstrip().endswith(";") else "; "
-                new_text = content + sep + css_extra + old_text[-1]
+                if "{" in old_text:
+                    # f-string 中的花括号需要成对转义，避免新增规则变成表达式。
+                    rule = f"{widget_selector} {{{{ {css_extra} }}}}"
+                    new_text = content + sep + rule + old_text[-1]
+                else:
+                    new_text = content + sep + css_extra + old_text[-1]
                 spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
                               new_text, "颜色/字号"))
             found_ss = True
@@ -497,6 +522,66 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         if not found_pix:
             skipped.append('图片路径：未找到 setPixmap(QPixmap("...")) 或 QIcon("...") 定义，需手动修改')
 
+    # 5.75) 按钮/工具按钮图标路径回写
+    if "iconPath" in uc and widget_path:
+        new_icon_path = uc["iconPath"]
+        orig_icon_path = current.get("originalIconPath")
+        if orig_icon_path and os.path.isfile(new_icon_path):
+            import os as _os
+            icon_name = _os.path.basename(new_icon_path)
+            icon_target = _os.path.join(_os.path.dirname(orig_icon_path), icon_name)
+            file_copies.append({"from": new_icon_path, "to": icon_target})
+            icon_repl = repr(icon_name)
+            icon_note = "图标文件名（已复制到原目录）"
+        else:
+            icon_repl = repr(new_icon_path)
+            icon_note = "图标路径"
+        found_icon = False
+        icon_var = None
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            cicon = node.value
+            if not (isinstance(cicon.func, ast.Attribute) and cicon.func.attr == "setIcon" and cicon.args):
+                continue
+            try:
+                if ast.unparse(cicon.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            arg = cicon.args[0]
+            if (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name)
+                    and arg.func.id == "QIcon" and arg.args):
+                for sub in ast.walk(arg.args[0]):
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                        spans.append((sub.lineno, sub.col_offset, sub.end_col_offset, icon_repl, icon_note))
+                        found_icon = True
+                        break
+            elif isinstance(arg, ast.Name):
+                icon_var = arg.id
+            if found_icon:
+                break
+        if not found_icon and icon_var:
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Assign) or not node.targets:
+                    continue
+                try:
+                    if ast.unparse(node.targets[0]) != icon_var:
+                        continue
+                except Exception:
+                    continue
+                val = node.value
+                if isinstance(val, ast.Call) and isinstance(val.func, ast.Name) and val.func.id == "QIcon" and val.args:
+                    for sub in ast.walk(val.args[0]):
+                        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                            spans.append((sub.lineno, sub.col_offset, sub.end_col_offset, icon_repl, icon_note))
+                            found_icon = True
+                            break
+                if found_icon:
+                    break
+        if not found_icon:
+            skipped.append('图标路径：未找到 setIcon(QIcon("...")) 或图标变量定义，需手动修改')
+
     # 5.8) scaledContents（图片自适应）
     if "scaledContents" in uc and widget_path:
         sc_val = "True" if uc["scaledContents"] in ("1", "true", "True", "on") else "False"
@@ -695,8 +780,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             continue
         edits.append({
             "line": lineno,
-            "old": src_line_text.rstrip(),
-            "new": new_text.rstrip(),
+            "old": src_line_text,
+            "new": new_text,
             "note": notes.get(lineno, ""),
         })
 
@@ -711,8 +796,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         edits.append({
             "line": sl,
             "endLine": el,
-            "old": old_block.rstrip(),
-            "new": new_block.rstrip(),
+            "old": old_block,
+            "new": new_block,
             "note": note + "（多行合并为单行）",
         })
 
@@ -752,7 +837,33 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     }
 
 
-def apply_patch(patch: dict[str, Any]) -> tuple[bool, str]:
+def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
+    """只在内存中校验补丁，供多文件事务写入前做全量检查。"""
+    path = patch["file"]
+    try:
+        lines, nl = _read_lines(path)
+    except OSError as e:
+        return False, f"读取源码失败：{e}"
+    sorted_edits = sorted(
+        patch.get("edits", []),
+        key=lambda e: (e["line"], 2 if e.get("insertAfter") else
+                       (0 if e.get("insertBefore") else 1)), reverse=True)
+    for ed in sorted_edits:
+        if ed.get("insertAfter") or ed.get("insertBefore"):
+            continue
+        idx = ed["line"] - 1
+        end_line = ed.get("endLine", ed["line"])
+        end_idx = end_line - 1
+        if idx < 0 or end_idx >= len(lines):
+            return False, f"第 {ed['line']} 行已不存在"
+        old_check = (lines[idx] if end_line == ed["line"]
+                     else nl.join(lines[idx:end_idx + 1]))
+        if old_check != ed["old"]:
+            return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
+    return True, "补丁校验通过"
+
+
+def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[bool, str]:
     """写回文件。写前重新读盘，校验 old 行未被外部改动。"""
     path = patch["file"]
     try:
@@ -794,21 +905,27 @@ def apply_patch(patch: dict[str, Any]) -> tuple[bool, str]:
             return False, f"第 {ed['line']} 行已不存在"
         # 校验旧块
         if end_line == ed["line"]:
-            old_check = lines[idx].rstrip()
+            old_check = lines[idx]
         else:
-            old_check = nl.join(lines[idx:end_idx + 1]).rstrip()
+            old_check = nl.join(lines[idx:end_idx + 1])
         if old_check != ed["old"]:
             return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
         # 替换：单行直接换；多行把 [idx..end_idx] 换成 new（可能含换行）
         lines[idx:end_idx + 1] = new_lines
 
     tmp = path + ".qscope_tmp"
+    encoded = nl.join(lines).encode("utf-8")
+    if _has_utf8_bom(path):
+        encoded = b"\xef\xbb\xbf" + encoded
     with open(tmp, "wb") as f:
-        f.write(nl.join(lines).encode("utf-8"))
+        f.write(encoded)
     os.replace(tmp, path)
 
     # 执行文件复制（图片替换：新图复制到原目录）
     copied = 0
+    if not perform_copies:
+        return True, f"已写入 {len(patch['edits'])} 处改动 -> {path}"
+
     for fc in patch.get("file_copies", []):
         try:
             src_file = fc["from"]

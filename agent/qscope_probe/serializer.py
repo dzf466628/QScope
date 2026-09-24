@@ -94,6 +94,24 @@ def _plain_text(t: str) -> str:
     return t
 
 
+def _rich_style(t: str) -> dict[str, str]:
+    """Read the first inline HTML style, which overrides QLabel's base QFont."""
+    if not isinstance(t, str) or not _looks_rich(t):
+        return {}
+    import re
+    m = re.search(r"<(?P<tag>span|div|font)\b[^>]*\bstyle\s*=\s*(['\"])(?P<style>.*?)\2",
+                  t, re.I | re.S)
+    if not m:
+        return {}
+    out: dict[str, str] = {}
+    for part in m.group("style").split(";"):
+        if ":" not in part:
+            continue
+        key, value = part.split(":", 1)
+        out[key.strip().lower()] = value.strip()
+    return out
+
+
 # ---------------- 自绘控件文本适配 ----------------
 # 少数控件不用 setText，而是在 paintEvent 里按若干字符串字段自绘
 # （典型：把 Logo 拆成 _head/_rest/_tail/_version 分段绘制的 AppNameLabel）。
@@ -123,16 +141,18 @@ class HeadRestTailAdapter(CustomTextAdapter):
     FIELDS = ("_head", "_rest", "_tail", "_version")
 
     def matches(self, w) -> bool:
-        return all(isinstance(getattr(w, attr, None), str) for attr in self.FIELDS)
+        return all(isinstance(getattr(w, attr, None), str) for attr in self.FIELDS[:3]) and (
+            not hasattr(w, "_version") or isinstance(getattr(w, "_version", None), str))
 
     def get_text(self, w) -> str:
         parts = [w._head, w._rest, w._tail]
-        if w._version:
-            parts.append(f" {w._version}")
+        version = getattr(w, "_version", "")
+        if version:
+            parts.append(f" {version}")
         return "".join(parts).strip()
 
     def set_text(self, w, value: str) -> bool:
-        head, tail, version = w._head, w._tail, w._version
+        head, tail, version = w._head, w._tail, getattr(w, "_version", "")
 
         # 输入完整显示文本时，识别并保留版本号；没有版本号则清空它。
         base = value.strip()
@@ -156,9 +176,11 @@ class HeadRestTailAdapter(CustomTextAdapter):
             end = len(base) - tail_len if tail_len else len(base)
             new_rest = base[head_len:end]
 
-        w._head, w._rest, w._tail, w._version = (
-            new_head, new_rest, new_tail, new_version
+        w._head, w._rest, w._tail = (
+            new_head, new_rest, new_tail
         )
+        if hasattr(w, "_version") or new_version:
+            w._version = new_version
 
         # 同步构造时缓存的固定宽度，否则新文字会被裁剪
         fm_head = getattr(w, "_fm_head", None)
@@ -261,7 +283,24 @@ def _is_in_layout(w) -> bool:
     return lay is not None
 
 
-def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap_paths_from_icon: dict | None = None, widget_pixmap_paths: dict | None = None) -> dict[str, Any]:
+def _is_user_custom_paint(w) -> bool:
+    """判断是否为用户自定义的自绘控件。
+
+    沿 MRO 找第一个在自身 __dict__ 中定义了 paintEvent 的类：
+    - 若是 PyQt6 标准模块（QPushButton/QLineEdit 等自己就重写了 paintEvent），不算自绘；
+    - 若是用户工程里的子类自己重写了 paintEvent，才算自绘。
+    """
+    cls = type(w)
+    try:
+        for base in cls.__mro__:
+            if "paintEvent" in getattr(base, "__dict__", {}):
+                return not getattr(base, "__module__", "").startswith("PyQt6")
+    except Exception:
+        pass
+    return False
+
+
+def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap_paths_from_icon: dict | None = None, widget_pixmap_paths: dict | None = None, icon_paths: dict | None = None, widget_icon_paths: dict | None = None) -> dict[str, Any]:
     """序列化单个控件（不含 children）。"""
     from PyQt6.QtGui import QPalette
 
@@ -367,6 +406,26 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
             "underline": bool(_safe(lambda: f.underline(), False)),
             "strikeout": bool(_safe(lambda: f.strikeOut(), False)),
         }
+        # QLabel rich text uses inline CSS instead of the widget QFont. Expose
+        # the effective first span style so the property editor shows real values.
+        rich_css = _rich_style(node.get("richText", ""))
+        if rich_css:
+            family = rich_css.get("font-family")
+            if family:
+                node["font"]["family"] = family.strip(" '\"")
+            size = rich_css.get("font-size", "")
+            msize = __import__("re").search(r"[-+]?\d+(?:\.\d+)?", size)
+            if msize:
+                node["font"]["size"] = max(1, round(float(msize.group(0))))
+            weight = rich_css.get("font-weight", "").lower()
+            if weight:
+                node["font"]["bold"] = weight in ("bold", "bolder") or (weight.isdigit() and int(weight) >= 600)
+            if "font-style" in rich_css:
+                node["font"]["italic"] = rich_css["font-style"].lower() in ("italic", "oblique")
+            if "text-decoration" in rich_css:
+                decoration = rich_css["text-decoration"].lower()
+                node["font"]["underline"] = "underline" in decoration
+                node["font"]["strikeout"] = "line-through" in decoration
     # 文字对齐（QLabel/QPushButton 等有 alignment 的控件）
     align = _safe(lambda: w.alignment())
     if align is not None:
@@ -417,13 +476,31 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         isz = _safe(lambda: w.iconSize())
         if isz is not None:
             node["iconSize"] = {"w": isz.width(), "h": isz.height()}
+        # 图标路径：优先控件映射（setIcon 时记录，最可靠），再查 icon_paths
+        ip = None
+        if widget_icon_paths:
+            ip = widget_icon_paths.get(_ptr(w)) or widget_icon_paths.get(id(w))
+            if ip:
+                node["iconPathSource"] = "from_widget"
+        if ip is None and icon_paths:
+            ip = icon_paths.get(_ptr(ic)) or icon_paths.get(id(ic))
+            if ip:
+                node["iconPathSource"] = "direct"
+        if ip is None:
+            ip = getattr(ic, "_qscope_path", None)
+            if ip:
+                node["iconPathSource"] = "from_attr"
+        if ip:
+            node["iconPath"] = ip
     else:
         node["hasIcon"] = False
 
-    # 自绘控件：类重写了 paintEvent（描边/自定义绘制都在这里）
-    node["isCustomPaint"] = (
-        type(w).paintEvent is not getattr(__import__("PyQt6.QtWidgets", fromlist=["QWidget"]).QWidget, "paintEvent", None)
-    )
+    # 自绘控件：用户自定义子类自己重写了 paintEvent。
+    # 注意：QPushButton/QLineEdit 等 Qt 标准控件本身也重写了 paintEvent，
+    # 不能简单用「cls.paintEvent is not QWidget.paintEvent」判断，否则所有
+    # 标准控件都会被误标为自绘。沿 MRO 找第一个定义 paintEvent 的类，
+    # 若是 PyQt6 标准模块则不算用户自绘。
+    node["isCustomPaint"] = _is_user_custom_paint(w)
 
     # SVG 文本：如果 text 是 <svg> 字符串，提取 stroke 颜色/宽度供回写
     txt = _safe(lambda: w.text(), "")
@@ -492,6 +569,8 @@ def child_widgets(w, include_windows: bool = False):
 def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   pixmap_paths_from_icon: dict | None = None,
                   widget_pixmap_paths: dict | None = None,
+                  icon_paths: dict | None = None,
+                  widget_icon_paths: dict | None = None,
                   exclude_ids: set[int] | None = None) -> dict[str, Any]:
     """枚举所有顶层窗口，递归序列化整棵树。"""
     from PyQt6.QtWidgets import QApplication, QWidget
@@ -509,7 +588,7 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
             return None
         seen.add(rid)
         try:
-            node = serialize(w, source_records, pixmap_paths_direct, pixmap_paths_from_icon, widget_pixmap_paths)
+            node = serialize(w, source_records, pixmap_paths_direct, pixmap_paths_from_icon, widget_pixmap_paths, icon_paths, widget_icon_paths)
         except Exception as e:
             node = {
                 "id": f"q{rid:x}", "cls": type(w).__name__, "role": "Unknown",

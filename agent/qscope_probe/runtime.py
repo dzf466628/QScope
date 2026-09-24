@@ -31,7 +31,7 @@ from .serializer import build_windows, serialize, child_widgets, set_custom_text
 
 def _atomic_write(path: str, data: str) -> None:
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(data)
     os.replace(tmp, path)
 
@@ -113,7 +113,8 @@ class ProbeRuntime:
                  pixmap_paths_from_icon: dict | None = None,
                  icon_paths: dict | None = None,
                  widget_pixmap_paths: dict | None = None,
-                 widget_pixmap_source: dict | None = None):
+                 widget_pixmap_source: dict | None = None,
+                 widget_icon_paths: dict | None = None):
         self.app = app
         self.records = source_records
         self.workdirs = workdirs
@@ -123,6 +124,8 @@ class ProbeRuntime:
         # 控件 -> 图片路径映射（setPixmap 调用时记录，最可靠）
         self.widget_pixmap_paths = widget_pixmap_paths or {}
         self.widget_pixmap_source = widget_pixmap_source or {}
+        # 控件 -> 图标路径映射（setIcon 调用时记录）
+        self.widget_icon_paths = widget_icon_paths or {}
         # 合并查询用：优先直接路径，再用图标间接路径
         self.pixmap_paths = {**self.pixmap_paths_from_icon, **self.pixmap_paths_direct}
 
@@ -131,6 +134,7 @@ class ProbeRuntime:
         self.tree_file = os.path.join(tmp, f"QSCOPE_tree_{self.sid}.json")
         self.click_file = os.path.join(tmp, f"QSCOPE_click_{self.sid}.json")
         self.patch_file = os.path.join(tmp, f"QSCOPE_patch_{self.sid}.json")
+        self.preview_file = os.path.join(tmp, f"QSCOPE_preview_{self.sid}.png")
         self._pending_patch: dict | None = None
 
         self.pick_mode = False
@@ -149,8 +153,14 @@ class ProbeRuntime:
         import weakref
         self._style_overrides = weakref.WeakKeyDictionary()
         self._orig_stylesheet = weakref.WeakKeyDictionary()
+        self._rich_overrides = weakref.WeakKeyDictionary()
         # 记录用户在属性面板改了哪些属性（用于 PATCH 回写）
         self._user_changes = weakref.WeakKeyDictionary()
+
+    def _notify(self, kind: str, detail: str = "") -> None:
+        """发带会话标识的控制通知，避免目标程序 stdout 偶然撞协议。"""
+        tail = f" {detail}" if detail else ""
+        print(f"QSCOPE={kind} session={self.sid}{tail}", flush=True)
 
     # ---------------- 启动 ----------------
     def start(self) -> None:
@@ -290,7 +300,7 @@ class ProbeRuntime:
 
     def dump(self, reason: str = "") -> None:
         try:
-            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, exclude_ids=self._overlay_ids())
+            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, self.icon_paths, self.widget_icon_paths, exclude_ids=self._overlay_ids())
             # 树已全量遍历，顺手刷新薄元素拾取缓存
             self._thin_cache = self._collect_thin()
             self.tree_ver += 1
@@ -305,10 +315,7 @@ class ProbeRuntime:
                 "count": data["count"],
             }
             _atomic_write(self.tree_file, json.dumps(payload, ensure_ascii=False))
-            print(
-                f"QSCOPE=tree ver={self.tree_ver} windows={len(data['windows'])} count={data['count']}",
-                flush=True,
-            )
+            self._notify("tree", f"ver={self.tree_ver} windows={len(data['windows'])} count={data['count']}")
         except Exception as e:
             self.log(f"dump error: {e!r}")
 
@@ -407,11 +414,34 @@ class ProbeRuntime:
         self.hover_widget = None
         self.selected_widget = None
 
+    def _render_preview(self, w) -> None:
+        """把选中控件渲染成 PNG，供宿主属性栏预览。只渲染控件本身，不包含父窗口。"""
+        try:
+            if w is None:
+                return
+            pm = w.grab()
+            if pm.isNull() or pm.width() < 1 or pm.height() < 1:
+                return
+            # 限制最大尺寸，避免超大控件生成巨大 PNG
+            max_dim = 800
+            if pm.width() > max_dim or pm.height() > max_dim:
+                from PyQt6.QtCore import Qt
+                pm = pm.scaled(max_dim, max_dim, Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            tmp = self.preview_file + ".tmp"
+            if not pm.save(tmp, "PNG"):
+                return
+            os.replace(tmp, self.preview_file)
+            self._notify("preview", self.preview_file)
+        except Exception as e:
+            self.log(f"preview render error: {e!r}")
+
     def emit_click(self, w) -> None:
         try:
-            info = serialize(w, self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths)
+            info = serialize(w, self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, self.icon_paths, self.widget_icon_paths)
             _atomic_write(self.click_file, json.dumps(info, ensure_ascii=False))
-            print(f"QSCOPE=click id={info['id']}", flush=True)
+            self._notify("click", f"id={info['id']}")
+            self._render_preview(w)
         except Exception as e:
             self.log(f"emit click error: {e!r}")
 
@@ -445,6 +475,7 @@ class ProbeRuntime:
             self.selected_widget = w
             self.highlight(w, "#FF3296", select=True)
             # 不调 emit_click：树 -> 画面方向不需要再回传 click，否则形成反馈循环
+            self._render_preview(w)
             w.window().raise_()
             w.window().activateWindow()
         except RuntimeError:
@@ -485,12 +516,24 @@ class ProbeRuntime:
         try:
             pm = w.pixmap()
             if pm is not None and not pm.isNull():
-                orig_path = self.pixmap_paths.get(self._ptr(pm))
+                orig_path = (self.widget_pixmap_paths.get(self._ptr(w))
+                             or self.widget_pixmap_paths.get(id(w))
+                             or self.pixmap_paths.get(self._ptr(pm))
+                             or self.pixmap_paths.get(id(pm)))
                 if orig_path:
                     # 相对路径转绝对路径（相对于工程工作目录）
                     if not os.path.isabs(orig_path) and self.workdirs:
                         orig_path = os.path.abspath(os.path.join(self.workdirs[0], orig_path))
                     cur["originalPixmapPath"] = orig_path
+        except Exception:
+            pass
+        try:
+            icon_path = (self.widget_icon_paths.get(self._ptr(w))
+                         or self.widget_icon_paths.get(id(w)))
+            if icon_path:
+                if not os.path.isabs(icon_path) and self.workdirs:
+                    icon_path = os.path.abspath(os.path.join(self.workdirs[0], icon_path))
+                cur["originalIconPath"] = icon_path
         except Exception:
             pass
         # 父布局当前完整边距/间距（回写用；布局变量由源码里的 addWidget 反推）
@@ -518,7 +561,7 @@ class ProbeRuntime:
             payload = {"id": f"q{hexid}", "file": "", "widget": "",
                        "edits": [], "skipped": ["该控件无源码创建位置（Qt 内部创建）"]}
             _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
-            print(f"QSCOPE=patch id=q{hexid}", flush=True)
+            self._notify("patch", f"id=q{hexid}")
             return
         try:
             current = self._build_current(w)
@@ -528,7 +571,7 @@ class ProbeRuntime:
             payload = {k: v for k, v in patch.items() if not k.startswith("_")}
             _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
             self.log(f"patch proposed: {len(patch['edits'])} edits")
-            print(f"QSCOPE=patch id=q{hexid}", flush=True)
+            self._notify("patch", f"id=q{hexid}")
         except Exception as e:
             self.log(f"PATCH error: {e!r}")
 
@@ -572,36 +615,98 @@ class ProbeRuntime:
             "file_copies": all_file_copies,
             "multiFiles": list(all_files.values()),
         }
+        # 同一文件同一行的多个控件编辑无法安全叠加，显式标记冲突，禁止半写入。
+        conflicts = []
+        for fp, file_patch in all_files.items():
+            unique = []
+            seen = set()
+            for edit in file_patch["edits"]:
+                signature = (edit.get("line"), edit.get("endLine", edit.get("line")),
+                             edit.get("old", ""), edit.get("new", ""),
+                             bool(edit.get("insertBefore")), bool(edit.get("insertAfter")))
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                start = int(edit.get("line", 0))
+                end = int(edit.get("endLine", start))
+                for old in unique:
+                    old_start = int(old.get("line", 0))
+                    old_end = int(old.get("endLine", old_start))
+                    if not (edit.get("insertBefore") or edit.get("insertAfter") or
+                            old.get("insertBefore") or old.get("insertAfter")) and not (end < old_start or start > old_end):
+                        conflicts.append(f"{fp}: 第 {start} 行与第 {old_start} 行补丁重叠")
+                unique.append(edit)
+            file_patch["edits"] = unique
+        if conflicts:
+            all_skipped.extend(conflicts)
+            payload["conflicts"] = conflicts
+        total_edits = sum(len(fp["edits"]) for fp in all_files.values())
         self._pending_patch = payload
         _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
         self.log(f"PATCH_ALL: {total_edits} edits across {len(all_files)} files")
-        print("QSCOPE=patch id=all", flush=True)
+        self._notify("patch", "id=all")
 
     def handle_apply_patch(self) -> None:
         if self._pending_patch is None:
             self.log("APPLY: 无待应用补丁，请先 PATCH")
             return
         from . import source_patch
+        if self._pending_patch.get("conflicts"):
+            self.log("APPLY_FAIL: 补丁存在重叠冲突，请重新生成或分开保存")
+            return
 
         # 多文件补丁
         mf = self._pending_patch.get("multiFiles")
         if mf:
-            msgs = []
-            all_ok = True
             copies = self._pending_patch.get("file_copies", [])
-            for i, fp in enumerate(mf):
-                # 最后一个文件带上 file_copies（只执行一次）
-                fake_patch = {"file": fp["file"], "edits": fp["edits"],
-                              "_lines": fp["lines"],
-                              "file_copies": copies if i == len(mf) - 1 else []}
-                ok, msg = source_patch.apply_patch(fake_patch)
-                msgs.append(msg)
+            patches = [{"file": fp["file"], "edits": fp["edits"], "_lines": fp.get("lines", [])} for fp in mf]
+            for patch in patches:
+                ok, msg = source_patch.validate_patch(patch)
                 if not ok:
-                    all_ok = False
-            combined = "; ".join(msgs)
-            self.log(("APPLY_OK: " if all_ok else "APPLY_FAIL: ") + combined)
-            if all_ok:
+                    self.log("APPLY_FAIL: " + msg)
+                    return
+            backups = {}
+            copy_backups = {}
+            try:
+                for patch in patches:
+                    with open(patch["file"], "rb") as f:
+                        backups[patch["file"]] = f.read()
+                for fc in copies:
+                    src_file, dst_file = fc["from"], fc["to"]
+                    if not os.path.isfile(src_file):
+                        raise OSError(f"图片不存在：{src_file}")
+                    if dst_file not in copy_backups:
+                        if os.path.isfile(dst_file):
+                            with open(dst_file, "rb") as f:
+                                old_data = f.read()
+                            copy_backups[dst_file] = (True, old_data)
+                        else:
+                            copy_backups[dst_file] = (False, b"")
+                msgs = []
+                for patch in patches:
+                    ok, msg = source_patch.apply_patch(patch, perform_copies=False)
+                    if not ok:
+                        raise OSError(msg)
+                    msgs.append(msg)
+                import shutil
+                for fc in copies:
+                    os.makedirs(os.path.dirname(fc["to"]), exist_ok=True)
+                    shutil.copy2(fc["from"], fc["to"])
+                self.log("APPLY_OK: " + "; ".join(msgs) + (f"，已复制 {len(copies)} 张图片" if copies else ""))
                 self._pending_patch = None
+            except Exception as e:
+                for path, data in backups.items():
+                    try:
+                        with open(path, "wb") as f: f.write(data)
+                    except Exception: pass
+                for path, (exists, data) in copy_backups.items():
+                    try:
+                        if exists:
+                            with open(path, "wb") as f: f.write(data)
+                        elif os.path.exists(path):
+                            os.remove(path)
+                    except Exception: pass
+                self.log("APPLY_FAIL: 多文件写入已回滚：" + str(e))
             return
 
         ok, msg = source_patch.apply_patch(self._pending_patch)
@@ -662,19 +767,29 @@ class ProbeRuntime:
             # 清除富文本格式：去掉所有 HTML 标签后设为纯文本，之后颜色/字号设置才能生效
             setter = getattr(w, "setText", None)
             if callable(setter):
-                import re as _re
-                plain = _re.sub(r"<[^>]+>", "", value)
+                try:
+                    from PyQt6.QtGui import QTextDocument
+                    doc = QTextDocument()
+                    doc.setHtml(value)
+                    plain = doc.toPlainText()
+                except Exception:
+                    import re as _re
+                    plain = _re.sub(r"<[^>]+>", "", value)
                 setter(plain)
             elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
                 w.setWindowTitle(value)
         elif prop == "fontSize":
-            self._style_override(w, "font-size", f"{max(1, int(float(value)))}px")
+            size = max(1, int(float(value)))
+            self._set_font(w, point_size=size)
+            self._style_override(w, "font-size", f"{size}px")
         elif prop == "bold":
-            self._style_override(w, "font-weight",
-                                 "bold" if value in ("1", "true", "True", "on") else "normal")
+            on = value in ("1", "true", "True", "on")
+            self._set_font(w, bold=on)
+            self._style_override(w, "font-weight", "bold" if on else "normal")
         elif prop == "italic":
-            self._style_override(w, "font-style",
-                                 "italic" if value in ("1", "true", "True", "on") else "normal")
+            on = value in ("1", "true", "True", "on")
+            self._set_font(w, italic=on)
+            self._style_override(w, "font-style", "italic" if on else "normal")
         elif prop in ("underline", "strikeout"):
             # underline 和 strikeout 都映射到 text-decoration，需要合并避免互相覆盖
             on = value in ("1", "true", "True", "on")
@@ -685,8 +800,9 @@ class ProbeRuntime:
             parts = []
             if ul: parts.append("underline")
             if st: parts.append("line-through")
-            self._style_override(w, "text-decoration",
-                                 " ".join(parts) if parts else "none")
+            decoration = " ".join(parts) if parts else "none"
+            self._set_font(w, underline=ul, strikeout=st)
+            self._style_override(w, "text-decoration", decoration)
         elif prop == "alignment":
             # alignment 是 Qt.AlignmentFlag 的位或值，直接传整数
             setter = getattr(w, "setAlignment", None)
@@ -713,7 +829,26 @@ class ProbeRuntime:
             if pm.isNull():
                 raise ValueError(f"图片加载失败: {value}")
             w.setPixmap(pm)
-            self.pixmap_paths[self._ptr(pm)] = value
+            ptr = self._ptr(pm)
+            self.pixmap_paths[ptr] = value
+            self.pixmap_paths[id(pm)] = value
+            self.widget_pixmap_paths[self._ptr(w)] = value
+            self.widget_pixmap_paths[id(w)] = value
+            self.widget_pixmap_source[self._ptr(w)] = "runtime"
+            self.widget_pixmap_source[id(w)] = "runtime"
+        elif prop == "iconPath":
+            from PyQt6.QtGui import QIcon
+            icon = QIcon(value)
+            if icon.isNull():
+                raise ValueError(f"图标加载失败: {value}")
+            setter = getattr(w, "setIcon", None)
+            if not callable(setter):
+                raise ValueError(f"{type(w).__name__} 不支持 setIcon")
+            setter(icon)
+            self.widget_icon_paths[self._ptr(w)] = value
+            self.widget_icon_paths[id(w)] = value
+            self.icon_paths[self._ptr(icon)] = value
+            self.icon_paths[id(icon)] = value
         elif prop == "scaledContents":
             # 图片自适应控件大小
             setter = getattr(w, "setScaledContents", None)
@@ -756,7 +891,8 @@ class ProbeRuntime:
             else:
                 raise ValueError(f"{type(w).__name__} 不支持 setPlaceholderText")
         elif prop == "fontFamily":
-            self._style_override(w, "font-family", value)
+            self._set_font(w, family=value)
+            self._style_override(w, "font-family", self._qss_font_family(value))
         elif prop == "checked":
             setter = getattr(w, "setChecked", None)
             if callable(setter):
@@ -777,6 +913,8 @@ class ProbeRuntime:
                 raise ValueError(f"{type(w).__name__} 不支持 set{prop}")
         elif prop == "styleSheet":
             w.setStyleSheet(value)
+            self._orig_stylesheet[w] = value
+            self._style_overrides.pop(w, None)
         elif prop == "fg":
             self._style_override(w, "color", value)
         elif prop == "bg":
@@ -808,7 +946,7 @@ class ProbeRuntime:
             lay.setSpacing(max(0, int(float(value))))
 
     def _style_override(self, w, key: str, css_value: str) -> None:
-        """通过 setStyleSheet 注入 CSS 覆盖（QSS 会赢过 palette/setFont）。"""
+        """通过合法的 QSS 规则注入覆盖，兼容已有选择器样式表。"""
         if w not in self._orig_stylesheet:
             self._orig_stylesheet[w] = w.styleSheet() or ""
         ov = self._style_overrides.get(w)
@@ -816,10 +954,96 @@ class ProbeRuntime:
             ov = {}
             self._style_overrides[w] = ov
         ov[key] = css_value
-        parts = [self._orig_stylesheet[w]]
-        for k, v in ov.items():
-            parts.append(f"{k}: {v};")
-        w.setStyleSheet(" ".join(parts))
+        base = self._orig_stylesheet[w] or ""
+        declarations = " ".join(f"{k}: {v};" for k, v in ov.items())
+        if "{" in base:
+            selector = type(w).__name__
+            name = ""
+            try:
+                name = w.objectName() or ""
+            except Exception:
+                pass
+            if name:
+                import re
+                safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", name)
+                selector += f"#{safe_name}"
+            css = base.rstrip() + f"\n{selector} {{ {declarations} }}"
+        else:
+            css = base.rstrip().rstrip(";")
+            if css:
+                css += "; "
+            css += declarations
+        w.setStyleSheet(css)
+        if key in {"color", "font-size", "font-family", "font-weight",
+                   "font-style", "text-decoration"}:
+            self._apply_rich_style(w, key, css_value)
+
+    @staticmethod
+    def _qss_font_family(value: str) -> str:
+        """Return a QSS-safe font family value."""
+        value = str(value).strip()
+        if not value:
+            return value
+        escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+        return f"'{escaped}'"
+
+    @staticmethod
+    def _set_font(w, family=None, point_size=None, bold=None, italic=None,
+                  underline=None, strikeout=None) -> None:
+        """Apply font edits through QFont so the visible widget and tree agree."""
+        setter = getattr(w, "setFont", None)
+        if not callable(setter):
+            return
+        from PyQt6.QtGui import QFont
+        font = QFont(w.font())
+        if family is not None:
+            font.setFamily(str(family).strip())
+        if point_size is not None:
+            font.setPointSize(max(1, int(point_size)))
+        if bold is not None:
+            font.setBold(bool(bold))
+        if italic is not None:
+            font.setItalic(bool(italic))
+        if underline is not None:
+            font.setUnderline(bool(underline))
+        if strikeout is not None:
+            font.setStrikeOut(bool(strikeout))
+        setter(font)
+
+    @staticmethod
+    def _apply_rich_style(w, key: str, value: str) -> None:
+        """Merge a font/color edit into rich text inline CSS."""
+        try:
+            from .serializer import _looks_rich
+            old = w.text() or ""
+            if not isinstance(old, str) or not _looks_rich(old):
+                return
+            import re
+            css_key = {"font-size": "font-size", "font-family": "font-family",
+                       "font-weight": "font-weight", "font-style": "font-style",
+                       "text-decoration": "text-decoration", "color": "color"}[key]
+            def update_tag(match):
+                tag = match.group(0)
+                sm = re.search(r"\sstyle\s*=\s*(['\"])(.*?)\1", tag, re.I | re.S)
+                style = sm.group(2) if sm else ""
+                parts = []
+                for item in style.split(";"):
+                    if ":" not in item:
+                        continue
+                    k, v = item.split(":", 1)
+                    if k.strip().lower() != css_key:
+                        parts.append(f"{k.strip()}: {v.strip()}")
+                parts.append(f"{css_key}: {str(value).strip().strip(chr(39)).strip(chr(34))}")
+                css = "; ".join(parts) + ";"
+                if sm:
+                    return tag[:sm.start()] + f" style='{css}'" + tag[sm.end():]
+                return tag[:-1] + f" style='{css}'>"
+            # The first opening element is the common style container for QLabel HTML.
+            updated = re.sub(r"<(?!(?:/|!))[A-Za-z][^>]*>", update_tag, old, count=1)
+            if updated != old:
+                w.setText(updated)
+        except Exception:
+            pass
 
     @staticmethod
     def _rich_text(w, plain: str) -> str:
@@ -833,6 +1057,9 @@ class ProbeRuntime:
                 old = w.text() or ""
             except Exception:
                 old = ""
+        # The rich editor sends complete HTML. Do not escape it into literal text.
+        if re.search(r"<\s*(span|div|b|i|u|font|p|br|h\d|img|a|table|style)\b", plain or "", re.I):
+            return plain
         m = re.search(r"<span\b[^>]*\bstyle=['\"]([^'\"]+)['\"]", old, re.I)
         if not m:
             return plain  # 纯文本标签，不富化
@@ -858,24 +1085,58 @@ class ProbeRuntime:
 
     # ---------------- stdin 命令 ----------------
     def _stdin_loop(self) -> None:
+        """读取宿主命令。
+
+        协议（长度帧，支持命令内容含换行）：
+            @<字节长度>\n<命令内容>\n
+        例如 @12\nSET:q1:text:a\nb\n
+        兼容旧格式裸行命令（无 @ 前缀），按行读取。
+        """
         import locale
         import sys
 
-        # 宿主明确以 UTF-8 写入；对旧版本宿主或系统代码页输入做降级处理，
-        # 避免一个坏字节直接杀掉整个命令线程。
         try:
             stream = getattr(sys.stdin, "buffer", sys.stdin)
-            for raw in stream:
-                if isinstance(raw, bytes):
+            while True:
+                header = stream.readline()
+                if not header:
+                    # 宿主异常关闭时主动结束目标，避免留下孤儿进程。
+                    self._cmds.put("QUIT")
+                    break  # EOF
+                try:
+                    header_text = header.decode("utf-8").strip()
+                except UnicodeDecodeError:
+                    header_text = header.decode(locale.getpreferredencoding(False), errors="replace").strip()
+                # Be tolerant of launchers that prepend a UTF-8 BOM to the first frame.
+                header_text = header_text.lstrip("\ufeff")
+                if not header_text:
+                    continue
+
+                # 长度帧：@<len>
+                if header_text.startswith("@"):
                     try:
-                        line = raw.decode("utf-8")
-                    except UnicodeDecodeError:
-                        line = raw.decode(locale.getpreferredencoding(False), errors="replace")
-                else:
-                    line = raw
-                line = line.strip()
-                if line:
-                    self._cmds.put(line)
+                        length = int(header_text[1:])
+                    except ValueError:
+                        # 不是合法帧头，当裸行命令处理
+                        self._cmds.put(header_text)
+                        continue
+                    try:
+                        data = stream.read(length)
+                        # 吃掉帧末尾的换行（内容本身已含在 length 内，这里只读分隔换行）
+                        stream.readline()
+                        try:
+                            line = data.decode("utf-8")
+                        except UnicodeDecodeError:
+                            line = data.decode(locale.getpreferredencoding(False), errors="replace")
+                        # 帧正文是用户数据，保留首尾空格和换行；仅过滤完全空的命令。
+                        if line:
+                            self._cmds.put(line)
+                        continue
+                    except (ValueError, OSError):
+                        break
+
+                # 兼容旧格式：裸行命令
+                self._cmds.put(header_text)
         except (ValueError, OSError, EOFError):
             # stdin 被关闭或管道断开，线程正常退出
             pass
@@ -921,4 +1182,4 @@ class ProbeRuntime:
 
     def log(self, msg: str) -> None:
         msg = str(msg).replace("\n", " ")[:300]
-        print(f"QSCOPE=log {msg}", flush=True)
+        self._notify("log", msg)

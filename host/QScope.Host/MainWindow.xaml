@@ -136,8 +136,14 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="TxtSearch" Padding="8,3" Height="26" VerticalContentAlignment="Center" TextChanged="TxtSearch_TextChanged"/>
-                        <Button Grid.Column="1" Content="🔍" Width="26" Height="26" Margin="6,0,0,0" Padding="0"
-                                Style="{StaticResource Btn}" ToolTip="搜索控件" Click="Filter_Changed"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox x:Name="ChkInternal" Content="内部" Margin="6,0,4,0" VerticalAlignment="Center"
+                                      ToolTip="显示 Qt 内部窗口" Checked="InternalFilter_Changed" Unchecked="InternalFilter_Changed"/>
+                            <CheckBox x:Name="ChkHidden" Content="隐藏" Margin="2,0,4,0" VerticalAlignment="Center"
+                                      ToolTip="显示隐藏控件" Checked="HiddenFilter_Changed" Unchecked="HiddenFilter_Changed"/>
+                            <Button Content="🔍" Width="26" Height="26" Margin="2,0,0,0" Padding="0"
+                                    Style="{StaticResource Btn}" ToolTip="搜索控件" Click="Filter_Changed"/>
+                        </StackPanel>
                     </Grid>
                 </Border>
                 <!-- 提示 -->
@@ -197,12 +203,29 @@
             </DockPanel>
         </Border>
 
-        <!-- ==================== 右侧：属性面板 ==================== -->
-        <ScrollViewer Grid.Row="1" Grid.Column="2" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
-            <StackPanel x:Name="PropsPanel" Margin="10,8">
-                <TextBlock Text="未选中控件" Margin="4,6" Foreground="{StaticResource TextDimBrush}"/>
-            </StackPanel>
-        </ScrollViewer>
+        <!-- ==================== 右侧：预览 + 属性面板 ==================== -->
+        <Grid Grid.Row="1" Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <!-- 固定预览区域：不随属性面板重建，避免闪烁 -->
+            <Border x:Name="PreviewBorder" Grid.Row="0" Height="180"
+                    Background="#121216" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1"
+                    Visibility="Collapsed" Margin="0">
+                <Grid Margin="8">
+                    <Image x:Name="PreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="PreviewLabel" Foreground="{StaticResource TextDimBrush}" FontSize="11"
+                               HorizontalAlignment="Center" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
+                <StackPanel x:Name="PropsPanel" Margin="10,8">
+                    <TextBlock Text="未选中控件" Margin="4,6" Foreground="{StaticResource TextDimBrush}"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
         <!-- 隐藏的日志文本框，保留供 code-behind 引用 -->
         <TextBox x:Name="TxtLog" Visibility="Collapsed" IsReadOnly="True"/>
 

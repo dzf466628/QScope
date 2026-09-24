@@ -58,15 +58,24 @@ def install() -> None:
     widget_pixmap_paths: dict[int, str] = {}
     # 控件 -> 图片来源（direct / from_icon）
     widget_pixmap_source: dict[int, str] = {}
+    # 控件 -> 图标路径映射（在 setIcon 调用时记录，避免 w.icon() 返回副本导致指针查不到）
+    widget_icon_paths: dict[int, str] = {}
 
     def user_frame() -> tuple[str | None, int | None]:
         frames = traceback.extract_stack()
         for fr in reversed(frames):
             fn = os.path.normcase(os.path.abspath(fr.filename))
-            if agent_dir in fn:
-                continue  # 探针自己创建的
-            if any(fn.startswith(wd) for wd in workdirs):
-                return fr.filename, int(fr.lineno)
+            try:
+                if os.path.commonpath([fn, agent_dir]) == agent_dir:
+                    continue  # 探针自己创建的
+            except ValueError:
+                pass
+            for wd in workdirs:
+                try:
+                    if os.path.commonpath([fn, wd]) == wd:
+                        return fr.filename, int(fr.lineno)
+                except ValueError:
+                    continue
         return None, None
 
     orig_widget_init = QWidget.__init__
@@ -91,7 +100,28 @@ def install() -> None:
             orig_pixmap_init(self, *args, **kwargs)
             try:
                 if args and isinstance(args[0], str):
+                    # 从文件加载
                     pixmap_paths_direct[_ptr(self)] = args[0]
+                    pixmap_paths_direct[id(self)] = args[0]
+                    try:
+                        self._qscope_path = args[0]
+                    except Exception:
+                        pass
+                elif args and hasattr(args[0], "isNull") and hasattr(args[0], "width"):
+                    # copy 构造：从另一个 QPixmap 复制，继承原始路径
+                    src = args[0]
+                    p = (pixmap_paths_direct.get(_ptr(src))
+                         or pixmap_paths_direct.get(id(src))
+                         or pixmap_paths_from_icon.get(_ptr(src))
+                         or pixmap_paths_from_icon.get(id(src))
+                         or getattr(src, "_qscope_path", None))
+                    if p:
+                        pixmap_paths_direct[_ptr(self)] = p
+                        pixmap_paths_direct[id(self)] = p
+                        try:
+                            self._qscope_path = p
+                        except Exception:
+                            pass
             except Exception:
                 pass
 
@@ -128,12 +158,6 @@ def install() -> None:
                 p = icon_paths.get(_ptr(self)) or icon_paths.get(id(self))
                 if not p:
                     p = getattr(self, "_qscope_path", None)
-                if not p and icon_paths:
-                    # 取最后一个记录的路径（最近创建的 icon）
-                    for v in reversed(list(icon_paths.values())):
-                        if v:
-                            p = v
-                            break
                 if p and pm is not None and not pm.isNull():
                     pixmap_paths_from_icon[_ptr(pm)] = p
                     pixmap_paths_from_icon[id(pm)] = p
@@ -146,6 +170,40 @@ def install() -> None:
             return pm
 
         QIcon.pixmap = patched_icon_pixmap  # type: ignore[assignment]
+
+        # Patch QPixmap.scaled / copy / transformed：返回新 QPixmap 时传递原始路径。
+        # 用户代码常见：label.setPixmap(QPixmap("a.png").scaled(40,30))，
+        # scaled 返回的新 pixmap 如果不传递路径，setPixmap 时就查不到原始文件。
+        def _propagate_pixmap_path(result, source):
+            try:
+                if result is not None and not result.isNull():
+                    p = (pixmap_paths_direct.get(_ptr(source))
+                         or pixmap_paths_direct.get(id(source))
+                         or pixmap_paths_from_icon.get(_ptr(source))
+                         or pixmap_paths_from_icon.get(id(source))
+                         or getattr(source, "_qscope_path", None))
+                    if p:
+                        pixmap_paths_direct[_ptr(result)] = p
+                        pixmap_paths_direct[id(result)] = p
+                        try:
+                            result._qscope_path = p
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            return result
+
+        orig_pixmap_scaled = QPixmap.scaled
+        def patched_pixmap_scaled(self, *args, **kwargs):
+            result = orig_pixmap_scaled(self, *args, **kwargs)
+            return _propagate_pixmap_path(result, self)
+        QPixmap.scaled = patched_pixmap_scaled  # type: ignore[assignment]
+
+        orig_pixmap_copy = QPixmap.copy
+        def patched_pixmap_copy(self, *args, **kwargs):
+            result = orig_pixmap_copy(self, *args, **kwargs)
+            return _propagate_pixmap_path(result, self)
+        QPixmap.copy = patched_pixmap_copy  # type: ignore[assignment]
 
         # Patch QLabel.setPixmap：在调用瞬间把控件和图片路径关联起来。
         # QLabel 内部可能复制 pixmap，导致后续 label.pixmap() 返回的对象指针不同，
@@ -176,6 +234,30 @@ def install() -> None:
             QLabel.setPixmap = patched_label_set_pixmap  # type: ignore[assignment]
         except Exception:
             pass
+
+        # Patch QAbstractButton.setIcon：QPushButton/QToolButton 等按钮图标的路径追踪。
+        # QIcon 是值类型，w.icon() 返回的是内部副本，指针跟创建时不同，
+        # 所以在 setIcon 调用瞬间把控件和图标路径关联起来（同 widget_pixmap_paths 的思路）。
+        try:
+            from PyQt6.QtWidgets import QAbstractButton
+            orig_button_set_icon = QAbstractButton.setIcon
+
+            def patched_button_set_icon(self, icon):
+                orig_button_set_icon(self, icon)
+                try:
+                    if icon is not None and not icon.isNull():
+                        p = (icon_paths.get(_ptr(icon))
+                             or icon_paths.get(id(icon))
+                             or getattr(icon, "_qscope_path", None))
+                        if p:
+                            widget_icon_paths[_ptr(self)] = p
+                            widget_icon_paths[id(self)] = p
+                except Exception:
+                    pass
+
+            QAbstractButton.setIcon = patched_button_set_icon  # type: ignore[assignment]
+        except Exception:
+            pass
     except Exception:
         pass  # PyQt6 无 QPixmap/QIcon 时跳过
 
@@ -190,7 +272,7 @@ def install() -> None:
         try:
             from .runtime import ProbeRuntime
 
-            rt = ProbeRuntime(app_self, source_records, workdirs, pixmap_paths_direct, pixmap_paths_from_icon, icon_paths, widget_pixmap_paths, widget_pixmap_source)
+            rt = ProbeRuntime(app_self, source_records, workdirs, pixmap_paths_direct, pixmap_paths_from_icon, icon_paths, widget_pixmap_paths, widget_pixmap_source, widget_icon_paths)
             rt.start()
             # 挂到 app 上防 GC，同时方便外部调试
             app_self._QSCOPE_runtime = rt  # type: ignore[attr-defined]

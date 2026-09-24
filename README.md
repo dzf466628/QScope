@@ -73,19 +73,19 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
         ├─ app.installEventFilter（捕获窗口 Show/Hide/Close；激活态不入树）
         ├─ topLevelWidgets() 全量枚举 + 2 秒定时对账（双保险，防漏窗口）
         ├─ 拾取 / 高亮 overlay（一个置顶透明窗，在控件外画框）
-        └─ stdin 命令线程（见下）
+    └─ stdin 长度帧命令线程（见下）
 ```
 
 - 被测工程目录里**不落任何文件、不改一行源码**，探针代码全部在 `QScope\agent`。
-- 进程结束后一切消失，仅 `%TEMP%` 留几份 JSON 快照。
+- 进程结束后探针状态消失，会话快照保留在 `%TEMP%` 供诊断；会话使用 claim 文件避免子 Python 进程重复注入。
 
 ### 通信协议
 
 | 通道 | 内容 |
 |---|---|
 | 主壳 → 探针（stdin） | `TREE` 立即重抓；`PICK_ON` / `PICK_OFF` 拾取开关；`SELECT:<id>` 选中；`SET:<id>:<属性>:<值>` 实时改；`PATCH:<id>` 生成单控件补丁；`PATCH_ALL` 汇总所有改动；`APPLY` 落盘；`CLEAR` 清高亮；`QUIT` 退出 |
-| 探针 → 主壳（stdout） | `QSCOPE=ready/tree/click/patch/log ...` 短通知，主壳收到后再去读对应 JSON |
-| `%TEMP%` JSON | `QSCOPE_tree_<会话>.json`（控件树）、`QSCOPE_click_<会话>.json`（选中节点）、`QSCOPE_patch_<会话>.json`（源码补丁），均为「先写临时文件再替换」的原子写 |
+| 探针 → 主壳（stdout） | `QSCOPE=ready/tree/click/patch/log session=<会话> ...` 短通知，主壳校验会话后再去读对应 JSON |
+| `%TEMP%` JSON | `QSCOPE_tree_<会话>.json`（控件树）、`QSCOPE_click_<会话>.json`（选中节点）、`QSCOPE_patch_<会话>.json`（源码补丁），均为「先写临时文件再替换」的原子写；不同实例不会互相清理文件 |
 
 ### 实时改 + 统一保存的设计思路
 
@@ -122,7 +122,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `MainWindow.xaml` | **主界面布局**：顶部会话栏（选工程 / Python / 启动 / 停止 / 重抓 / 拾取 / 保存 / 内部窗口开关 / 状态点）、左侧控件树（含搜索框）、右侧属性检查器、底部日志。 |
 | `MainWindow.xaml.cs` | **主界面逻辑**：渲染控件树（保留展开/选中、虚拟化下延迟恢复选中）、渲染属性面板并为各类属性生成编辑器（文本框、数字框、颜色块+取色器、加粗勾选、边距/间距/拉伸）、提交 `SET`、发 `PATCH_ALL`、渲染差异预览窗、工程/Python 探测、设置还原与保存。 |
 | `Models/UiNode.cs` | **数据模型**：`UiNode`（控件节点，含显示标题/图标等绑定字段）、`TreeSnapshot`、字体/布局/尺寸模型、`PatchEdit`（一条改动，含多行 `EndLine`）、`SourcePatch` 与多文件补丁 `MultiFilePatch`。 |
-| `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发命令、解析 stdout 通知、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
+| `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
 | `Services/AppSettings.cs` | **设置持久化**：记住上次工程目录、Python、窗口位置、是否显示内部窗口；存 `%APPDATA%\QScope\settings.json`，读写失败静默降级。 |
 | `Views/ColorPickerDialog.cs` | **取色弹窗**：深色风格，40 个预设色板 + R/G/B 滑杆 + 实时预览；小白点色块即可，无需懂颜色编码。 |
 | `Assets/QScope.png` / `QScope.ico` | 软件 Logo（根目录 `QScope.png` 生成）：ico 含 16/24/32/48/64/128/256 多尺寸，用于 exe、任务栏、标题栏及界面展示。 |
@@ -181,7 +181,8 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ## 五、已验证结果
 
-- 全部 **16 个 Python 测试 PASS**：注入、SET、富文本、自定义文本、多行替换、完整工作流、拉伸、几何回写、通用属性、图标路径、Pixmap 替换、SVG Pixmap、缩放、新属性、富文本回写、e2e 端到端。
+- 15 个 Python 回归脚本、注入 e2e 和 WPF 主壳构建已验证通过；测试脚本当前以独立进程运行，`pytest` 尚未接管这些顶层脚本。
+- 回写增加同文件冲突检测、多文件预校验与失败回滚；临时会话文件按随机会话隔离。
 - WPF 主壳构建 **0 警告 0 错误**。
 - RepoPulse（PyQt6 / 110+ 控件）注入零报错，树选中行为明亮玫红整行，改文本/颜色/布局实时生效，
   【保存修改到源码】可正确生成差异并落盘。
@@ -191,3 +192,4 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 右键菜单 / Tooltip 弹出瞬间的快照保留。
 - 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
+- 非 UTF-8 源码的编码识别与 pytest 测试入口。

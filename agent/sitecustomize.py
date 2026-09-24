@@ -14,6 +14,35 @@ def _boot() -> None:
         return
     try:
         import sys
+        import tempfile
+
+        # 目标程序启动的 Python 子进程会继承 QSCOPE_AGENT。每个会话只允许
+        # 第一个解释器取得探针，避免子进程抢写同一组 JSON/通知文件。
+        sid = os.environ.get("QSCOPE_SESSION", "")
+        if sid:
+            claim = os.path.join(tempfile.gettempdir(), f"QSCOPE_claim_{sid}")
+            try:
+                fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode("ascii"))
+                os.close(fd)
+            except FileExistsError:
+                # 固定 session 的手动冒烟测试可能留下旧 claim；只在持有者仍活着时跳过。
+                try:
+                    with open(claim, "r", encoding="ascii") as f:
+                        owner = int(f.read().strip())
+                    os.kill(owner, 0)
+                    return
+                except (OSError, ValueError):
+                    try:
+                        os.remove(claim)
+                    except OSError:
+                        return
+                    try:
+                        fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                        os.write(fd, str(os.getpid()).encode("ascii"))
+                        os.close(fd)
+                    except OSError:
+                        return
 
         agent_dir = os.path.dirname(os.path.abspath(__file__))
         if agent_dir not in sys.path:

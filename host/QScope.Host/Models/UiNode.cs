@@ -66,6 +66,8 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("scaledContents")] public bool? ScaledContents { get; set; }
     [JsonPropertyName("hasIcon")] public bool HasIcon { get; set; }
     [JsonPropertyName("iconSize")] public SizeInfo? IconSize { get; set; }
+    [JsonPropertyName("iconPath")] public string? IconPath { get; set; }
+    [JsonPropertyName("iconPathSource")] public string? IconPathSource { get; set; }
     [JsonPropertyName("isCustomPaint")] public bool IsCustomPaint { get; set; }
     [JsonPropertyName("svgStroke")] public string? SvgStroke { get; set; }
     [JsonPropertyName("svgStrokeWidth")] public string? SvgStrokeWidth { get; set; }
