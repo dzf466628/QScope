@@ -132,7 +132,7 @@ public partial class WebStudioWindow : Window
         // 恢复选中 / 拾取待定位（容器生成后）
         var restoreId = _selected?.Path;
         var pickId = _pendingPickPath;
-        Dispatcher.BeginInvoke(new Action(() =>
+        _ = Dispatcher.BeginInvoke(new Action(() =>
         {
             if (restoreId != null)
             {

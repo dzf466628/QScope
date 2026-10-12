@@ -75,10 +75,20 @@ public static class Program
     var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
     ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 
-    var dataDir = Path.Combine(Path.GetTempPath(), "qscope_websmoke_profile");
-    var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDir);
+    // 独立临时数据目录 + 禁用 GPU：冒烟环境（远程/虚拟会话）中 GPU 进程易崩溃
+    var dataDir = Path.Combine(Path.GetTempPath(), "qscope_websmoke_" + Guid.NewGuid().ToString("N"));
+    var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox" };
+    var env = await CoreWebView2Environment.CreateAsync(
+        userDataFolder: dataDir, options: options);
     await wv.EnsureCoreWebView2Async(env);
     var cv = wv.CoreWebView2;
+
+    string? crashInfo = null;
+    cv.ProcessFailed += (_, e) =>
+    {
+        crashInfo = $"{e.ProcessFailedKind}";
+        Console.WriteLine($"[websmoke] !! 浏览器进程崩溃：{crashInfo}");
+    };
 
     cv.SetVirtualHostNameToFolderMapping("qscope.app", root, CoreWebView2HostResourceAccessKind.Allow);
     await cv.AddScriptToExecuteOnDocumentCreatedAsync(probeJs);
@@ -118,7 +128,7 @@ public static class Program
     Check("DOM 枚举（probe.js enum）", hasTree);
     if (!hasTree)
     {
-        Console.WriteLine($"  诊断: wvDisposed={wv.IsDisposed} hasCore={wv.CoreWebView2 != null}");
+        Console.WriteLine($"  诊断: hasCore={wv.CoreWebView2 != null}");
         if (wv.CoreWebView2 != null)
         {
             try
