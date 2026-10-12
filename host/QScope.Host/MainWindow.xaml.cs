@@ -103,7 +103,17 @@ public partial class MainWindow : Window
         {
             Width = w; Height = h;
             if (_settings.WindowLeft is { } l && _settings.WindowTop is { } t)
-            { Left = l; Top = t; }
+            {
+                // 仅当保存的位置仍在虚拟屏幕内才恢复：外接显示器移除后旧坐标
+                // 可能落在屏幕外，导致窗口"打开但看不见"。至少标题栏区域
+                // （横向 100px、纵向 40px）要落在可见范围内。
+                bool onScreen =
+                    l + 100 > SystemParameters.VirtualScreenLeft &&
+                    l < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth &&
+                    t + 40 > SystemParameters.VirtualScreenTop &&
+                    t < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+                if (onScreen) { Left = l; Top = t; }
+            }
         }
 
         if (!string.IsNullOrEmpty(_settings.Workdir) && Directory.Exists(_settings.Workdir))
@@ -399,8 +409,10 @@ public partial class MainWindow : Window
         {
             var check = Process.Start(new ProcessStartInfo
             {
+                // ast.parse 只做语法检查：py_compile 会在目标工程 __pycache__ 里
+                // 落 .pyc，与「不改动目标工程文件」的承诺不符，这里改为纯内存解析。
                 FileName = _pythonExe,
-                Arguments = $"-m py_compile \"{entryPath}\"",
+                Arguments = $"-c \"import ast,sys; ast.parse(open(sys.argv[1],'rb').read(), sys.argv[1])\" \"{entryPath}\"",
                 WorkingDirectory = _workdir,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -428,10 +440,24 @@ public partial class MainWindow : Window
 
         AppendLog($"启动前清理完成：树/选中/临时文件已重置"
                   + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
-        _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath);
+        if (!_session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath))
+        {
+            // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动
+            SetBusy(false);
+        }
     }
 
-    private void BtnStop_Click(object sender, RoutedEventArgs e) { _session.Stop(); SetBusy(false); }
+    private async void BtnStop_Click(object sender, RoutedEventArgs e)
+    {
+        // Stop 内部最长等待约 4.5s（优雅退出 + 超时强杀），放后台线程执行，
+        // 避免 UI 线程在这段时间内完全冻结。
+        BtnStop.IsEnabled = false;
+        await System.Threading.Tasks.Task.Run(() => _session.Stop());
+        // 显式复位状态：即使进程在启动后秒退（Exited 事件与启动状态通知
+        // 存在竞态），用户点停止后也必定回到可重新启动的干净状态。
+        SetRunning(false);
+        SetBusy(false);
+    }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
@@ -462,9 +488,11 @@ public partial class MainWindow : Window
         try
         {
             Keyboard.ClearFocus();
-            // SET 命令在探针线程中顺序处理；留出一个短窗口，确保所有编辑值
-            // 已进入 _user_changes 后再生成补丁。
-            await Task.Delay(180);
+            // SET 命令由探针每 100ms 批量消化（一次 16 条），提交的编辑越多
+            // 需要的排空时间越长：按提交函数数量自适应延长等待，探针侧另有
+            // PATCH_ALL 排空积压命令的兜底，双保险避免尾部改动不进补丁。
+            int drainMs = Math.Min(1500, 200 + _propertyCommitters.Count * 40);
+            await Task.Delay(drainMs);
             AppendLog("正在收集所有改动并生成补丁…");
             // 先注册等待器，避免 PATCH_ALL 很快返回时错过失败日志。
             var patchResultTask = _session.WaitForLogAsync("PATCH_ALL:", 8000);
@@ -517,7 +545,8 @@ public partial class MainWindow : Window
         if (!running) BtnPick.IsChecked = false;
         DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
         TxtState.Text = running ? "已注入，正在探测" : "未连接";
-        if (running) SetBusy(false);
+        // 两个方向都解除忙碌：进程退出/启动失败时进度条不会卡在转动状态
+        SetBusy(false);
 
         // 已连接时状态点轻微呼吸脉冲；断开时停掉并复位
         if (running)
@@ -612,7 +641,9 @@ public partial class MainWindow : Window
                     _syncingFromProbe = true;
                     SelectNodeInView(again);
                     _syncingFromProbe = false;
-                    RenderProps(again);
+                    // 仅当节点数据真的变化过才重建属性面板：普通树刷新下
+                    // 面板保持原样，用户正在编辑的内容与滚动位置都不受影响。
+                    if (again.PropsDirty) RenderProps(again);
                 }
                 else _selected = null;
             }
@@ -625,7 +656,7 @@ public partial class MainWindow : Window
                     _syncingFromProbe = true;
                     SelectNodeInView(pn);
                     _syncingFromProbe = false;
-                    RenderProps(pn);
+                    if (pn.PropsDirty) RenderProps(pn);
                 }
             }
         }), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -719,7 +750,7 @@ public partial class MainWindow : Window
             || a.Internal != b.Internal
             || a.ChildCount != b.ChildCount
             || a.RichText != b.RichText
-            || a.Checked != b.Checked || a.Value != b.Value
+            || a.Checked != b.Checked || a.Value != b.Value || a.Masked != b.Masked
             || a.ToolTip != b.ToolTip || a.PlaceholderText != b.PlaceholderText
             || !SizeEqual(a.MinimumSize, b.MinimumSize) || !SizeEqual(a.MaximumSize, b.MaximumSize)
             || !SizeEqual(a.SizeHint, b.SizeHint)
@@ -758,6 +789,7 @@ public partial class MainWindow : Window
                 if (NodeDisplayChanged(newNode, oldNode))
                 {
                     CopyNodeData(newNode, oldNode);
+                    oldNode.PropsDirty = true; // 数据变化才允许下次树刷新重建属性面板
                     oldNode.RaiseDisplayChanged();
                 }
                 // 递归合并子节点（子节点可能独立变化）
@@ -800,6 +832,7 @@ public partial class MainWindow : Window
         dst.Enabled = src.Enabled;
         dst.Checked = src.Checked;
         dst.Value = src.Value;
+        dst.Masked = src.Masked;
         dst.ToolTip = src.ToolTip;
         dst.PlaceholderText = src.PlaceholderText;
         dst.MinimumSize = src.MinimumSize;
@@ -996,6 +1029,10 @@ public partial class MainWindow : Window
 
     private void RenderProps(UiNode n)
     {
+        n.PropsDirty = false;
+        // 重建会销毁所有子元素，滚动位置随之归零；先记下再在布局完成后恢复，
+        // 保证"树刷新只在数据变化时重建、重建也不跳顶"。
+        double savedOffset = PropsScroll.VerticalOffset;
         _rendering = true;
         try
         {
@@ -1004,6 +1041,13 @@ public partial class MainWindow : Window
         finally
         {
             _rendering = false;
+        }
+        if (savedOffset > 0.5)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                PropsScroll.ScrollToVerticalOffset(savedOffset);
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
     }
 
@@ -1041,7 +1085,12 @@ public partial class MainWindow : Window
         bool hasFont = n.Font != null;
         bool hasText = !string.IsNullOrEmpty(n.Name) || n.RichText != null;
         var textGroup = NewGroup("文字与字体（回车实时改）");
-        if (!string.IsNullOrWhiteSpace(n.RichText))
+        if (n.Masked == true)
+        {
+            // 密码/掩码输入框：探针不回传明文，也不提供编辑（编辑会把占位掩码写回控件）
+            AddRow(textGroup, "文本", "（密码输入框，内容已隐藏）");
+        }
+        else if (!string.IsNullOrWhiteSpace(n.RichText))
             AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
         else
             AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
@@ -1748,8 +1797,30 @@ public partial class MainWindow : Window
         grid.Children.Add(btnGrid);
 
         string _orig = tb.Text?.Trim() ?? "";
+        // 微调连点合并：每次 SET 都会让探针全量重抓树，连点会形成命令洪流；
+        // 120ms 防抖窗内只发最后一次值，本地显示与提交语义保持不变。
+        var stepTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(120),
+        };
+        string? pendingSet = null;
+        stepTimer.Tick += (_, _) =>
+        {
+            stepTimer.Stop();
+            var pv = pendingSet;
+            pendingSet = null;
+            if (pv != null) _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{pv}");
+        };
         void Commit()
         {
+            // 有待发的微调值时优先立即发出，保证"保存修改"不会漏掉最后一次点击
+            if (pendingSet != null)
+            {
+                var pv = pendingSet;
+                pendingSet = null;
+                stepTimer.Stop();
+                _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{pv}");
+            }
             if (_rendering) return;
             string v = tb.Text?.Trim() ?? "";
             if (string.IsNullOrEmpty(v) || v == _orig) return;
@@ -1771,8 +1842,10 @@ public partial class MainWindow : Window
             double next = Math.Clamp(cur + delta, min, max);
             string v = next == (int)next ? ((int)next).ToString() : next.ToString();
             tb.Text = v;
-            _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
             _orig = v;
+            pendingSet = v;
+            stepTimer.Stop();
+            stepTimer.Start();
         }
         btnUp.Click += (_, _) => Step(step);
         btnDown.Click += (_, _) => Step(-step);
@@ -2228,11 +2301,65 @@ public partial class MainWindow : Window
             TxtLog.Text = string.Join("\n", TxtLog.Text.Split('\n').TakeLast(400));
         }
         TxtLog.ScrollToEnd();
+        // 日志窗口打开时保持同步，让用户能实时看到完整日志
+        if (_logBox != null)
+        {
+            _logBox.AppendText(line);
+            _logBox.ScrollToEnd();
+        }
         // 同步显示最新一条到状态栏
         TxtStatusLog.Text = msg;
     }
 
+    // ---------------- 日志窗口 ----------------
+
+    private Window? _logWindow;
+    private TextBox? _logBox;
+
+    private void BtnLogs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_logWindow is { IsVisible: true })
+        {
+            _logWindow.Activate();
+            return;
+        }
+        _logBox = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            Text = TxtLog.Text,
+            FontFamily = new FontFamily("Cascadia Mono,Consolas"),
+            FontSize = 12,
+            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x18)),
+            Foreground = WhiteBrush,
+            BorderThickness = new Thickness(0),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            TextWrapping = TextWrapping.NoWrap,
+            Padding = new Thickness(8),
+        };
+        _logWindow = new Window
+        {
+            Title = "QScope 运行日志",
+            Width = 780,
+            Height = 430,
+            Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F)),
+            FontFamily = new FontFamily("Microsoft YaHei UI"),
+            Content = _logBox,
+        };
+        _logWindow.Closed += (_, _) => { _logWindow = null; _logBox = null; };
+        _logWindow.Show();
+        _logBox.ScrollToEnd();
+    }
+
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) { TxtLog.Clear(); TxtStatusLog.Text = ""; }
+
+    /// <summary>打开网页工程探测器（独立窗口，全部逻辑在 Web/ 目录，不影响 PyQt 模式）。</summary>
+    private void IconWeb_Click(object sender, RoutedEventArgs e)
+    {
+        new Web.WebStudioWindow { Owner = this }.Show();
+    }
 
     protected override void OnClosed(EventArgs e)
     {

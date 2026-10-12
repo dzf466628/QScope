@@ -61,14 +61,29 @@ def role_of(cls_name: str) -> str:
 
 def window_kind(w) -> str:
     """顶层窗口分类。"""
+    # Qt 的 tooltip 实际类是内部的 QTipLabel（QToolTip 本身不是 QWidget，
+    # inherits("QToolTip") 永远为 False），按类名识别。
+    cls_name = _safe(lambda: w.metaObject().className(), "") or ""
+    if "TipLabel" in cls_name:
+        return "tooltip"
+    # 手工用 ToolTip 窗口标志创建的提示窗（类名不是 QTipLabel）。
+    # ToolTip 是组合标志（Popup|Sheet），必须做子集判断：
+    # 普通 Window(0x1) 与 ToolTip(0xD) 按位与非零，直接用 & 会误判。
+    wt = _safe(lambda: w.windowType())
+    if wt is not None:
+        try:
+            from PyQt6.QtCore import Qt
+            tt = int(Qt.WindowType.ToolTip)
+            if (int(wt) & tt) == tt:
+                return "tooltip"
+        except Exception:
+            pass
     if _safe(lambda: w.inherits("QMainWindow")):
         return "main"
     if _safe(lambda: w.inherits("QMenu")):
         return "menu"
     if _safe(lambda: w.inherits("QDialog")):
         return "dialog"
-    if _safe(lambda: w.inherits("QToolTip")):
-        return "tooltip"
     return "window"
 
 
@@ -468,6 +483,15 @@ def set_custom_text(w, value: str) -> bool:
 
 
 def widget_text(w) -> str:
+    # 密码/掩码输入框：不回传明文（树界面与 %TEMP% JSON 都可能被旁观或留存）。
+    # 注意 PyQt6 枚举不支持 int() 直转，必须取 .value。
+    if hasattr(w, "echoMode"):
+        try:
+            em = getattr(w.echoMode(), "value", w.echoMode())
+            if int(em) != 0:  # QLineEdit.EchoMode.Normal == 0
+                return "••••"
+        except Exception:
+            pass
     text = ""
     if hasattr(w, "text"):
         try:
@@ -602,6 +626,16 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     if checked is not None:
         node["checked"] = bool(checked)
     node["enabled"] = bool(_safe(lambda: w.isEnabled(), True))
+
+    # 掩码输入框（密码等）：宿主据此禁用文本编辑，避免把占位掩码写回控件
+    if hasattr(w, "echoMode"):
+        em = _safe(lambda: getattr(w.echoMode(), "value", w.echoMode()))
+        if em is not None:
+            try:
+                if int(em) != 0:
+                    node["masked"] = True
+            except Exception:
+                pass
 
     # 数值控件当前值（QSpinBox/QDoubleSpinBox/QSlider/QScrollBar/QProgressBar/QDial 等）
     val = _safe(lambda: w.value())
@@ -865,10 +899,15 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
             n = walk(top, 0)
             if n is not None:
                 # Qt 内部顶层窗口（菜单内部容器/拖拽预览内部件等）：
-                # 无源码位置、无 objectName、无标题 —— 数据保留，标记为 internal
-                n["internal"] = not (
-                    n.get("srcPath") or n.get("objectName") or n.get("windowTitle")
-                )
+                # 无源码位置、无 objectName、无标题 —— 数据保留，标记为 internal。
+                # 用户自定义类的实例（__module__ 非 PyQt6）即使三无也保留可见，
+                # 避免用户自己创建的无名顶层窗口被误隐藏。
+                no_id = not (n.get("srcPath") or n.get("objectName") or n.get("windowTitle"))
+                try:
+                    user_cls = not type(top).__module__.startswith("PyQt6")
+                except Exception:
+                    user_cls = False
+                n["internal"] = no_id and not user_cls
                 windows.append(n)
 
     # 窗口排序：主窗口在前，其次对话框，其余按标题

@@ -18,10 +18,12 @@
 """
 from __future__ import annotations
 
+import atexit
 import json
 import os
 from PyQt6 import sip
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -149,6 +151,8 @@ class ProbeRuntime:
         self._last_sig = ""
         self._cmds: "queue.Queue[str]" = queue.Queue()
         self._quitting = False
+        # PATCH_ALL 防活锁计数：连续挪到队尾超过该次数就直接生成补丁
+        self._patch_defer = 0
         # 可见薄元素（宽/高 <=3px）缓存，随 dump 刷新；拾取热路径不再每次全树遍历
         self._thin_cache: list = []
         import weakref
@@ -214,7 +218,7 @@ class ProbeRuntime:
         self._filter = Filter()
         self.app.installEventFilter(self._filter)
 
-        # 500ms 防抖 dump；2s 窗口签名对账
+        # 1000ms 防抖 dump；2s 窗口签名对账
         self._dump_timer = QTimer()
         self._dump_timer.setInterval(1000)
         self._dump_timer.timeout.connect(self._tick)
@@ -237,10 +241,11 @@ class ProbeRuntime:
         threading.Thread(target=self._stdin_loop, daemon=True).start()
 
         def _on_quit():
+            # 只做探针自身的收尾，绝不 os._exit：探针的 aboutToQuit 处理器
+            # 连接得最早，若在这里强杀进程，目标程序自己的清理逻辑
+            # （closeEvent / aboutToQuit 保存、atexit）会全部被跳过。
+            # 守护线程（stdin 读取）由解释器关闭流程硬停，不会阻塞退出。
             self._quitting = True
-            # 注意：不要在这里 close(stdin)——stdin 守护线程正阻塞在 readline() 上，
-            # Windows 下关闭被其他线程读取的管道会死锁，导致 os._exit 永远执行不到。
-            # os._exit(0) 会直接终止整个进程（含所有守护线程），无需手动关 stdin。
             for t_name in ("_dump_timer", "_reconcile_timer", "_cmd_timer"):
                 t = getattr(self, t_name, None)
                 if t is not None:
@@ -248,13 +253,40 @@ class ProbeRuntime:
                         t.stop()
                     except Exception:
                         pass
-            # 立即退出，跳过 Python 解释器清理（守护线程可能还在 IO 上阻塞）
-            try:
-                os._exit(0)
-            except Exception:
-                pass
 
         self.app.aboutToQuit.connect(_on_quit)
+
+        # 解释器关闭的最后一步硬退出：atexit 按 LIFO 执行，本回调注册最早、
+        # 一定最后运行——此时目标程序的 aboutToQuit / 用户 atexit / 非守护线程
+        # join 都已完成。跳过 Py_Finalize 的析构阶段：阻塞在原生 IO 上的 stdin
+        # 守护线程与 sip 包装对象在该阶段析构会触发访问冲突（0xC0000005）。
+        # 退出码语义保持：main() 未捕获异常崩溃时按非零退出（经 excepthook 标记），
+        # 避免宿主把崩溃误判为正常退出。
+        state = {"crashed": False}
+        try:
+            orig_hook = sys.excepthook
+
+            def _crash_mark(t, v, tb):
+                state["crashed"] = True
+                orig_hook(t, v, tb)
+
+            sys.excepthook = _crash_mark  # type: ignore[assignment]
+        except Exception:
+            pass
+
+        def _final_exit():
+            # 顺手清理本会话的注入 claim 文件，避免 %TEMP% 逐渐堆积
+            try:
+                sid = os.environ.get("QSCOPE_SESSION", "")
+                if sid:
+                    claim = os.path.join(tempfile.gettempdir(), f"QSCOPE_claim_{sid}")
+                    if os.path.exists(claim):
+                        os.remove(claim)
+            except OSError:
+                pass
+            os._exit(1 if state["crashed"] else 0)
+
+        atexit.register(_final_exit)
 
         print(f"QSCOPE=ready pid={os.getpid()} session={self.sid}", flush=True)
 
@@ -277,7 +309,7 @@ class ProbeRuntime:
                 if getattr(t, "_QSCOPE_overlay", False):
                     continue
                 try:
-                    parts.append(f"{id(t):x}:{int(t.isVisible())}:{len(t.findChildren(QWidget))}")
+                    parts.append(f"{id(t):x}:{int(t.isVisible())}:{len(t.findChildren(QWidget))}:{t.windowTitle()}")
                 except RuntimeError:
                     continue
             sig = "|".join(parts)
@@ -317,6 +349,8 @@ class ProbeRuntime:
             }
             _atomic_write(self.tree_file, json.dumps(payload, ensure_ascii=False))
             self._notify("tree", f"ver={self.tree_ver} windows={len(data['windows'])} count={data['count']}")
+            # 全量重抓已包含最新状态，清掉脏标记避免 _tick 在 1 秒后再重复 dump 一次
+            self._dirty = False
         except Exception as e:
             self.log(f"dump error: {e!r}")
 
@@ -596,7 +630,8 @@ class ProbeRuntime:
                 if patch["edits"]:
                     fp = os.path.abspath(src[0])
                     if fp not in all_files:
-                        all_files[fp] = {"file": fp, "edits": [], "lines": patch["_lines"]}
+                        all_files[fp] = {"file": fp, "edits": [], "lines": patch["_lines"],
+                                         "encoding": patch.get("_encoding")}
                     all_files[fp]["edits"].extend(patch["edits"])
                     total_edits += len(patch["edits"])
                 all_file_copies.extend(patch.get("file_copies", []))
@@ -643,7 +678,12 @@ class ProbeRuntime:
             payload["conflicts"] = conflicts
         total_edits = sum(len(fp["edits"]) for fp in all_files.values())
         self._pending_patch = payload
-        _atomic_write(self.patch_file, json.dumps(payload, ensure_ascii=False))
+        # 发给宿主的 JSON 裁剪掉内部字段（lines 是整文件行数组、encoding 仅供写回），
+        # 否则大文件场景补丁文件会携带数倍体积的无用内容。
+        wire = dict(payload)
+        wire["multiFiles"] = [{"file": fp["file"], "edits": fp["edits"]}
+                              for fp in all_files.values()]
+        _atomic_write(self.patch_file, json.dumps(wire, ensure_ascii=False))
         self.log(f"PATCH_ALL: {total_edits} edits across {len(all_files)} files")
         self._notify("patch", "id=all")
 
@@ -660,7 +700,8 @@ class ProbeRuntime:
         mf = self._pending_patch.get("multiFiles")
         if mf:
             copies = self._pending_patch.get("file_copies", [])
-            patches = [{"file": fp["file"], "edits": fp["edits"], "_lines": fp.get("lines", [])} for fp in mf]
+            patches = [{"file": fp["file"], "edits": fp["edits"], "_lines": fp.get("lines", []),
+                        "_encoding": fp.get("encoding")} for fp in mf]
             for patch in patches:
                 ok, msg = source_patch.validate_patch(patch)
                 if not ok:
@@ -965,6 +1006,10 @@ class ProbeRuntime:
         if lay is None:
             raise ValueError("控件不在布局中")
         if prop == "stretch":
+            from PyQt6.QtWidgets import QBoxLayout
+            if not isinstance(lay, QBoxLayout):
+                # QGridLayout 等没有控件级 setStretch，给出明确错误而不是让异常泛化
+                raise ValueError(f"{type(lay).__name__} 不支持控件级拉伸（仅箱式布局），请改行/列拉伸")
             lay.setStretch(idx, max(0, int(float(value))))
             return
         m = lay.contentsMargins()
@@ -1068,6 +1113,9 @@ class ProbeRuntime:
                 css = "; ".join(parts) + ";"
                 if sm:
                     return tag[:sm.start()] + f" style='{css}'" + tag[sm.end():]
+                if tag.rstrip().endswith("/>"):
+                    # 自闭合标签（如 <br/>）：补进属性后保持自闭合形式
+                    return tag.rstrip()[:-2] + f" style='{css}'/>"
                 return tag[:-1] + f" style='{css}'>"
             # The first opening element is the common style container for QLabel HTML.
             updated = re.sub(r"<(?!(?:/|!))[A-Za-z][^>]*>", update_tag, old, count=1)
@@ -1198,6 +1246,14 @@ class ProbeRuntime:
                 elif line.startswith("PATCH:"):
                     self.handle_patch(line[6:].strip())
                 elif line == "PATCH_ALL":
+                    # 宿主提交完属性面板的编辑就立即发 PATCH_ALL；若命令队列里
+                    # 还有积压的 SET/SETSEG 未消化，把 PATCH_ALL 挪到队尾，
+                    # 保证尾部的属性改动也进入补丁（超过次数则直接生成，防活锁）。
+                    if self._patch_defer < 20 and not self._cmds.empty():
+                        self._patch_defer += 1
+                        self._cmds.put(line)
+                        continue
+                    self._patch_defer = 0
                     self.handle_patch_all()
                 elif line == "APPLY":
                     self.handle_apply_patch()
@@ -1205,13 +1261,38 @@ class ProbeRuntime:
                     self.clear_highlights()
                 elif line == "QUIT":
                     self.log("quit requested")
-                    # 直接 os._exit，不经过 app.quit()：app.quit() 会同步触发 aboutToQuit，
-                    # 若 aboutToQuit 处理器中有阻塞操作会导致这里的 finally 不可达。
-                    os._exit(0)
+                    self.request_quit()
                 else:
                     self.log(f"unknown cmd: {line}")
             except Exception as e:
                 self.log(f"cmd '{line}' error: {e!r}")
+
+    def request_quit(self) -> None:
+        """优雅退出：走 Qt 正常关闭流程，保留目标程序的清理逻辑。
+
+        app.quit() 让事件循环退出后，aboutToQuit（含目标程序自己的处理器）、
+        atexit、main() 的收尾代码都会正常执行，进程自然结束。
+        兜底：若用户代码在退出链路中挂死（2.5s 内未退出），由守护定时器
+        强制结束进程，保证宿主的【停止】按钮始终有效。
+        """
+        if self._quitting:
+            # 二次请求（如宿主 Stop 超时后再次发 QUIT）视为用户已挂死，直接强杀
+            os._exit(0)
+        self._quitting = True
+        for t_name in ("_dump_timer", "_reconcile_timer", "_cmd_timer"):
+            t = getattr(self, t_name, None)
+            if t is not None:
+                try:
+                    t.stop()
+                except Exception:
+                    pass
+        guard = threading.Timer(2.5, lambda: os._exit(0))
+        guard.daemon = True  # 正常退出时随进程消失，不阻塞解释器关闭
+        guard.start()
+        try:
+            self.app.quit()
+        except Exception:
+            os._exit(0)
 
     def log(self, msg: str) -> None:
         msg = str(msg).replace("\n", " ")[:300]

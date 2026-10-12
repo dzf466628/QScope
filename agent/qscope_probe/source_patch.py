@@ -35,13 +35,52 @@ def _widget_path(target: ast.AST) -> str | None:
     return None
 
 
+def _decode_source(raw: bytes) -> tuple[str, str]:
+    """按 BOM -> utf-8 -> gb18030 -> latin-1 顺序解码，返回 (文本, 编码名)。
+
+    只有文件真正带 UTF-8 BOM 时才报告 utf-8-sig（写回时由编码器补回 BOM）；
+    无 BOM 的文件报告 utf-8，写回不会凭空加 BOM。gb18030 覆盖 GBK/GB2312/
+    GB18030 的中文工程；latin-1 永不失败，保证异常文件也能走完流程。
+    """
+    if raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            return raw.decode("utf-8-sig"), "utf-8-sig"
+        except UnicodeDecodeError:
+            pass
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1"), "latin-1"
+
+
 def _read_lines(path: str) -> tuple[list[str], str]:
     with open(path, "rb") as f:
         raw = f.read()
-    # Python UTF-8 BOM 文件可被 AST 正常解析，写回时保留 BOM。
-    raw = raw.decode("utf-8-sig")
-    nl = "\r\n" if "\r\n" in raw else "\n"
-    return raw.split(nl), nl
+    text, _enc = _decode_source(raw)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    return text.split(nl), nl
+
+
+def _read_lines_with_enc(path: str) -> tuple[list[str], str, str]:
+    """同 _read_lines，同时返回检测到的编码（写回时必须保持一致）。"""
+    with open(path, "rb") as f:
+        raw = f.read()
+    text, enc = _decode_source(raw)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    return text.split(nl), nl, enc
+
+
+def _read_lines_for(path: str, encoding: str | None) -> tuple[list[str], str]:
+    """按已知编码读取；encoding 为 None 时自动检测。"""
+    if not encoding:
+        return _read_lines(path)
+    with open(path, "rb") as f:
+        raw = f.read()
+    text = raw.decode(encoding)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    return text.split(nl), nl
 
 
 def _has_utf8_bom(path: str) -> bool:
@@ -60,7 +99,7 @@ def _span_replace(line: str, col0: int, col1: int, repl: str) -> str:
 
 def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -> dict[str, Any]:
     """根据运行时当前值，生成源码补丁。"""
-    lines, nl = _read_lines(src_file)
+    lines, nl, encoding = _read_lines_with_enc(src_file)
     original = list(lines)
     tree = ast.parse(nl.join(lines), filename=src_file)
 
@@ -138,12 +177,15 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         return isinstance(node, ast.Constant) and isinstance(node.value, str) \
             and not node.value.startswith((":", "="))
 
-    # 2) text（文本或富文本内联样式被改过）
+    # 2) text（文本/富文本内联样式/清除格式后的纯文本被改过）
+    #    plainText（清除富文本格式）运行时已把控件改成纯文本，语义上等同文本改动，
+    #    必须一并回写，否则"清除格式"的改动会静默丢失。
     text_done = False
     text_noted = False
     rich_style_changed = bool(current.get("richText")) and any(
         p in uc for p in ("fg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily"))
-    if ("text" in uc or rich_style_changed or rich_segment_changed) and creation is not None:
+    text_target = "text" in uc or "plainText" in uc or rich_style_changed or rich_segment_changed
+    if text_target and creation is not None:
         for arg in creation.args:
             if is_user_text_const(arg):
                 result = patch_str(arg, "文本")
@@ -161,7 +203,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                             break
                     except Exception:
                         continue
-    if not text_done and ("text" in uc or rich_style_changed or rich_segment_changed):
+    if not text_done and text_target:
         skipped.append("文本：构造处与 setText 均未找到可替换的字符串字面量")
 
     # 3) 几何（仅当 x/y/w/h 被改过）
@@ -225,6 +267,27 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             ex.append(f"text-decoration: {' '.join(td_parts) if td_parts else 'none'};")
         return ex
 
+    def css_decl_already_in(ss_text: str, item: str) -> bool:
+        """setStyleSheet 原文本里是否已有同 key:value 的 CSS 声明。
+
+        用于把「改成又改回原值」的样式项过滤掉，避免生成重复声明的噪声补丁。
+        比较忽略大小写与空格；f-string 中的动态值（如 {s}px）无法静态比较，
+        不命中时保守生成编辑。
+        """
+        import re as _re
+        m = _re.match(r"\s*([A-Za-z-]+)\s*:\s*(.+?)\s*;?\s*$", item)
+        if not m:
+            return False
+        key = m.group(1).lower()
+        val = m.group(2).strip().lower()
+        for part in ss_text.split(";"):
+            if ":" not in part:
+                continue
+            k, v = part.split(":", 1)
+            if k.strip().lower() == key and v.strip().lower() == val:
+                return True
+        return False
+
     if any(p in uc for p in style_props) and widget_path:
         found_ss = False
         last_ss_line = None  # 记录该控件最后一个 setStyleSheet 的行号（含无法直接修改的）
@@ -253,8 +316,13 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 skipped.append("样式：setStyleSheet 的字符串参数跨多行，暂不自动回写（可手动编辑）")
                 found_ss = True
                 continue
-            css_extra = " ".join(build_css_extra())
             if is_str:
+                # 过滤掉与源码声明等值的项（改回原值时不产生重复声明噪声）
+                css_items = [it for it in build_css_extra() if not css_decl_already_in(arg.value, it)]
+                if not css_items:
+                    found_ss = True
+                    continue
+                css_extra = " ".join(css_items)
                 if "{" in arg.value:
                     new_css = arg.value.rstrip() + f"\n{widget_selector} {{ {css_extra} }}"
                 else:
@@ -262,16 +330,42 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
                               repr(new_css), "颜色/字号"))
             else:
-                # f-string：读取原始文本，在闭合引号前追加 CSS，保留变量引用
-                old_text = original[arg.lineno - 1][arg.col_offset:arg.end_col_offset]
+                # f-string：读取原始文本，在闭合引号前追加 CSS，保留变量引用。
+                # 注意 col_offset/end_col_offset 是 UTF-8 字节偏移，必须按字节
+                # 切片（与 _span_replace 一致）；直接按字符切片在含中文的行上
+                # 会错位，导致写回损坏的代码。
+                raw_line = original[arg.lineno - 1].encode("utf-8")
+                old_text = raw_line[arg.col_offset:arg.end_col_offset].decode("utf-8")
+                css_items = [it for it in build_css_extra() if not css_decl_already_in(old_text, it)]
+                if not css_items:
+                    found_ss = True
+                    continue
+                css_extra = " ".join(css_items)
                 content = old_text[:-1]  # 去掉闭合引号
                 sep = " " if content.rstrip().endswith(";") else "; "
+                # ---- 新追加内容必须对 f-string 语法安全（只转义新内容，不动原文）----
+                # 1) 反斜杠翻倍：保持 Python 字符串求值后逐字符等于目标 CSS 文本；
+                # 2) 大括号成对转义（{{ -> {）：防止样式值被当作 f-string 表达式求值；
+                # 3) 与定界引号相同的引号做反斜杠转义（字面量部分合法），
+                #    防止样式值里的引号提前闭合整段字符串。
+                delim = ""
+                qpos = -1
+                for ch in ('"', "'"):
+                    p = old_text.find(ch)
+                    if p >= 0 and (qpos < 0 or p < qpos):
+                        qpos = p
+                if qpos >= 0:
+                    delim = old_text[qpos]
+                triple = bool(delim) and old_text[qpos:qpos + 3] == delim * 3
+                safe_extra = css_extra.replace("\\", "\\\\")
+                safe_extra = safe_extra.replace("{", "{{").replace("}", "}}")
+                if delim and not triple:
+                    safe_extra = safe_extra.replace(delim, "\\" + delim)
                 if "{" in old_text:
-                    # f-string 中的花括号需要成对转义，避免新增规则变成表达式。
-                    rule = f"{widget_selector} {{{{ {css_extra} }}}}"
+                    rule = f"{widget_selector} {{{{ {safe_extra} }}}}"
                     new_text = content + sep + rule + old_text[-1]
                 else:
-                    new_text = content + sep + css_extra + old_text[-1]
+                    new_text = content + sep + safe_extra + old_text[-1]
                 spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
                               new_text, "颜色/字号"))
             found_ss = True
@@ -405,11 +499,31 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     # 5.6) SVG 描边颜色/宽度回写
     if ("svgStroke" in uc or "svgStrokeWidth" in uc) and widget_path:
         import re as _re
-        # 找创建语句或 setText 调用里的 SVG 字符串常量
-        svg_nodes = []
+        # 归属优先：先找该控件 setText(...) 与创建调用参数里的 SVG 字符串，
+        # 避免文件中有多个 SVG 时改错别的控件；都找不到才回退到全文件首个。
+        svg_nodes: list[ast.Constant] = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "<svg" in node.value:
-                svg_nodes.append(node)
+            if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                continue
+            c6 = node.value
+            if not (isinstance(c6.func, ast.Attribute) and c6.func.attr == "setText" and c6.args):
+                continue
+            try:
+                if ast.unparse(c6.func.value) != widget_path:
+                    continue
+            except Exception:
+                continue
+            for sub in ast.walk(c6):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and "<svg" in sub.value:
+                    svg_nodes.append(sub)
+        if not svg_nodes and creation is not None:
+            for sub in ast.walk(creation):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and "<svg" in sub.value:
+                    svg_nodes.append(sub)
+        if not svg_nodes:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and "<svg" in node.value:
+                    svg_nodes.append(node)
         if svg_nodes:
             # 取第一个 SVG 字符串（通常是创建时传入的）
             sn = svg_nodes[0]
@@ -835,6 +949,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         "skipped": skipped,
         "file_copies": file_copies,
         "_lines": lines,
+        "_encoding": encoding,
     }
 
 
@@ -842,7 +957,7 @@ def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
     """只在内存中校验补丁，供多文件事务写入前做全量检查。"""
     path = patch["file"]
     try:
-        lines, nl = _read_lines(path)
+        lines, nl = _read_lines_for(path, patch.get("_encoding"))
     except OSError as e:
         return False, f"读取源码失败：{e}"
     sorted_edits = sorted(
@@ -865,10 +980,11 @@ def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
 
 
 def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[bool, str]:
-    """写回文件。写前重新读盘，校验 old 行未被外部改动。"""
+    """写回文件。写前重新读盘，校验 old 行未被外部改动；编码与原文件保持一致。"""
     path = patch["file"]
+    encoding = patch.get("_encoding")
     try:
-        lines, nl = _read_lines(path)
+        lines, nl = _read_lines_for(path, encoding)
     except OSError as e:
         return False, f"读取源码失败：{e}"
 
@@ -914,30 +1030,36 @@ def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[boo
         # 替换：单行直接换；多行把 [idx..end_idx] 换成 new（可能含换行）
         lines[idx:end_idx + 1] = new_lines
 
+    # 先复制图片（图片替换：新图复制到原目录），再写源码——
+    # 复制失败时源码保持原样，避免出现「源码已改、图片没到位」的中间状态。
+    copied = 0
+    if perform_copies:
+        import shutil
+        for fc in patch.get("file_copies", []):
+            try:
+                src_file = fc["from"]
+                dst_file = fc["to"]
+                if not os.path.isfile(src_file):
+                    return False, f"图片不存在，源码未写入：{src_file}"
+                os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+                copied += 1
+            except Exception as e:
+                return False, f"复制图片失败（源码未写入）：{e}"
+
+    # 写回时保持原文件编码：utf-8-sig 的 BOM 由编码器自动补回；
+    # 未知编码（旧补丁）按 utf-8 并保留原有 BOM，行为与历史版本一致。
     tmp = path + ".qscope_tmp"
-    encoded = nl.join(lines).encode("utf-8")
-    if _has_utf8_bom(path):
-        encoded = b"\xef\xbb\xbf" + encoded
+    enc = encoding or "utf-8"
+    if enc == "utf-8-sig":
+        encoded = nl.join(lines).encode("utf-8-sig")
+    else:
+        encoded = nl.join(lines).encode(enc, errors="replace")
+        if enc == "utf-8" and _has_utf8_bom(path):
+            encoded = b"\xef\xbb\xbf" + encoded
     with open(tmp, "wb") as f:
         f.write(encoded)
     os.replace(tmp, path)
-
-    # 执行文件复制（图片替换：新图复制到原目录）
-    copied = 0
-    if not perform_copies:
-        return True, f"已写入 {len(patch['edits'])} 处改动 -> {path}"
-
-    for fc in patch.get("file_copies", []):
-        try:
-            src_file = fc["from"]
-            dst_file = fc["to"]
-            if os.path.isfile(src_file):
-                os.makedirs(os.path.dirname(dst_file), exist_ok=True)
-                import shutil
-                shutil.copy2(src_file, dst_file)
-                copied += 1
-        except Exception as e:
-            return False, f"写入源码成功，但复制图片失败：{e}"
 
     msg = f"已写入 {len(patch['edits'])} 处改动 -> {path}"
     if copied:

@@ -1,0 +1,90 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+using System.Windows;
+
+namespace QScope.Host.Web;
+
+/// <summary>
+/// 网页 DOM 节点模型（与 inject/probe.js 的枚举输出对齐）。
+/// 独立于 PyQt 模式的 UiNode：语义围绕标签/CSS 而非 Qt 属性。
+/// 字段名与 probe.js 输出的短键一一对应。
+/// </summary>
+public class WebNode : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>空字符串通知会让 WPF 刷新该节点全部绑定（增量合并后调用）。</summary>
+    public void RaiseChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+
+    [JsonPropertyName("p")] public string Path { get; set; } = "";       // CSS 路径（元素身份）
+    [JsonPropertyName("t")] public string Tag { get; set; } = "";        // 标签名（DIV/H1/...）
+    [JsonPropertyName("id")] public string IdAttr { get; set; } = "";    // 元素 id 属性
+    [JsonPropertyName("c")] public string ClassAttr { get; set; } = "";  // 元素 class 属性
+    [JsonPropertyName("x")] public string Text { get; set; } = "";       // 直接文本内容（截断）
+    [JsonPropertyName("r")] public List<int> Rect { get; set; } = new() { 0, 0, 0, 0 }; // x,y,w,h
+    [JsonPropertyName("v")] public bool Visible { get; set; }
+    [JsonPropertyName("s")] public WebStyleInfo Style { get; set; } = new();
+    [JsonPropertyName("k")] public List<WebNode> Children { get; set; } = new();
+
+    // ---- UI 绑定用（不参与 JSON） ----
+    [JsonIgnore] public ObservableCollection<WebNode> Kids { get; set; } = new();
+    [JsonIgnore] public WebNode? Parent { get; set; }
+    [JsonIgnore] public bool IsExpanded { get; set; }
+    [JsonIgnore] public Visibility UIVisible { get; set; } = Visibility.Visible;
+    [JsonIgnore] public double Dimmed => Visible ? 1.0 : 0.45;
+
+    /// <summary>显示数据自上次构建属性面板后是否变化（树刷新时避免无谓重建面板）。</summary>
+    [JsonIgnore] public bool PropsDirty { get; set; } = true;
+
+    public string RectText => Rect is { Count: 4 } r ? $"{r[0]},{r[1]} · {r[2]}×{r[3]}" : "";
+
+    public string DisplayTitle
+    {
+        get
+        {
+            string label = !string.IsNullOrEmpty(IdAttr) ? "#" + IdAttr
+                : !string.IsNullOrEmpty(ClassAttr) ? "." + ClassAttr.Split(' ')[0]
+                : !string.IsNullOrEmpty(Text) ? Text : "";
+            string display = string.IsNullOrEmpty(label) ? Tag : $"{Tag}  {label}";
+            if (display.Length > 70) display = display[..70] + "…";
+            return display;
+        }
+    }
+
+    public string StatusGlyph
+    {
+        get
+        {
+            if (!Visible) return "隐藏";
+            return "";
+        }
+    }
+}
+
+public class WebStyleInfo
+{
+    [JsonPropertyName("color")] public string Color { get; set; } = "";
+    [JsonPropertyName("bg")] public string Background { get; set; } = "";
+    [JsonPropertyName("fs")] public double FontSize { get; set; }
+    [JsonPropertyName("ff")] public string FontFamily { get; set; } = "";
+    [JsonPropertyName("b")] public bool Bold { get; set; }
+    [JsonPropertyName("i")] public bool Italic { get; set; }
+}
+
+/// <summary>整页枚举快照（probe.js enum() 的返回）。</summary>
+public class WebDomSnapshot
+{
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("count")] public int Count { get; set; }
+    [JsonPropertyName("tree")] public WebNode? Tree { get; set; }
+}
+
+/// <summary>probe.js 推送的小事件（拾取/状态/日志）。</summary>
+public class WebEvent
+{
+    [JsonPropertyName("t")] public string Type { get; set; } = "";
+    [JsonPropertyName("p")] public string? Path { get; set; }
+    [JsonPropertyName("on")] public bool? On { get; set; }
+    [JsonPropertyName("m")] public string? Message { get; set; }
+}

@@ -33,6 +33,19 @@ def _ptr(obj):
         return id(obj)
 
 
+# id()/指针 -> 路径映射的容量上限：QPixmap/QIcon 是值类型，没有可用的弱引用，
+# 无法用 WeakKeyDictionary 自动清理；映射只做容量裁剪，防止长跑应用无限增长。
+_MAP_CAP = 8192
+
+
+def _remember(d: dict, key, value) -> None:
+    """写入键值并在超限时裁掉最早写入的条目（dict 保持插入序）。"""
+    d[key] = value
+    if len(d) > _MAP_CAP:
+        for k in list(d.keys())[:len(d) - _MAP_CAP + 256]:
+            d.pop(k, None)
+
+
 def install() -> None:
     try:
         from PyQt6.QtWidgets import QApplication, QWidget
@@ -62,20 +75,25 @@ def install() -> None:
     widget_icon_paths: dict[int, str] = {}
 
     def user_frame() -> tuple[str | None, int | None]:
-        frames = traceback.extract_stack()
-        for fr in reversed(frames):
-            fn = os.path.normcase(os.path.abspath(fr.filename))
+        # 语义等价于 traceback.extract_stack + reversed：从最内层帧往外找
+        # 第一个落在用户工程内的调用点。每个控件创建都会走到这里，
+        # 逐帧回溯比构建完整 StackSummary 快一个数量级，大 UI 启动不再卡顿。
+        fr = sys._getframe(2)  # 0=user_frame 1=patched_widget_init 2=其调用者
+        while fr is not None:
+            fn = os.path.normcase(os.path.abspath(fr.f_code.co_filename))
             try:
                 if os.path.commonpath([fn, agent_dir]) == agent_dir:
+                    fr = fr.f_back
                     continue  # 探针自己创建的
             except ValueError:
                 pass
             for wd in workdirs:
                 try:
                     if os.path.commonpath([fn, wd]) == wd:
-                        return fr.filename, int(fr.lineno)
+                        return fr.f_code.co_filename, int(fr.f_lineno)
                 except ValueError:
                     continue
+            fr = fr.f_back
         return None, None
 
     orig_widget_init = QWidget.__init__
@@ -101,8 +119,8 @@ def install() -> None:
             try:
                 if args and isinstance(args[0], str):
                     # 从文件加载
-                    pixmap_paths_direct[_ptr(self)] = args[0]
-                    pixmap_paths_direct[id(self)] = args[0]
+                    _remember(pixmap_paths_direct, _ptr(self), args[0])
+                    _remember(pixmap_paths_direct, id(self), args[0])
                     try:
                         self._qscope_path = args[0]
                     except Exception:
@@ -116,8 +134,8 @@ def install() -> None:
                          or pixmap_paths_from_icon.get(id(src))
                          or getattr(src, "_qscope_path", None))
                     if p:
-                        pixmap_paths_direct[_ptr(self)] = p
-                        pixmap_paths_direct[id(self)] = p
+                        _remember(pixmap_paths_direct, _ptr(self), p)
+                        _remember(pixmap_paths_direct, id(self), p)
                         try:
                             self._qscope_path = p
                         except Exception:
@@ -135,8 +153,8 @@ def install() -> None:
             orig_icon_init(self, *args, **kwargs)
             try:
                 if args and isinstance(args[0], str):
-                    icon_paths[_ptr(self)] = args[0]
-                    icon_paths[id(self)] = args[0]
+                    _remember(icon_paths, _ptr(self), args[0])
+                    _remember(icon_paths, id(self), args[0])
                     # 烧到 Python 属性上（值类型拷贝后可能丢，但 setPixmap 调用瞬间还在）
                     try:
                         self._qscope_path = args[0]
@@ -159,8 +177,8 @@ def install() -> None:
                 if not p:
                     p = getattr(self, "_qscope_path", None)
                 if p and pm is not None and not pm.isNull():
-                    pixmap_paths_from_icon[_ptr(pm)] = p
-                    pixmap_paths_from_icon[id(pm)] = p
+                    _remember(pixmap_paths_from_icon, _ptr(pm), p)
+                    _remember(pixmap_paths_from_icon, id(pm), p)
                     try:
                         pm._qscope_path = p
                     except Exception:
@@ -183,8 +201,8 @@ def install() -> None:
                          or pixmap_paths_from_icon.get(id(source))
                          or getattr(source, "_qscope_path", None))
                     if p:
-                        pixmap_paths_direct[_ptr(result)] = p
-                        pixmap_paths_direct[id(result)] = p
+                        _remember(pixmap_paths_direct, _ptr(result), p)
+                        _remember(pixmap_paths_direct, id(result), p)
                         try:
                             result._qscope_path = p
                         except Exception:
@@ -223,11 +241,11 @@ def install() -> None:
                              or pixmap_paths_from_icon.get(id(pm))
                              or getattr(pm, "_qscope_path", None))
                         if p:
-                            widget_pixmap_paths[_ptr(self)] = p
-                            widget_pixmap_paths[id(self)] = p
+                            _remember(widget_pixmap_paths, _ptr(self), p)
+                            _remember(widget_pixmap_paths, id(self), p)
                             src = "from_icon" if any(p == pixmap_paths_from_icon.get(k) for k in (_ptr(pm), id(pm))) else "direct"
-                            widget_pixmap_source[_ptr(self)] = src
-                            widget_pixmap_source[id(self)] = src
+                            _remember(widget_pixmap_source, _ptr(self), src)
+                            _remember(widget_pixmap_source, id(self), src)
                 except Exception:
                     pass
 
@@ -250,8 +268,8 @@ def install() -> None:
                              or icon_paths.get(id(icon))
                              or getattr(icon, "_qscope_path", None))
                         if p:
-                            widget_icon_paths[_ptr(self)] = p
-                            widget_icon_paths[id(self)] = p
+                            _remember(widget_icon_paths, _ptr(self), p)
+                            _remember(widget_icon_paths, id(self), p)
                 except Exception:
                     pass
 

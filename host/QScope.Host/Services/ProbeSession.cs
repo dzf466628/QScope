@@ -21,8 +21,30 @@ public class ProbeSession
     private TreeSnapshot? _pendingTree;
     private bool _treePending;
 
-    public bool IsRunning => _proc is { HasExited: false };
-    public int? TargetPid => _proc is { HasExited: false } ? _proc.Id : null;
+    /// <summary>
+    /// 当前存活的进程；未启动、已退出、或 Start 失败留下的无效对象时返回 null。
+    /// 直接访问未成功启动的 Process.HasExited 会抛 InvalidOperationException，
+    /// 因此所有状态判断都必须经由本属性。
+    /// </summary>
+    private Process? LiveProc
+    {
+        get
+        {
+            var p = _proc;
+            if (p == null) return null;
+            try
+            {
+                return p.HasExited ? null : p;
+            }
+            catch (InvalidOperationException)
+            {
+                return null; // Start 失败或尚未启动的 Process 对象
+            }
+        }
+    }
+
+    public bool IsRunning => LiveProc != null;
+    public int? TargetPid => LiveProc?.Id;
     public string Session => _session;
 
     public event Action<string>? OnLog;
@@ -144,6 +166,7 @@ public class ProbeSession
             if (!_proc.Start())
             {
                 Log("进程启动失败");
+                _proc = null; // 未成功启动的 Process 对象会让后续 HasExited 访问抛异常
                 return false;
             }
             _proc.BeginOutputReadLine();
@@ -151,6 +174,7 @@ public class ProbeSession
         }
         catch (Exception e)
         {
+            _proc = null;
             Log($"启动失败：{e.Message}");
             return false;
         }
@@ -164,11 +188,13 @@ public class ProbeSession
 
     public void Stop()
     {
-        if (_proc is { HasExited: false } proc)
+        var proc = LiveProc;
+        if (proc != null)
         {
             try { SendCommand("QUIT"); } catch { /* ignore */ }
-            // 探针收到 QUIT 会 app.quit + os._exit，给 1.5s 优雅退出而非固定空等
-            if (!proc.WaitForExit(1500))
+            // 探针收到 QUIT 会走 Qt 优雅退出（保留目标清理逻辑），给 2.5s 余量；
+            // 探针自身在 2.5s 后也有强杀兜底，这里超时再补一刀整树终止。
+            if (!proc.WaitForExit(2500))
             {
                 try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
                 proc.WaitForExit(2000);
@@ -178,7 +204,8 @@ public class ProbeSession
 
     public void SendCommand(string cmd)
     {
-        if (_proc is { HasExited: false })
+        var proc = LiveProc;
+        if (proc != null)
         {
             // 长度帧协议：@<字节长度>\n<命令内容>\n
             // 命令内容可含换行（QSS / 富文本 HTML），按长度精确读取不会断行。
@@ -188,7 +215,7 @@ public class ProbeSession
                 {
                     var data = Encoding.UTF8.GetBytes(cmd);
                     var header = Encoding.UTF8.GetBytes($"@{data.Length}\n");
-                    var stream = _proc.StandardInput.BaseStream;
+                    var stream = proc.StandardInput.BaseStream;
                     stream.Write(header, 0, header.Length);
                     stream.Write(data, 0, data.Length);
                     stream.WriteByte((byte)'\n');

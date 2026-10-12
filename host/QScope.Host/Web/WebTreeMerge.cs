@@ -1,0 +1,109 @@
+using System.Collections.ObjectModel;
+
+namespace QScope.Host.Web;
+
+/// <summary>
+/// DOM 树增量合并渲染器：按稳定键（CSS 路径）匹配，数据未变的节点保留
+/// TreeViewItem 容器，避免每次刷新全量重建导致闪烁与滚动跳动。
+/// 思路移植自 PyQt 模式的 MergeNodes，为网页节点独立实现。
+/// </summary>
+public static class WebTreeMerge
+{
+    /// <summary>把新快照的顶层节点（body 的直接子元素）合并进现有集合。</summary>
+    public static void Merge(ObservableCollection<WebNode> existing, List<WebNode> incoming)
+    {
+        var oldMap = new Dictionary<string, WebNode>();
+        foreach (var n in existing) oldMap[n.Path] = n;
+
+        var kept = new HashSet<string>();
+        int target = 0;
+
+        foreach (var newNode in incoming)
+        {
+            if (oldMap.TryGetValue(newNode.Path, out var oldNode) && !kept.Contains(newNode.Path))
+            {
+                kept.Add(newNode.Path);
+                if (NodeChanged(newNode, oldNode))
+                {
+                    CopyData(newNode, oldNode);
+                    oldNode.PropsDirty = true;
+                    oldNode.RaiseChanged();
+                }
+                // 递归合并子级
+                Merge(oldNode.Kids, newNode.Children);
+                // 位置调整（Move 不重建容器）
+                int cur = existing.IndexOf(oldNode);
+                if (cur >= 0 && cur != target) existing.Move(cur, target);
+            }
+            else
+            {
+                // 全新节点：Link 后插入
+                Link(newNode, null);
+                existing.Insert(target, newNode);
+                oldMap[newNode.Path] = newNode;
+            }
+            target++;
+        }
+
+        // 删除新树中已不存在的旧节点
+        for (int i = existing.Count - 1; i >= 0; i--)
+        {
+            if (!kept.Contains(existing[i].Path))
+                existing.RemoveAt(i);
+        }
+    }
+
+    private static void Link(WebNode node, WebNode? parent)
+    {
+        node.Parent = parent;
+        node.Kids = new ObservableCollection<WebNode>();
+        foreach (var c in node.Children)
+        {
+            Link(c, node);
+            node.Kids.Add(c);
+        }
+    }
+
+    private static bool NodeChanged(WebNode a, WebNode b)
+    {
+        return a.Tag != b.Tag || a.IdAttr != b.IdAttr || a.ClassAttr != b.ClassAttr
+            || a.Text != b.Text || a.Visible != b.Visible
+            || !a.Rect.SequenceEqual(b.Rect)
+            || !StyleEquals(a.Style, b.Style)
+            || a.Children.Count != b.Children.Count;
+    }
+
+    private static bool StyleEquals(WebStyleInfo x, WebStyleInfo y)
+    {
+        if (ReferenceEquals(x, y)) return true;
+        if (x is null || y is null) return false;
+        return x.Color == y.Color && x.Background == y.Background
+            && Math.Abs(x.FontSize - y.FontSize) < 0.01
+            && x.FontFamily == y.FontFamily && x.Bold == y.Bold && x.Italic == y.Italic;
+    }
+
+    /// <summary>把新快照数据复制到现有节点（不动 Kids/Parent/IsExpanded/PropsDirty）。</summary>
+    private static void CopyData(WebNode src, WebNode dst)
+    {
+        dst.Tag = src.Tag;
+        dst.IdAttr = src.IdAttr;
+        dst.ClassAttr = src.ClassAttr;
+        dst.Text = src.Text;
+        dst.Rect = src.Rect;
+        dst.Visible = src.Visible;
+        dst.Style = src.Style;
+        dst.Children = src.Children;
+    }
+
+    /// <summary>按 CSS 路径查找节点。</summary>
+    public static WebNode? FindById(IEnumerable<WebNode> roots, string path)
+    {
+        foreach (var r in roots)
+        {
+            if (r.Path == path) return r;
+            var hit = FindById(r.Kids, path);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+}

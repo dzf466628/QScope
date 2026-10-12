@@ -114,6 +114,12 @@
                         </StackPanel>
                     </Button>
                     <Separator Margin="10,6" Background="{StaticResource BorderBrush}"/>
+                    <Button x:Name="IconWeb" Style="{StaticResource IconToolBtn}" ToolTip="打开网页工程探测器（内嵌自有浏览器）" Click="IconWeb_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="🌐" Width="20" TextAlignment="Center" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="IconWebLabel" Text="网页工程" Margin="4,0,0,0" VerticalAlignment="Center" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="IconSave" Style="{StaticResource IconToolBtn}" ToolTip="保存修改到源码" Click="BtnSaveAll_Click"
                             IsEnabled="{Binding IsEnabled, ElementName=BtnSaveAll}">
                         <StackPanel Orientation="Horizontal">
@@ -220,7 +226,7 @@
                                HorizontalAlignment="Center" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Border>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
+            <ScrollViewer x:Name="PropsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="{StaticResource BgBrush}">
                 <StackPanel x:Name="PropsPanel" Margin="10,8">
                     <TextBlock Text="未选中控件" Margin="4,6" Foreground="{StaticResource TextDimBrush}"/>
                 </StackPanel>
@@ -244,6 +250,8 @@
                                Foreground="{StaticResource TextDimBrush}" FontSize="11"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Right">
+                    <Button Content="日志" Style="{StaticResource Btn}" Padding="8,1" FontSize="11"
+                            Margin="0,0,8,0" ToolTip="查看完整运行日志" Click="BtnLogs_Click"/>
                     <TextBlock x:Name="TxtStats" VerticalAlignment="Center" Margin="0,0,12,0"
                                Foreground="{StaticResource TextDimBrush}" FontSize="11" Text=""/>
                     <TextBlock Text="PyQt UI 探测器" VerticalAlignment="Center" Margin="0,0,4,0"

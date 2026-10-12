@@ -38,6 +38,7 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [JsonPropertyName("checked")] public bool? Checked { get; set; }
     [JsonPropertyName("value")] public double? Value { get; set; }
+    [JsonPropertyName("masked")] public bool? Masked { get; set; }
     [JsonPropertyName("toolTip")] public string? ToolTip { get; set; }
     [JsonPropertyName("placeholderText")] public string? PlaceholderText { get; set; }
     [JsonPropertyName("minimumSize")] public SizeInfo? MinimumSize { get; set; }
@@ -89,6 +90,13 @@ public class UiNode : INotifyPropertyChanged
     [JsonIgnore] public Visibility UIVisible { get; set; } = Visibility.Visible;
     [JsonIgnore] public bool IsExpanded { get; set; }
     [JsonIgnore] public double Dimmed => Visible ? 1.0 : 0.45;
+
+    /// <summary>
+    /// 显示数据自上次构建属性面板后是否变化过。树刷新时仅在为 true 才重建
+    /// 属性面板，避免每次 dump 都重建导致滚动位置归零、正在输入的编辑被清掉。
+    /// 新节点默认 true（首次选中必然渲染）。
+    /// </summary>
+    [JsonIgnore] public bool PropsDirty { get; set; } = true;
 
     public string DisplayTitle
     {

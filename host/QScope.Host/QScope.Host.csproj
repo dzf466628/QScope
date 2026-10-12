@@ -15,9 +15,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 网页工程模式：内嵌浏览器（系统 WebView2 运行时已由启动检测保证） -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 界面内使用的 Logo（窗口标题栏图标 + 界面展示） -->
     <Resource Include="Assets\QScope.png" />
     <Resource Include="Assets\QScope.ico" />
+    <!-- 网页探测注入脚本（打包进程序集，运行时以 pack URI 读取） -->
+    <Resource Include="Web\inject\probe.js" />
   </ItemGroup>
 
 </Project>

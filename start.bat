@@ -97,7 +97,7 @@ if defined QScopePython if exist "%QScopePython%" set "PYTHON_EXE=%QScopePython%
 if not defined PYTHON_EXE if exist "%ROOT%.venv\Scripts\python.exe" set "PYTHON_EXE=%ROOT%.venv\Scripts\python.exe"
 if not defined PYTHON_EXE if exist "%ROOT%venv\Scripts\python.exe" set "PYTHON_EXE=%ROOT%venv\Scripts\python.exe"
 if not defined PYTHON_EXE if exist "%ROOT%env\Scripts\python.exe" set "PYTHON_EXE=%ROOT%env\Scripts\python.exe"
-if not defined PYTHON_EXE for /f "delims=" %%i in ('where python 2^>nul') do if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
+if not defined PYTHON_EXE for /f "delims=" %%i in ('where python 2^>nul ^| findstr /v /i "WindowsApps"') do if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
 if not defined PYTHON_EXE for /f "delims=" %%i in ('where py 2^>nul') do if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
 exit /b 0
 

@@ -21,6 +21,10 @@ public partial class App : Application
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "QScope", "crash.log");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // 超过 1MB 就重写：崩溃日志只保留最近的问题，防止无限增长
+            var fi = new FileInfo(path);
+            if (fi.Exists && fi.Length > 1024 * 1024)
+                File.Delete(path);
             File.AppendAllText(path, $"[{DateTime.Now:HH:mm:ss}] {msg}\n");
         }
         catch { }
