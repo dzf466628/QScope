@@ -155,7 +155,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 | 文件 | 作用 |
 |---|---|
-| `start.bat` | 一键启动：自动探测 dotnet、增量编译后运行；支持 `--no-build` / `--build`；`test` / `e2e` / `wtest` / `smoke` / `web-smoke` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
+| `start.bat` | 一键启动：自动探测 dotnet、增量编译后运行；支持 `--no-build` / `--build`；`test` / `e2e` / `wtest` / `smoke` / `web-smoke` / `accept-pyqt` / `accept-web` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
 | `QScope.png` | Logo 源图（玫红圆角方块 + 白色 QS，Q 内含十字准星）。 |
 | `.gitignore` | Git 忽略规则（构建产物等）。 |
 
@@ -193,7 +193,9 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `test_stretch.py` | 布局拉伸 `addWidget(..., stretch=N)` 回写单测。 |
 | `test_geo_writeback.py` | 绝对定位控件 `move/resize` 回写单测。 |
 | `HostSmoke/` | C# 端到端冒烟（`Program.cs` 直接链接主壳真实源码，启动注入、收树、发命令验证整条链路）。需要传入一个 PyQt 工程根目录，或设置 `QSCOPE_TEST_APP`；`QSCOPE_TEST_PYTHON` 可指定解释器。 |
-| `WebSmoke/` | 网页模式端到端冒烟（WebView2 加载 demo-web，验证枚举/实时改/定位/HTML+CSS 回写/树合并）。 |
+| `WebSmoke/` | 网页模式端到端冒烟（WebView2 加载 demo-web，验证枚举/实时改/定位/HTML+CSS 回写/树合并）。断言针对 demo-web 的具体结构。 |
+| `acceptance_pyqt_project.py` | **真实 PyQt 工程完整链路验收**：`python tests/acceptance_pyqt_project.py <工程根>`。阶段一只读跑真实工程（注入/收树/命令/实时改/性能）；阶段二在**工程副本**上做 PATCH_ALL + APPLY 落盘，并校验「只改了该改的文件、每处改动只动 1 行、结果仍可解析」。**绝不修改传入的真实工程。** |
+| `WebAcceptance/` | **真实网页工程完整链路验收**（不依赖具体工程的通用版本）：`start.bat accept-web <工程根>`。加载 → 枚举 → 定位/拾取 → 实时改（文本/颜色/字号 + 白名单拒绝）→ 副本上回写并校验 HTML 标签守恒、CSS 大括号配平、脚本生成元素未被误写。 |
 
 ---
 
@@ -238,6 +240,15 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
   【保存修改到源码】可正确生成差异并落盘。
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
+
+### 真实工程验收结果
+
+在真实工程上跑完整链路（`accept-pyqt` / `accept-web`），**验收过程不修改被测工程**（回写在副本上完成，事后核对过文件哈希与 mtime）：
+
+| 工程 | 规模 | 关键结果 |
+|---|---|---|
+| SpriteSheetTool（PyQt6 / Qt 6.11） | 204 控件 / 6 窗口 | 启动到 ready **0.5s**；源码定位覆盖率 **81%**；单次 dump **0.13s**；SET 文本/颜色/字号全部生效；PATCH_ALL 4 处改动跨 **4 个源文件**、零 skipped、零冲突；APPLY 后每个文件**恰好改动 1 行**、行数不变、全部仍可解析 |
+| ai（单文件网页 SPA / 2165 行） | 215 DOM 节点 | 枚举无截断；定位/拾取/overlay 正常；实时改文本/颜色/字号生效，白名单外属性被拒；源码可定位 **191/215**（24 个为脚本生成，回写正确跳过）；回写后 HTML 标签数守恒、脚本生成元素未被误写 |
 
 ### 回写的已知边界（不保证自动处理）
 

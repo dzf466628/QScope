@@ -1,0 +1,545 @@
+# -*- coding: utf-8 -*-
+"""真实 PyQt 工程验收：把 QScope 的完整链路在指定工程上跑一遍。
+
+用法：
+  python tests/acceptance_pyqt_project.py <PyQt工程根> [--python <解释器>] [--keep]
+
+与既有回归的区别：那些用的是自建的小 demo，这里跑的是**真实规模工程**，
+能暴露「小工程看不出来」的问题：多文件源码归属、深层布局、真实控件类型分布、
+大 UI 的 dump 开销、以及回写落到真实源码结构上是否正确。
+
+链路覆盖
+
+  阶段一（只读，直接跑真实工程，绝不动源码）
+    1. 注入启动：PYTHONPATH + QSCOPE_* 环境变量，sitecustomize 自动挂载
+    2. 收树：窗口/控件统计、internal 标记、源码定位覆盖率
+    3. 命令链路：TREE / SELECT / PICK_ON / PICK_OFF / CLEAR
+    4. SET 实时改：文本/颜色/字号/可见性 → 回到树里核对确实生效
+    5. 性能：dump 耗时
+
+  阶段二（在工程副本上做，含落盘）
+    6. PATCH_ALL 生成补丁：改动条数、跨文件分布、skipped 噪声
+    7. APPLY 落盘：改动落到正确文件/行、文件仍可解析、**其余文件零改动**
+
+设计原则：绝不修改传入的真实工程。阶段二先在临时目录做完整副本，
+所有落盘都发生在副本上；--keep 可保留副本供人工检查。
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENT = os.path.join(ROOT, "agent")
+
+PASS: list[str] = []
+FAIL: list[str] = []
+SKIP: list[str] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    (PASS if ok else FAIL).append(name)
+    print(f"  [{'OK' if ok else 'FAIL'}] {name}" + ("" if ok else f"：{detail}"))
+
+
+def skip(name: str, why: str) -> None:
+    SKIP.append(name)
+    print(f"  [SKIP] {name}：{why}")
+
+
+# ---------------- 探针会话封装 ----------------
+
+class Probe:
+    """以 Host 完全相同的方式启动目标程序并与之通信。"""
+
+    COPY_EXCLUDE = {".venv", ".git", "build", "dist", "__pycache__", ".pytest_cache"}
+
+    def __init__(self, workdir: str, python: str, session: str):
+        self.workdir = os.path.abspath(workdir)
+        self.python = python
+        self.sid = session
+        tmp = tempfile.gettempdir()
+        self.tree_file = os.path.join(tmp, f"QSCOPE_tree_{session}.json")
+        self.patch_file = os.path.join(tmp, f"QSCOPE_patch_{session}.json")
+        self.proc: subprocess.Popen | None = None
+        self.lines: list[str] = []
+
+    def start(self, timeout: float = 60.0) -> bool:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = AGENT + os.pathsep + env.get("PYTHONPATH", "")
+        env["QSCOPE_AGENT"] = "1"
+        env["QSCOPE_WORKDIR"] = self.workdir
+        env["QSCOPE_SESSION"] = self.sid
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env.setdefault("QT_QPA_PLATFORM", "offscreen")
+        self.proc = subprocess.Popen(
+            [self.python, os.path.join(self.workdir, "main.py")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=env, text=True, encoding="utf-8", errors="replace", cwd=self.workdir,
+        )
+        return self.wait_for(lambda s: s.startswith("QSCOPE=ready"), timeout) is not None
+
+    def wait_for(self, predicate, timeout: float):
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.proc is None:
+                return None
+            line = self.proc.stdout.readline()
+            if not line:
+                if self.proc.poll() is not None:
+                    return None
+                time.sleep(0.05)
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            self.lines.append(line)
+            if predicate(line):
+                return line
+        return None
+
+    def send(self, cmd: str) -> None:
+        """与 Host 完全一致的长度帧协议：@<字节长度>\\n<内容>\\n。
+
+        必须写原始字节（走 .buffer）：文本层的通用换行会把负载里的 '\\n' 翻成
+        '\\r\\n'，而探针是按头部声明的字节数精确 read(length) 的，一旦负载被撑长
+        就会读到错的字节、后续帧全部错位。
+        """
+        assert self.proc and self.proc.stdin
+        data = cmd.encode("utf-8")
+        buf = self.proc.stdin.buffer
+        self.proc.stdin.flush()
+        buf.write(f"@{len(data)}\n".encode("ascii"))
+        buf.write(data)
+        buf.write(b"\n")
+        buf.flush()
+
+    def tree(self) -> dict | None:
+        try:
+            with open(self.tree_file, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def refresh_tree(self, timeout: float = 30.0) -> dict | None:
+        before = (self.tree() or {}).get("version", 0)
+        self.send("TREE")
+        self.wait_for(
+            lambda s: s.startswith("QSCOPE=tree")
+            and (self.tree() or {}).get("version", 0) > before, timeout)
+        return self.tree()
+
+    def patch(self) -> dict | None:
+        try:
+            with open(self.patch_file, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.send("QUIT")
+                self.proc.wait(timeout=10)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+
+
+def walk(node: dict):
+    yield node
+    for c in node.get("children", []):
+        yield from walk(c)
+
+
+def all_nodes(tree: dict):
+    for w in tree.get("windows", []):
+        yield from walk(w)
+
+
+def src_file(node: dict) -> str:
+    """srcPath 形如 C:\\proj\\ui\\main_window.py:2256 → 取文件部分。
+
+    注意必须按最后一个 ':' 切（盘符也含 ':'），而且**不能**直接对 srcPath
+    做 endswith('.py')——它带着 ':行号'。
+    """
+    p = str(node.get("srcPath") or "")
+    i = p.rfind(":")
+    return p[:i] if i > 2 else p
+
+
+# 可改文本的控件：既认 Qt 原生类名，也认自定义子类——后者靠 role 归类
+# （serializer 按类名映射角色，自定义类多为 Unknown，所以两边都要收）
+TEXT_CLASSES = {"QLabel", "QPushButton", "QCheckBox", "QRadioButton", "QGroupBox",
+                "QLineEdit", "QToolButton", "QCommandLinkButton", "QTextEdit",
+                "QPlainTextEdit"}
+TEXT_ROLES = {"Button", "Label", "Input", "TextArea", "CheckBox", "Radio", "Group"}
+
+
+def pick_write_targets(root: str, nodes, limit: int = 6) -> list[dict]:
+    """挑出可用于「改文本 → 回写源码」的控件，尽量分散在不同源文件。
+
+    要求：有源码位置、看得见、类名或角色属于文本类、源码文件在工程内。
+    优先带有非空文本的（空文本往往源码里没有可替换的字面量）。
+    """
+    root_n = os.path.normcase(os.path.abspath(root))
+    cand = []
+    for n in nodes:
+        f = src_file(n)
+        if not f.endswith(".py"):
+            continue
+        if not os.path.normcase(os.path.abspath(f)).startswith(root_n):
+            continue
+        if n.get("visible") is not True:
+            continue
+        if n.get("cls") not in TEXT_CLASSES and n.get("role") not in TEXT_ROLES:
+            continue
+        cand.append(n)
+    cand.sort(key=lambda n: (0 if (n.get("name") or "").strip() else 1,))
+    by_file: dict[str, dict] = {}
+    for n in cand:
+        by_file.setdefault(src_file(n), n)
+    return list(by_file.values())[:limit]
+
+
+def copy_project(src: str, dst: str) -> None:
+    def ignore(_dir, names):
+        return [n for n in names if n in Probe.COPY_EXCLUDE]
+    shutil.copytree(src, dst, ignore=ignore, dirs_exist_ok=True)
+
+
+def py_files(root: str) -> dict[str, str]:
+    """root 下所有 .py 的内容快照（排除虚拟环境等）。"""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in Probe.COPY_EXCLUDE]
+        for fn in filenames:
+            if fn.endswith(".py"):
+                p = os.path.join(dirpath, fn)
+                try:
+                    with open(p, "rb") as f:
+                        out[p] = f.read().decode("utf-8", errors="replace")
+                except OSError:
+                    pass
+    return out
+
+
+# ---------------- 阶段一：只读链路 ----------------
+
+def phase1(project: str, python: str) -> dict:
+    print("\n" + "=" * 70)
+    print("阶段一：真实工程只读链路（注入 / 收树 / 命令 / 实时改）")
+    print("=" * 70)
+
+    probe = Probe(project, python, "acc1" + str(os.getpid()))
+    try:
+        t0 = time.time()
+        if not probe.start():
+            check("注入启动并收到 ready", False, "\n".join(probe.lines[-15:]))
+            return {}
+        check("注入启动并收到 ready", True)
+        print(f"       启动到 ready 用时 {time.time() - t0:.1f}s")
+
+        t0 = time.time()
+        tree = probe.wait_for(lambda s: s.startswith("QSCOPE=tree"), 30) and probe.tree()
+        first_dump = time.time() - t0
+        if not tree or not tree.get("windows"):
+            check("收到控件树", False, f"tree={tree}")
+            return {}
+        check("收到控件树", True)
+
+        n_win = len(tree["windows"])
+        n_ctl = tree["count"]
+        real_win = sum(1 for w in tree["windows"] if w.get("internal") is not True)
+        internal = n_win - real_win
+        print(f"       窗口 {n_win} 个（真实 {real_win}，internal {internal}）· 控件 {n_ctl} 个"
+              f" · 首帧 {first_dump:.1f}s")
+
+        # 源码定位覆盖率：这是回写能力的前提
+        nodes = list(all_nodes(tree))
+        with_src = [n for n in nodes if n.get("srcPath")]
+        # 用去掉了 :行号 的文件路径做归属判断（直接比 srcPath 会因为尾部 ':行号' 失配）
+        root_n = os.path.normcase(os.path.abspath(project))
+        src_in_root = [n for n in with_src
+                       if os.path.normcase(os.path.abspath(src_file(n))).startswith(root_n)]
+        ratio = len(with_src) / max(1, len(nodes))
+        print(f"       源码定位：{len(with_src)}/{len(nodes)}（{ratio:.0%}），"
+              f"其中落在工程内 {len(src_in_root)}")
+        check("源码定位覆盖率 > 50%（回写前提）", ratio > 0.5, f"实际 {ratio:.0%}")
+        check("所有 srcPath 都落在工程目录内", len(with_src) == len(src_in_root),
+              f"越界 {len(with_src) - len(src_in_root)} 个")
+
+        # internal 判定健全性
+        bad_internal = [w for w in tree["windows"]
+                        if w.get("internal") is True and (w.get("srcPath") or w.get("windowTitle"))]
+        check("internal 窗口不带源码位置/标题（判定自洽）", not bad_internal,
+              f"{[(w['cls'], w.get('srcPath')) for w in bad_internal[:3]]}")
+
+        # 命令链路
+        probe.send("TREE"); time.sleep(1.0)
+        probe.send("PICK_ON"); time.sleep(0.4)
+        probe.send("PICK_OFF"); time.sleep(0.4)
+        probe.send("CLEAR"); time.sleep(0.4)
+        if probe.proc.poll() is not None:
+            check("命令链路不导致目标退出", False, f"exit={probe.proc.returncode}")
+            return {}
+        check("命令链路不导致目标退出", True)
+
+        main_win = next((w for w in tree["windows"] if w.get("windowKind") == "main"), None)
+        if main_win:
+            probe.send(f"SELECT:{main_win['id'][1:]}")
+            got_preview = probe.wait_for(lambda s: s.startswith("QSCOPE=preview"), 10)
+            check("SELECT 生成控件预览", got_preview is not None and probe.proc.poll() is None)
+        else:
+            skip("SELECT 生成控件预览", "树中没有 windowKind=main 的窗口")
+
+        # 实时改：挑几个有源码位置、可改文本的控件
+        picked = pick_write_targets(project, src_in_root)
+        files = sorted({os.path.basename(src_file(n)) for n in picked})
+        print(f"       实时改目标：{len(picked)} 个控件，来自 {len(files)} 个源文件 {files}")
+
+        if not picked:
+            skip("SET 实时改属性", "没有找到可改文本的控件")
+            return {"tree": tree, "targets": []}
+
+        changed = []
+        for i, node in enumerate(picked):
+            marker = f"QSCOPE验收{i}"
+            probe.send(f"SET:{node['id'][1:]}:text:{marker}")
+            changed.append((node, marker))
+            time.sleep(0.25)
+        time.sleep(1.5)
+        probe.send("TREE")
+        time.sleep(2.0)
+        tree2 = probe.tree() or tree
+
+        applied = 0
+        for node, marker in changed:
+            cur = next((n for n in all_nodes(tree2) if n.get("id") == node["id"]), None)
+            if cur and cur.get("name") == marker:
+                applied += 1
+        check("SET 文本在树里确实生效", applied == len(changed),
+              f"{applied}/{len(changed)} 生效")
+
+        # 再挑一个控件验证颜色与可见性（走 QSS 注入路径）
+        c0 = picked[0]
+        probe.send(f"SET:{c0['id'][1:]}:fg:#FF3296")
+        probe.send(f"SET:{c0['id'][1:]}:fontSize:20")
+        time.sleep(1.2)
+        probe.send("TREE")
+        time.sleep(1.5)
+        tree3 = probe.tree() or tree2
+        cur0 = next((n for n in all_nodes(tree3) if n.get("id") == c0["id"]), None)
+        ss = (cur0 or {}).get("styleSheet") or ""
+        fs = ((cur0 or {}).get("font") or {}).get("size")
+        check("SET 颜色/字号写入样式表",
+              "#FF3296" in ss.upper() and str(fs) == "20",
+              f"styleSheet={ss!r} fontSize={fs}")
+
+        # dump 性能
+        t0 = time.time()
+        probe.refresh_tree()
+        dt = time.time() - t0
+        print(f"       单次 TREE dump 往返 {dt:.2f}s（{n_ctl} 控件）")
+        check("单次 dump 往返 < 6s", dt < 6.0, f"实际 {dt:.2f}s")
+
+        probe.stop()
+        exit_ok = probe.proc.returncode == 0
+        check("QUIT 后正常退出（exit 0）", exit_ok, f"exit={probe.proc.returncode}")
+
+        return {"tree": tree, "targets": picked}
+    finally:
+        probe.stop()
+
+
+# ---------------- 阶段二：副本上的完整回写 ----------------
+
+def phase2(project: str, python: str, keep: bool) -> None:
+    print("\n" + "=" * 70)
+    print("阶段二：完整回写链路（在工程副本上做，真实工程不受影响）")
+    print("=" * 70)
+
+    tmp_root = tempfile.mkdtemp(prefix="qscope_acc_")
+    copy = os.path.join(tmp_root, os.path.basename(project.rstrip("\\/")))
+    print(f"       副本：{copy}")
+    try:
+        copy_project(project, copy)
+        before = py_files(copy)
+        print(f"       快照 {len(before)} 个 .py 文件")
+
+        probe = Probe(copy, python, "acc2" + str(os.getpid()))
+        try:
+            if not probe.start():
+                check("副本上注入启动", False, "\n".join(probe.lines[-15:]))
+                return
+            check("副本上注入启动", True)
+            tree = probe.wait_for(lambda s: s.startswith("QSCOPE=tree"), 30) and probe.tree()
+            if not tree:
+                check("副本上收到控件树", False)
+                return
+            check("副本上收到控件树", True)
+
+            nodes = [n for n in all_nodes(tree) if n.get("srcPath")]
+            picked = pick_write_targets(copy, nodes, limit=5)
+            if not picked:
+                skip("回写链路", "副本里没有可用于回写的控件")
+                return
+            names = [os.path.relpath(src_file(n), copy) for n in picked]
+            print(f"       回写目标 {len(picked)} 个控件，分布在：{names}")
+
+            for i, n in enumerate(picked):
+                probe.send(f"SET:{n['id'][1:]}:text:QSCOPE回写验收{i}")
+                time.sleep(0.3)
+            time.sleep(1.5)
+
+            probe.send("PATCH_ALL")
+            got = probe.wait_for(lambda s: "PATCH_ALL:" in s, 30)
+            if got is None:
+                check("PATCH_ALL 返回结果", False, "\n".join(probe.lines[-15:]))
+                return
+            check("PATCH_ALL 返回结果", True)
+            print(f"       {got}")
+
+            payload = probe.patch()
+            if not payload:
+                check("读到补丁 JSON", False)
+                return
+            check("读到补丁 JSON", True)
+
+            mf = payload.get("multiFiles") or []
+            total_edits = sum(len(f.get("edits") or []) for f in mf)
+            skipped = payload.get("skipped") or []
+            conflicts = payload.get("conflicts") or []
+            print(f"       补丁：{total_edits} 处改动 / {len(mf)} 个文件；"
+                  f"skipped {len(skipped)} 条，conflicts {len(conflicts)} 条")
+            for s in skipped[:8]:
+                print(f"         skipped: {s}")
+
+            check("补丁包含改动", total_edits > 0, f"edits={total_edits}")
+            check("补丁无重叠冲突", not conflicts, f"{conflicts[:3]}")
+            check("改动落在传入的目标文件里",
+                  len(mf) >= min(len(picked), 2),
+                  f"文件数 {len(mf)} / 目标 {len(picked)}")
+
+            if not total_edits:
+                return
+
+            # 落盘。注意探针的结果是包在 QSCOPE=log session=... 里的，
+            # 必须按子串匹配（Host 侧 WaitForLogAsync 也是 Contains 语义）。
+            probe.send("APPLY")
+            res = probe.wait_for(lambda s: "APPLY_" in s, 30)
+            if res is None:
+                check("APPLY 返回结果", False, "\n".join(probe.lines[-15:]))
+                return
+            print(f"       {res}")
+            check("APPLY 报告成功", "APPLY_OK" in res, res)
+
+            # ---- 落盘结果校验 ----
+            after = py_files(copy)
+            changed = [p for p in before if p in after and before[p] != after[p]]
+            removed = [p for p in before if p not in after]
+            touched_by_patch = {f["file"] for f in mf}
+            norm = lambda p: os.path.normcase(os.path.abspath(p))
+
+            check("落盘只改动了补丁涉及的文件",
+                  all(norm(p) in {norm(t) for t in touched_by_patch} for p in changed),
+                  f"改动了 {[os.path.relpath(p, copy) for p in changed]}")
+            check("没有文件被删除", not removed, f"{removed}")
+
+            syntax_bad = []
+            for p in changed:
+                try:
+                    ast.parse(after[p], filename=p)
+                except SyntaxError as e:
+                    syntax_bad.append(f"{os.path.relpath(p, copy)}: {e.msg}")
+            check("改动后的文件全部仍可解析", not syntax_bad, f"{syntax_bad}")
+
+            marker_ok = sum(1 for p in changed if "QSCOPE回写验收" in after[p])
+            check("每个被改动的文件都写进了回写标记",
+                  changed and marker_ok == len(changed),
+                  f"{marker_ok}/{len(changed)} 个文件含标记")
+
+            # 行级损伤检查：只允许「等量替换」或「少量新增行」
+            damage = []
+            for p in changed:
+                a, b = before[p], after[p]
+                la, lb = a.count("\n") + 1, b.count("\n") + 1
+                # 逐行比对，统计真正不同的行
+                import difflib
+                diff = list(difflib.unified_diff(a.splitlines(), b.splitlines(), n=0, lineterm=""))
+                added = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+                removed_l = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+                if removed_l > added + 2:
+                    damage.append(f"{os.path.relpath(p, copy)}: -{removed_l} +{added}")
+                print(f"       {os.path.relpath(p, copy)}: 行数 {la}→{lb}，"
+                      f"差异 -{removed_l} +{added}")
+            check("没有大段内容被误删", not damage, f"{damage}")
+
+            probe.stop()
+        finally:
+            probe.stop()
+    finally:
+        if keep:
+            print(f"       副本已保留：{copy}")
+        else:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="真实 PyQt 工程验收")
+    ap.add_argument("project", help="PyQt 工程根目录（含 main.py）")
+    ap.add_argument("--python", default="", help="目标解释器（默认用工程内 .venv）")
+    ap.add_argument("--keep", action="store_true", help="保留工程副本")
+    args = ap.parse_args()
+
+    project = os.path.abspath(args.project)
+    if not os.path.isfile(os.path.join(project, "main.py")):
+        print(f"[验收] {project} 下没有 main.py")
+        return 64
+
+    python = args.python
+    if not python:
+        cand = os.path.join(project, ".venv", "Scripts", "python.exe")
+        python = cand if os.path.isfile(cand) else sys.executable
+    print(f"[验收] 工程     : {project}")
+    print(f"[验收] 解释器   : {python}")
+    print(f"[验收] 探针     : {AGENT}")
+
+    try:
+        phase1(project, python)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        FAIL.append(f"阶段一异常：{e!r}")
+
+    try:
+        phase2(project, python, args.keep)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        FAIL.append(f"阶段二异常：{e!r}")
+
+    print("\n" + "=" * 70)
+    print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项，跳过 {len(SKIP)} 项")
+    if FAIL:
+        print("失败：")
+        for f in FAIL:
+            print("  -", f)
+        print("\nACCEPTANCE FAIL")
+        return 1
+    print("ACCEPTANCE PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

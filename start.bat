@@ -11,17 +11,21 @@ set "SMOKE_EXE=tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe"
 set "SMOKE_PROJ=tests\HostSmoke\HostSmoke.csproj"
 set "WEB_SMOKE_EXE=tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe"
 set "WEB_SMOKE_PROJ=tests\WebSmoke\WebSmoke.csproj"
+set "WEB_ACC_EXE=tests\WebAcceptance\bin\Debug\net8.0-windows\WebAcceptance.exe"
+set "WEB_ACC_PROJ=tests\WebAcceptance\WebAcceptance.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
-rem start.bat              launch the QScope host (default)
-rem start.bat test         run all Python regression scripts
-rem start.bat e2e          run the injection end-to-end test
-rem start.bat wtest        run the multi-dialog probe regression (smoke_windows.py)
-rem start.bat smoke [dir]  build and run the C# host smoke test
-rem start.bat web-smoke    build and run the web mode smoke test
-rem start.bat open-tests   open the tests folder in Explorer
-rem start.bat help         show this help
+rem start.bat                    launch the QScope host (default)
+rem start.bat test               run all Python regression scripts
+rem start.bat e2e                run the injection end-to-end test
+rem start.bat wtest              run the multi-dialog probe regression (smoke_windows.py)
+rem start.bat smoke [dir]        build and run the C# host smoke test
+rem start.bat web-smoke          build and run the web mode smoke test
+rem start.bat accept-pyqt DIR    full-chain acceptance on a real PyQt project
+rem start.bat accept-web DIR     full-chain acceptance on a real web project
+rem start.bat open-tests         open the tests folder in Explorer
+rem start.bat help               show this help
 if /i "%~1"=="test" goto :test_all
 if /i "%~1"=="tests" goto :test_all
 if /i "%~1"=="--test" goto :test_all
@@ -33,6 +37,10 @@ if /i "%~1"=="smoke" goto :test_smoke
 if /i "%~1"=="--smoke" goto :test_smoke
 if /i "%~1"=="web-smoke" goto :test_websmoke
 if /i "%~1"=="--web-smoke" goto :test_websmoke
+if /i "%~1"=="accept-pyqt" goto :accept_pyqt
+if /i "%~1"=="--accept-pyqt" goto :accept_pyqt
+if /i "%~1"=="accept-web" goto :accept_web
+if /i "%~1"=="--accept-web" goto :accept_web
 if /i "%~1"=="open-tests" goto :open_tests
 if /i "%~1"=="--open-tests" goto :open_tests
 if /i "%~1"=="help" goto :help
@@ -241,6 +249,61 @@ if "%RC%"=="0" (
 pause
 exit /b %RC%
 
+:accept_pyqt
+rem Full-chain acceptance on a real PyQt project (injection -> tree -> SET ->
+rem patch -> apply). Stage two runs on a COPY, the real project is never modified.
+call :test_env
+if errorlevel 1 exit /b 1
+if "%~2"=="" (
+    echo [QScope] Usage: start.bat accept-pyqt ^<PyQt project root^>
+    pause
+    exit /b 1
+)
+echo [QScope] Running PyQt full-chain acceptance...
+"%PYTHON_EXE%" "%ROOT%tests\acceptance_pyqt_project.py" "%~2"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] PyQt acceptance passed.
+) else (
+    echo [QScope] PyQt acceptance finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+:accept_web
+rem Full-chain acceptance on a real web project (load -> enum -> edit ->
+rem patch -> write back). Write-back runs on a COPY of the project.
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    pause
+    exit /b 1
+)
+if "%~2"=="" (
+    echo [QScope] Usage: start.bat accept-web ^<web project root^>
+    pause
+    exit /b 1
+)
+echo [QScope] Building WebAcceptance...
+"%DOTNET%" build "%WEB_ACC_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] WebAcceptance build failed.
+    pause
+    exit /b 1
+)
+echo [QScope] Running WebAcceptance...
+"%WEB_ACC_EXE%" "%~2"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] Web acceptance passed.
+) else (
+    echo [QScope] Web acceptance finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
 :open_tests
 start "" explorer.exe "%ROOT%tests"
 exit /b 0
@@ -258,6 +321,8 @@ echo   start.bat wtest       Run the multi-dialog probe regression
 echo   start.bat smoke       Build and run the C# HostSmoke test
 echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
 echo   start.bat web-smoke   Build and run the web mode smoke test
+echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
+echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
 echo   start.bat open-tests  Open the tests folder
 echo.
 pause
