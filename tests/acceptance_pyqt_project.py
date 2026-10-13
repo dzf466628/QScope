@@ -62,13 +62,18 @@ class Probe:
 
     COPY_EXCLUDE = {".venv", ".git", "build", "dist", "__pycache__", ".pytest_cache"}
 
-    def __init__(self, workdir: str, python: str, session: str):
+    def __init__(self, workdir: str, python: str, session: str, data_dir: str | None = None):
         self.workdir = os.path.abspath(workdir)
         self.python = python
         self.sid = session
+        # 工程数据目录（备份 + 改动历史）。不传就退回探针的旧全局位置，
+        # 但那会在真实 %APPDATA% 里堆东西，测试一律显式给一个临时目录。
+        self.data_dir = data_dir
         tmp = tempfile.gettempdir()
         self.tree_file = os.path.join(tmp, f"QSCOPE_tree_{session}.json")
         self.patch_file = os.path.join(tmp, f"QSCOPE_patch_{session}.json")
+        self.history_file = (os.path.join(data_dir, "history.jsonl") if data_dir else "")
+        self.backup_root = (os.path.join(data_dir, "backup") if data_dir else "")
         self.proc: subprocess.Popen | None = None
         self.lines: list[str] = []
         # 常驻读线程：持续把 stdout 吸进 lines。
@@ -83,6 +88,8 @@ class Probe:
         env["QSCOPE_AGENT"] = "1"
         env["QSCOPE_WORKDIR"] = self.workdir
         env["QSCOPE_SESSION"] = self.sid
+        if self.data_dir:
+            env["QSCOPE_DATA_DIR"] = self.data_dir
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -260,7 +267,8 @@ def phase1(project: str, python: str) -> dict:
     print("阶段一：真实工程只读链路（注入 / 收树 / 命令 / 实时改）")
     print("=" * 70)
 
-    probe = Probe(project, python, "acc1" + str(os.getpid()))
+    probe = Probe(project, python, "acc1" + str(os.getpid()),
+                  data_dir=os.path.join(tempfile.gettempdir(), f"qs_acc1_{os.getpid()}"))
     try:
         t0 = time.time()
         if not probe.start():
@@ -439,7 +447,8 @@ def phase2(project: str, python: str, keep: bool) -> None:
         before = py_files(copy)
         print(f"       快照 {len(before)} 个 .py 文件")
 
-        probe = Probe(copy, python, "acc2" + str(os.getpid()))
+        probe = Probe(copy, python, "acc2" + str(os.getpid()),
+                      data_dir=os.path.join(tmp_root, "_qscope_data"))
         try:
             if not probe.start():
                 check("副本上注入启动", False, "\n".join(probe.lines[-15:]))
@@ -546,6 +555,50 @@ def phase2(project: str, python: str, keep: bool) -> None:
                 print(f"       {os.path.relpath(p, copy)}: 行数 {la}→{lb}，"
                       f"差异 -{removed_l} +{added}")
             check("没有大段内容被误删", not damage, f"{damage}")
+
+            # ---- 改动历史：探针侧的落盘 + 备份是否足以回退 ----
+            # 这段补上「历史真的被写出来了」与「用备份能还原源码」两个环节：
+            # C# 侧的解析与回退由 HostSmoke 覆盖，两边合起来才是完整链路。
+            check("生成了改动历史文件", os.path.isfile(probe.history_file),
+                  f"{probe.history_file}")
+            entries = []
+            try:
+                with open(probe.history_file, encoding="utf-8") as f:
+                    entries = [json.loads(ln) for ln in f if ln.strip()]
+            except (OSError, json.JSONDecodeError) as ex:
+                check("历史文件可解析（一行一条 JSON）", False, repr(ex))
+            if entries:
+                check("历史文件可解析（一行一条 JSON）", True)
+                e0 = entries[-1]
+                check("历史条目带时间/文件/改动数/备份目录",
+                      bool(e0.get("time")) and e0.get("files") and e0.get("totalEdits")
+                      and any(fl.get("backupDir") for fl in e0["files"]),
+                      f"keys={sorted(e0.keys())}")
+                check("历史里的改动数与补丁一致",
+                      e0.get("totalEdits") == total_edits,
+                      f"历史 {e0.get('totalEdits')} vs 补丁 {total_edits}")
+
+                # 备份足以回退：备份目录里的原件内容 == 落盘前的内容
+                revertable = 0
+                for fl in e0["files"]:
+                    bd = fl.get("backupDir")
+                    if not bd:
+                        continue
+                    bak = os.path.join(probe.backup_root, bd, os.path.basename(fl["path"]))
+                    if not os.path.isfile(bak):
+                        continue
+                    # 用备份内容覆盖回源码，应当与快照（落盘前）完全一致
+                    with open(bak, "rb") as f:
+                        bak_bytes = f.read()
+                    rel = os.path.relpath(fl["path"], copy)
+                    orig = before.get(os.path.normpath(os.path.join(copy, rel)))
+                    if orig is not None and bak_bytes == orig.encode("utf-8"):
+                        revertable += 1
+                check("备份内容 = 落盘前的原件（回退可用）",
+                      revertable == len(e0["files"]),
+                      f"{revertable}/{len(e0['files'])} 个文件的备份与改动前一致")
+            else:
+                check("历史文件可解析（一行一条 JSON）", False, "没有条目")
 
             probe.stop()
         finally:

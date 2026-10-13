@@ -32,16 +32,16 @@ public class WebBridge
     public bool IsInitialized => _initialized;
     public string Workdir => _workdir;
 
-    /// <summary>入口候选：与 PyQt 模式「选含 main.py 的工程」的体验对称。</summary>
-    public static readonly string[] EntryCandidates =
-        { "index.html", "default.html", "home.html", "main.html" };
+    /// <summary>入口候选：与 PyQt 模式「选含 main.py 的工程」的体验对称。
+    /// 定义在 EntryProbe 里，工程库那边也要用同一份，避免两处候选列表走偏。</summary>
+    public static readonly string[] EntryCandidates = Services.EntryProbe.WebEntries;
 
     public static string? FindEntry(string workdir)
         => EntryCandidates.Select(e => Path.Combine(workdir, e)).FirstOrDefault(File.Exists);
 
     /// <summary>只返回入口文件名（工程记录里存这个，比绝对路径更耐搬移）。</summary>
     public static string? FindEntryName(string workdir)
-        => EntryCandidates.FirstOrDefault(e => File.Exists(Path.Combine(workdir, e)));
+        => Services.EntryProbe.FindWebEntry(workdir);
 
     /// <summary>
     /// 前置检测 WebView2 运行时是否存在。缺失时抛出带安装指引的异常，

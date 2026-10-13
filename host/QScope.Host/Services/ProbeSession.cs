@@ -121,7 +121,8 @@ public class ProbeSession
         }
     }
 
-    public bool Start(string agentDir, string pythonExe, string workdir, string entry)
+    public bool Start(string agentDir, string pythonExe, string workdir, string entry,
+                      string? dataDir = null)
     {
         if (IsRunning)
         {
@@ -160,6 +161,11 @@ public class ProbeSession
         psi.EnvironmentVariables["QSCOPE_AGENT"] = "1";
         psi.EnvironmentVariables["QSCOPE_WORKDIR"] = workdir;
         psi.EnvironmentVariables["QSCOPE_SESSION"] = _session;
+        // 按工程隔离的数据目录：探针把「改动前的备份」和「改动历史」都写在这里，
+        // 一个字节都不进用户的工程目录。缺省时探针退回旧的全局位置。
+        if (!string.IsNullOrEmpty(dataDir))
+            psi.EnvironmentVariables["QSCOPE_DATA_DIR"] = dataDir;
+        psi.EnvironmentVariables["QSCOPE_HISTORY_KEEP"] = ProjectStore.HistoryKeep.ToString();
         psi.EnvironmentVariables["PYTHONUTF8"] = "1";
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
 

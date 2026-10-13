@@ -140,6 +140,17 @@ class ProbeRuntime:
         self.preview_file = os.path.join(tmp, f"QSCOPE_preview_{self.sid}.png")
         self._pending_patch: dict | None = None
 
+        # 工程数据目录（宿主按工程传入）：备份与改动历史都落在这里，
+        # 一个字节都不写进用户的工程目录。缺省时退回旧的全局位置。
+        self.data_dir = os.environ.get("QSCOPE_DATA_DIR") or ""
+        self.backup_root = os.path.join(self.data_dir, "backup") if self.data_dir else ""
+        self.history_file = os.path.join(self.data_dir, "history.jsonl") if self.data_dir else ""
+        # 改动历史保留条数（宿主可调；见 DESIGN「备份与历史必须一起清理」）
+        try:
+            self.history_keep = max(1, int(os.environ.get("QSCOPE_HISTORY_KEEP") or "50"))
+        except ValueError:
+            self.history_keep = 50
+
         self.pick_mode = False
         self.hover_widget = None
         self.selected_widget = None
@@ -275,14 +286,27 @@ class ProbeRuntime:
             pass
 
         def _final_exit():
-            # 顺手清理本会话的注入 claim 文件，避免 %TEMP% 逐渐堆积
+            # 清理本会话自己的临时文件，避免 %TEMP% 逐渐堆积。
+            # 只删自己 session 的文件：别的实例（含并行跑的另一个工程）的文件不能碰，
+            # 会话名里带的随机串就是用来隔离的。
+            # 用 self.sid 而不是环境变量：没设 QSCOPE_SESSION 时探针会退回
+            # pid<进程号> 作为会话名，拿环境变量判断会漏掉这一类，文件就留下了。
             try:
-                sid = os.environ.get("QSCOPE_SESSION", "")
+                sid = self.sid
                 if sid:
-                    claim = os.path.join(tempfile.gettempdir(), f"QSCOPE_claim_{sid}")
-                    if os.path.exists(claim):
-                        os.remove(claim)
-            except OSError:
+                    tmp = tempfile.gettempdir()
+                    for name in (f"QSCOPE_claim_{sid}",
+                                 f"QSCOPE_tree_{sid}.json", f"QSCOPE_tree_{sid}.json.tmp",
+                                 f"QSCOPE_click_{sid}.json", f"QSCOPE_click_{sid}.json.tmp",
+                                 f"QSCOPE_patch_{sid}.json", f"QSCOPE_patch_{sid}.json.tmp",
+                                 f"QSCOPE_preview_{sid}.png", f"QSCOPE_preview_{sid}.png.tmp"):
+                        p = os.path.join(tmp, name)
+                        try:
+                            if os.path.exists(p):
+                                os.remove(p)
+                        except OSError:
+                            pass   # 单个删不掉不影响其余
+            except Exception:
                 pass
             os._exit(1 if state["crashed"] else 0)
 
@@ -788,7 +812,8 @@ class ProbeRuntime:
                             copy_backups[dst_file] = (False, b"")
                 msgs = []
                 for patch in patches:
-                    ok, msg = source_patch.apply_patch(patch, perform_copies=False)
+                    ok, msg = source_patch.apply_patch(patch, perform_copies=False,
+                                                       backup_root=self.backup_root or None)
                     if not ok:
                         raise OSError(msg)
                     msgs.append(msg)
@@ -796,6 +821,7 @@ class ProbeRuntime:
                 for fc in copies:
                     os.makedirs(os.path.dirname(fc["to"]), exist_ok=True)
                     shutil.copy2(fc["from"], fc["to"])
+                self._record_history("patch-all", patches)
                 self.log("APPLY_OK: " + "; ".join(msgs) + (f"，已复制 {len(copies)} 张图片" if copies else ""))
                 self._pending_patch = None
             except Exception as e:
@@ -813,10 +839,109 @@ class ProbeRuntime:
                 self.log("APPLY_FAIL: 多文件写入已回滚：" + str(e))
             return
 
-        ok, msg = source_patch.apply_patch(self._pending_patch)
+        ok, msg = source_patch.apply_patch(self._pending_patch,
+                                           backup_root=self.backup_root or None)
+        if ok:
+            self._record_history("single", [self._pending_patch])
         self.log(("APPLY_OK: " if ok else "APPLY_FAIL: ") + msg)
         if ok:
             self._pending_patch = None
+
+    # ---------------- 改动历史（工程库「像 git 一样」的提交记录） ----------------
+
+    def _history_backup_names(self) -> set[str]:
+        """历史条目引用过的备份目录名。清理备份时这些一律不能删 ——
+        删了对应历史条目的「回退到这次之前」就变成坏按钮。"""
+        names: set[str] = set()
+        if not self.history_file:
+            return names
+        try:
+            with open(self.history_file, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue   # 单行损坏不影响其余条目
+                    for fl in entry.get("files", []):
+                        d = fl.get("backupDir")
+                        if d:
+                            names.add(os.path.basename(d))
+        except OSError:
+            pass
+        return names
+
+    def _trim_history(self) -> None:
+        """只保留最近 history_keep 条，避免无限增长。"""
+        try:
+            with open(self.history_file, encoding="utf-8") as f:
+                lines = [ln for ln in f if ln.strip()]
+            if len(lines) <= self.history_keep:
+                return
+            tmp = self.history_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(lines[-self.history_keep:])
+            os.replace(tmp, self.history_file)
+        except Exception:
+            pass
+
+    def _record_history(self, source: str, patches: list[dict]) -> None:
+        """把这次落盘记成一条历史（时间 / 改了哪些文件哪些行 / 备份在哪）。
+
+        注意执行顺序：**先写历史，再清理备份**。反过来会先把这次刚要引用的
+        备份当成"没人引用"删掉。
+        """
+        if not self.history_file:
+            return
+        from datetime import datetime
+        from . import source_patch
+
+        def clip(s: str, n: int = 300) -> str:
+            s = s or ""
+            return s if len(s) <= n else s[:n] + "…"
+
+        files = []
+        for p in patches:
+            edits = [{
+                "line": e.get("line"),
+                "endLine": e.get("endLine", e.get("line")),
+                "note": e.get("note") or "",
+                "old": clip(e.get("old") or ""),
+                "new": clip(e.get("new") or ""),
+                "insertBefore": bool(e.get("insertBefore")),
+                "insertAfter": bool(e.get("insertAfter")),
+            } for e in (p.get("edits") or [])]
+            bd = p.get("_backup_dir")
+            files.append({
+                "path": p.get("file"),
+                "edits": edits,
+                "backupDir": os.path.basename(bd) if bd else None,
+            })
+
+        entry = {
+            "time": datetime.now().isoformat(timespec="seconds"),
+            "source": source,
+            "files": files,
+            "totalEdits": sum(len(f["edits"]) for f in files),
+            "skipped": (self._pending_patch or {}).get("skipped") or [],
+        }
+        try:
+            os.makedirs(os.path.dirname(self.history_file), exist_ok=True)
+            with open(self.history_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self._trim_history()
+        except Exception as e:
+            self.log(f"history write error: {e!r}")
+            return
+
+        # 清理只删「没有任何历史引用」的旧备份，被引用的必须留着给回退用
+        if self.backup_root:
+            removed = source_patch.prune_backups(
+                self.backup_root, self.history_keep, self._history_backup_names())
+            if removed:
+                self.log(f"已清理 {removed} 份未被历史引用的旧备份")
 
     # ---------------- 实时改属性 ----------------
     def handle_set(self, payload: str) -> None:

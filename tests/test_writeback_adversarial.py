@@ -783,6 +783,79 @@ def s22_backup_not_created_when_rejected():
         os.unlink(p)
 
 
+def s23_prune_never_deletes_referenced_backups():
+    print("\n--- S23 清理备份时不能删掉还被历史引用的（二期核心修复）---")
+    import shutil as _sh
+
+    root = os.path.join(tempfile.gettempdir(), f"qs_prune_{os.getpid()}")
+    _sh.rmtree(root, ignore_errors=True)
+    os.makedirs(root, exist_ok=True)
+    try:
+        # 造 60 份备份，目录名递增（mtime 也递增）
+        names = []
+        for i in range(60):
+            d = os.path.join(root, f"20260101-0000{i:02d}-f.py")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "f.py"), "w", encoding="utf-8") as f:
+                f.write(f"# {i}\n")
+            os.utime(d, (1_700_000_000 + i, 1_700_000_000 + i))
+            names.append(os.path.basename(d))
+
+        # 历史引用了最老的那一份（正常情况下必被清理）
+        protected = {names[0]}
+        removed = sp.prune_backups(root, keep=10, protected=protected)
+        left = set(os.listdir(root))
+
+        check("清理确实发生了", removed == 49, f"removed={removed} left={len(left)}")
+        check("被历史引用的那份被保留", names[0] in left, f"保留清单={sorted(left)[:3]}")
+        check("保留数量 = keep + 被引用份数（10 + 1）", len(left) == 11, f"实际 {len(left)}")
+        check("最新的一份仍在", names[-1] in left)
+
+        # 不传 protected 时应当按数量一律清理（确认保护是"额外"行为而非默认关掉清理）
+        removed2 = sp.prune_backups(root, keep=3, protected=set())
+        left2 = set(os.listdir(root))
+        check("不传保护集时按数量清理生效", removed2 == 8 and len(left2) == 3,
+              f"removed={removed2} left={len(left2)}")
+    finally:
+        _sh.rmtree(root, ignore_errors=True)
+
+
+def s24_backup_goes_to_project_data_dir():
+    print("\n--- S24 备份落在指定工程数据目录（不写进用户工程）---")
+    import shutil as _sh
+
+    base = os.path.join(tempfile.gettempdir(), f"qs_data_{os.getpid()}")
+    data_dir = os.path.join(base, "qscope-data")
+    # 「用户工程目录」必须是独立目录：不能直接拿 %TEMP% 当工程目录，
+    # 那里本来就堆着别的测试留下的文件，断言会失去意义。
+    proj_dir = os.path.join(base, "myproject")
+    _sh.rmtree(base, ignore_errors=True)
+    os.makedirs(proj_dir, exist_ok=True)
+    src = 'from PyQt6.QtWidgets import QLabel\ntitle = QLabel("旧")\n'
+    p = os.path.join(proj_dir, "main.py")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(src)
+    try:
+        patch = sp.build_patch(object(), p, 2, cur(text="新", userChanges={"text": "新"}))
+        ok, msg = sp.apply_patch(patch, backup_root=os.path.join(data_dir, "backup"))
+        check("落盘成功", ok, msg)
+        backup_root = os.path.join(data_dir, "backup")
+        dirs = os.listdir(backup_root) if os.path.isdir(backup_root) else []
+        check("备份落在指定数据目录下", len(dirs) == 1, f"{backup_root} -> {dirs}")
+        check("补丁里带上了备份目录（供写历史用）",
+              os.path.basename(str(patch.get("_backup_dir") or "")) in dirs,
+              f"_backup_dir={patch.get('_backup_dir')}")
+        # 关键承诺：用户工程目录里一个 QScope 产物都不能有
+        strays = [f for f in os.listdir(proj_dir) if "qscope" in f.lower()]
+        check("用户工程目录里没有 QScope 残留", not strays, f"{proj_dir} -> {strays}")
+        check("工程目录里只有源码本身", sorted(os.listdir(proj_dir)) == ["main.py"],
+              f"{sorted(os.listdir(proj_dir))}")
+        with open(p, encoding="utf-8") as f:
+            check("源码确实被改了", "新" in f.read())
+    finally:
+        _sh.rmtree(base, ignore_errors=True)
+
+
 def main() -> int:
     for fn in (s01_single_line_text, s02_multiline_text, s03_settext_line,
                s04_new_stylesheet_indent, s05_append_to_existing_qss,
@@ -794,7 +867,9 @@ def main() -> int:
                s19_color_only_must_not_rewrite_text,
                s20_safety_net_never_writes_broken_source,
                s21_backup_before_write,
-               s22_backup_not_created_when_rejected):
+               s22_backup_not_created_when_rejected,
+               s23_prune_never_deletes_referenced_backups,
+               s24_backup_goes_to_project_data_dir):
         try:
             fn()
         except Exception:

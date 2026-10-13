@@ -40,6 +40,8 @@ public partial class MainWindow : Window
     // ---- 工程库（首页）----
     /// <summary>首页卡片数据源。</summary>
     private readonly ObservableCollection<ProjectCard> _cards = new();
+    /// <summary>首页「最近改动」数据源（跨全部工程的最近若干次保存）。</summary>
+    private readonly ObservableCollection<ChangeEntry> _history = new();
     /// <summary>当前打开的工程记录；停在首页时保留引用，方便切回。</summary>
     private ProjectRecord? _current;
     /// <summary>是否停在首页（首页时窗口尺寸用 settings.Home*，工程布局不动）。</summary>
@@ -73,6 +75,7 @@ public partial class MainWindow : Window
         _agentDir = ProbeSession.LocateAgentDir();
         Tree.ItemsSource = _rootList;
         ProjectCards.ItemsSource = _cards;
+        HistoryList.ItemsSource = _history;
 
         _progressTimer.Tick += (_, _) =>
         {
@@ -289,15 +292,9 @@ public partial class MainWindow : Window
         AddAndOpenProject(dlg.FolderName, kind, entry);
     }
 
-    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口。</summary>
+    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口（统一走 EntryProbe）。</summary>
     private static string? DetectKind(string folder, out string? entry)
-    {
-        if (File.Exists(Path.Combine(folder, "main.py"))) { entry = "main.py"; return "pyqt"; }
-        var e = Web.WebBridge.FindEntryName(folder);
-        if (e != null) { entry = e; return "web"; }
-        entry = null;
-        return null;
-    }
+        => EntryProbe.Detect(folder, out entry);
 
     /// <summary>写进工程库（已存在则更新分型/入口）并打开。</summary>
     private void AddAndOpenProject(string folder, string kind, string? entry)
@@ -334,7 +331,7 @@ public partial class MainWindow : Window
 
     // ---------------- 工程库（首页） ----------------
 
-    /// <summary>刷新首页卡片。卡片会重新读盘缩略图，所以切离工程后这里就更新了。</summary>
+    /// <summary>刷新首页卡片与「最近改动」。历史在切离工程后重新读盘，所以刚保存的会立刻出现。</summary>
     private void RefreshLibrary()
     {
         _cards.Clear();
@@ -345,6 +342,14 @@ public partial class MainWindow : Window
         TxtLibraryHint.Text = empty
             ? "还没有工程，先添加一个"
             : $"{_cards.Count} 个工程 · 点卡片打开，右键可置顶或移除";
+
+        // 最近改动：跨全部工程按时间倒序。像 git log 一样，有时间、有改了哪些。
+        _history.Clear();
+        foreach (var e in ProjectStore.LoadAllHistory(40)) _history.Add(e);
+        HistoryPanel.Visibility = _history.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TxtHistoryHint.Text = _history.Count > 0
+            ? $"最近 {_history.Count} 次保存 · 点一行看差异或回退"
+            : "";
     }
 
     /// <summary>
@@ -583,6 +588,19 @@ public partial class MainWindow : Window
 
     private void BtnAddProject_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
 
+    /// <summary>点「最近改动」里的一行 → 打开差异详情（同时提供回退）。</summary>
+    private void HistoryRow_Click(object sender, RoutedEventArgs e)
+    {
+        ChangeEntry? entry = null;
+        if (sender is FrameworkElement fe && fe.DataContext is ChangeEntry ce) entry = ce;
+        if (entry == null) return;
+
+        var dlg = new HistoryDialog(entry) { Owner = this };
+        dlg.ShowDialog();
+        // 回退会改动源码，历史列表里的信息（文件是否还在等）可能已变，刷新一下
+        RefreshLibrary();
+    }
+
     // ---- 卡片交互（DataContext 就是 ProjectCard） ----
 
     private void ProjectCard_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -665,9 +683,6 @@ public partial class MainWindow : Window
             SplitterColDef.Width = new GridLength(6);
             BrowserSplitter.Visibility = Visibility.Visible;
             BrowserBorder.Visibility = Visibility.Visible;
-            // 切换工程窗口跟随切换：三栏布局需要更宽
-            MinWidth = 1100;
-            if (Width < MinWidth) Width = MinWidth;
         }
         else
         {
@@ -681,12 +696,13 @@ public partial class MainWindow : Window
             SplitterColDef.Width = new GridLength(0);
             BrowserSplitter.Visibility = Visibility.Collapsed;
             BrowserBorder.Visibility = Visibility.Collapsed;
-            // 切回 PyQt 工程：浏览器列已收起，三栏变两栏
-            MinWidth = 760;
-            // 注意：这里不再强行把宽度夹到 820。窗口宽度现在是「每个工程自己的布局」，
-            // 由 OpenProjectRecord 从工程记录里套用；以前全局只存一份时才需要在
-            // 切回 PyQt 时把网页模式的宽窗收窄，否则会出现大片空白。
         }
+
+        // 按当前模式的内容算最小宽度，并且只在装不下时放大。
+        // 以前这里是「切回 PyQt 就把宽度夹到 820」的硬编码：那会在重新打开工程时
+        // 把用户存过的更宽布局改掉（保存回去就成了 820）。窗口宽度现在属于每个工程，
+        // 工具只负责保证「装得下」。
+        FitWindowToMode();
 
         // ---- 同一棵树：切数据源与模板（ItemContainerStyle 两边字段同名，共用） ----
         if (web)
@@ -749,6 +765,27 @@ public partial class MainWindow : Window
             }
         }
         UpdateSaveLabel();
+    }
+
+    /// <summary>
+    /// 按当前模式的**实际布局**算窗口最小宽度，且只在装不下时放大 —— 绝不主动收窄。
+    ///
+    /// 各列的宽度直接从列定义上读，不写死数字：图标栏 + 树列 + 属性列最小宽 +
+    /// 分隔条 + 浏览器列下限，再加一点边框/滚动条余量。
+    /// 这样以后调 XAML 的列宽时这里会自动跟上，不会再出现"改了列宽忘了改门槛"。
+    /// </summary>
+    private void FitWindowToMode()
+    {
+        double chrome = 24;   // 窗口边框 + 树/属性面板滚动条的余量
+        double needed = IconBar.Width
+                        + TreeColDef.Width.Value
+                        + PropsColDef.MinWidth
+                        + SplitterColDef.Width.Value
+                        + BrowserColDef.MinWidth
+                        + chrome;
+
+        MinWidth = needed;
+        if (Width < needed) Width = needed;
     }
 
     /// <summary>
@@ -1113,7 +1150,8 @@ public partial class MainWindow : Window
             AppendLog($"启动前清理完成：树/选中/临时文件已重置"
                       + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
             bool started = await Task.Run(
-                () => _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath));
+                () => _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath,
+                                     ProjectStore.DataDirFor(_workdir!)));
             if (!started)
             {
                 // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动

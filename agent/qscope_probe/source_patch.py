@@ -1036,46 +1036,58 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
 
 
 def _backup_root() -> str:
-    """备份根目录：%APPDATA%\\QScope\\backup（拿不到就用临时目录）。"""
+    """默认备份根目录（未指定工程数据目录时的兜底位置）。"""
     base = os.environ.get("APPDATA") or os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~")
     return os.path.join(base, "QScope", "backup")
 
 
-def _prune_backups(keep: int = 30) -> None:
-    """只保留最近 keep 份备份，避免长期使用后无限堆积。"""
+def prune_backups(root: str, keep: int = 50, protected: set[str] | None = None) -> int:
+    """清理备份，返回删除的份数。
+
+    ⚠ protected 是必须的：改动历史靠备份目录实现「回退到这次之前」，
+    如果这里按数量一概清理，旧历史指向的备份就会凭空消失、回退按钮变成坏的。
+    调用方（runtime）把历史里引用过的目录名传进来，这些一律保留。
+
+    其余按修改时间保留最近 keep 份 —— 兜底防止长期使用无限堆积。
+    """
+    import shutil as _sh
+    protected = protected or set()
     try:
-        root = _backup_root()
         if not os.path.isdir(root):
-            return
+            return 0
         items = [os.path.join(root, d) for d in os.listdir(root)]
-        items = [p for p in items if os.path.isdir(p)]
+        items = [p for p in items if os.path.isdir(p) and os.path.basename(p) not in protected]
         items.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        removed = 0
         for p in items[keep:]:
-            shutil.rmtree(p, ignore_errors=True)
+            _sh.rmtree(p, ignore_errors=True)
+            removed += 1
+        return removed
     except Exception:
-        pass
+        return 0
 
 
-def backup_before_write(path: str) -> str | None:
+def backup_before_write(path: str, root: str | None = None) -> str | None:
     """落盘前把即将被覆盖的源文件另存一份，返回备份目录；失败返回 None。
 
     为什么需要这道保险：回写只能保证「生成可解析的源码」，**不保证运行时语义等价**
     （有差异预览，但预览看不出的问题只有跑起来才知道）。用户工程若不在版本控制下，
     一次语义写错就没有退路。
 
-    备份放在 QScope 自己的目录（%APPDATA%\\QScope\\backup），不往用户工程里塞
-    .bak —— 不污染别人的源码树，也不影响他们的 .gitignore 与打包。
+    根目录由调用方给（按工程隔离：<工程数据目录>\\backup），给了兜底位置也照旧能用。
+    备份放在 QScope 自己的目录，不往用户工程里塞 .bak —— 不污染别人的源码树，
+    也不影响他们的 .gitignore 与打包。
     """
     try:
         if not os.path.isfile(path):
             return None
+        root = root or _backup_root()
         stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
-        out = os.path.join(_backup_root(), f"{stamp}-{os.path.basename(path)}")
+        out = os.path.join(root, f"{stamp}-{os.path.basename(path)}")
         os.makedirs(out, exist_ok=True)
         shutil.copy2(path, os.path.join(out, os.path.basename(path)))
         with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8") as f:
             f.write(f"备份文件\t{os.path.basename(path)}\n原路径\t{path}\n")
-        _prune_backups()
         return out
     except Exception:
         return None   # 备份失败不阻断回写，但会在结果消息里体现出来
@@ -1156,7 +1168,8 @@ def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
     return _syntax_ok(nl.join(work), path)
 
 
-def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[bool, str]:
+def apply_patch(patch: dict[str, Any], perform_copies: bool = True,
+                backup_root: str | None = None) -> tuple[bool, str]:
     """写回文件。写前重新读盘，校验 old 行未被外部改动；编码与原文件保持一致。"""
     path = patch["file"]
     encoding = patch.get("_encoding")
@@ -1174,7 +1187,10 @@ def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[boo
 
     # 先备份原件，再复制图片、写源码。顺序很重要：
     # 备份必须在任何写动作之前完成，否则备份到的就是改过的内容。
-    backup_dir = backup_before_write(path)
+    backup_dir = backup_before_write(path, backup_root)
+    # 交给调用方（runtime）写进改动历史，回退时按这个目录找回原件。
+    # 清理备份的活也交给调用方做——只有它知道哪些备份还被历史引用着。
+    patch["_backup_dir"] = backup_dir
 
     # 先复制图片（图片替换：新图复制到原目录），再写源码——
     # 复制失败时源码保持原样，避免出现「源码已改、图片没到位」的中间状态。

@@ -149,6 +149,13 @@ if (!thumbOk || thumbSize <= 200 || !pngSig)
 
 Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clickCount} 次，preview 通知 {previewCount} 次 ----");
 
+// ---- 改动历史：解析 + 回退（纯文件逻辑，不需要目标进程）----
+// 这一段用探针真实产出的 history.jsonl 格式喂给 ProjectStore，
+// 验证「历史能不能读回来」与「回退能不能把源码还原」。只测探针侧不够：
+// 历史的解析与回退都在宿主这一侧，两边字段对不上是很容易犯的错。
+Console.WriteLine("---- 测试改动历史（解析 + 回退）----");
+bool historyOk = RunHistoryRoundTrip();
+
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
 bool treeOk = treeCount >= 2 && snap.Windows!.Any(w => w.WindowKind == "main");
@@ -160,11 +167,193 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok）"
     : "HOSTSMOKE FAIL");
 
 session.Stop();
 Thread.Sleep(1000);
 return pass ? 0 : 3;
+
+// ---------------------------------------------------------------------------
+
+// 改动历史的往返测试：造一个「工程 + 探针格式的 history.jsonl + 备份」，
+// 走 ProjectStore 的真实代码读回来，再做一次真实回退，最后核对源码内容。
+static bool RunHistoryRoundTrip()
+{
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string root = Path.Combine(Path.GetTempPath(), "qscope_hist_" + Guid.NewGuid().ToString("N"));
+    string proj = Path.Combine(root, "myproj");
+    string srcDir = Path.Combine(proj, "ui");
+    Directory.CreateDirectory(srcDir);
+    string srcFile = Path.Combine(srcDir, "main_window.py");
+    string newContent = "from PyQt6.QtWidgets import QLabel\ntitle = QLabel('新标题')\n";
+    string oldContent = "from PyQt6.QtWidgets import QLabel\ntitle = QLabel('旧标题')\n";
+
+    try
+    {
+        // 现状：源码是「改后」的样子（模拟刚保存完）
+        File.WriteAllText(srcFile, newContent, new System.Text.UTF8Encoding(false));
+
+        // 备份目录里放「改前」的原件（探针落盘前写的）
+        var dataDir = ProjectStore.DataDirFor(proj);
+        string backupName = "20261013-165500-123-main_window.py";
+        string backupDir = Path.Combine(dataDir, "backup", backupName);
+        Directory.CreateDirectory(backupDir);
+        File.WriteAllText(Path.Combine(backupDir, "main_window.py"), oldContent,
+                          new System.Text.UTF8Encoding(false));
+
+        // 探针格式的 history.jsonl（键名必须与探针实际写出的完全一致）
+        var entry = new
+        {
+            time = "2026-10-13T16:55:00",
+            source = "patch-all",
+            files = new[]
+            {
+                new
+                {
+                    path = srcFile,
+                    edits = new[]
+                    {
+                        new { line = 2, endLine = 2, note = "文本", old = "title = QLabel('旧标题')",
+                              @new = "title = QLabel('新标题')", insertBefore = false, insertAfter = false },
+                    },
+                    backupDir = backupName,
+                },
+            },
+            totalEdits = 1,
+            skipped = Array.Empty<string>(),
+        };
+        var histJson = System.Text.Json.JsonSerializer.Serialize(entry);
+        File.WriteAllText(ProjectStore.HistoryFileFor(proj), histJson + "\n",
+                          new System.Text.UTF8Encoding(false));
+
+        // ---- 读回来 ----
+        var list = ProjectStore.LoadHistory(proj);
+        Check("历史能被读回（字段名与探针输出对得上）", list.Count == 1, $"count={list.Count}");
+        if (list.Count == 0) return false;
+
+        var e0 = list[0];
+        Check("时间解析正确", e0.Time.Year == 2026 && e0.Time.Hour == 16, e0.Time.ToString("O"));
+        Check("改动数解析正确", e0.TotalEdits == 1, $"{e0.TotalEdits}");
+        Check("文件与行级改动解析正确",
+              e0.Files.Count == 1 && e0.Files[0].Edits.Count == 1
+              && e0.Files[0].Edits[0].Old.Contains("旧标题")
+              && e0.Files[0].Edits[0].New.Contains("新标题"),
+              $"{e0.Files.Count} 文件 / {e0.Files.FirstOrDefault()?.Edits.Count} 改动");
+        Check("备份目录解析正确", e0.Files[0].BackupDir == backupName, $"{e0.Files[0].BackupDir}");
+        Check("工程归属补全（回退时要用它找备份）", e0.ProjectPath == proj, e0.ProjectPath);
+        Check("展示文案可用",
+              e0.SummaryText.Contains("1 个文件") && e0.NoteText == "文本",
+              $"{e0.SummaryText} / {e0.NoteText}");
+        Check("CanRevert 判定为真", e0.CanRevert);
+
+        // ---- 真回退一次 ----
+        var (n, errors) = ProjectStore.RevertTo(e0);
+        Check("回退执行成功", n == 1 && errors.Count == 0, $"n={n} err={string.Join("|", errors)}");
+        string restored = File.ReadAllText(srcFile);
+        Check("源码被还原成「改动前」的内容", restored == oldContent,
+              $"实际 {restored.Replace("\n", "\\n")}");
+
+        // ---- 缺备份时必须报错而不是静默跳过 ----
+        string missing = Path.Combine(dataDir, "backup", "不存在的目录");
+        var bad = new QScope.Host.Services.ChangeEntry
+        {
+            ProjectPath = proj,
+            Files = new List<QScope.Host.Services.ChangeFile>
+            {
+                new() { Path = srcFile, BackupDir = Path.GetFileName(missing) },
+            },
+        };
+        var (n2, err2) = ProjectStore.RevertTo(bad);
+        Check("备份缺失时明确报错（不静默跳过）", n2 == 0 && err2.Count == 1,
+              $"n={n2} err={err2.Count}");
+
+        // ---- ApplyWithHistory：备份 → 写入 → 记历史（网页模式走的就是这条）----
+        Console.WriteLine("  -- ApplyWithHistory（网页回写路径）--");
+        string html = Path.Combine(proj, "index.html");
+        string htmlBefore = "<html><body><h1 style=\"color:red\">T</h1></body></html>\n";
+        File.WriteAllText(html, htmlBefore, new System.Text.UTF8Encoding(false));
+
+        var histCountBefore = ProjectStore.LoadHistory(proj).Count;
+        var (ok2, msg2) = ChangeHistory.ApplyWithHistory(
+            proj, "web-patch",
+            new List<(string, List<ChangeEdit>)>
+            {
+                (html, new List<ChangeEdit>
+                {
+                    new() { Note = "color", Old = "color:red", New = "color:#00AA33" },
+                }),
+            },
+            () =>
+            {
+                // 模拟写盘（真实实现是 WebPatcher.Apply）
+                File.WriteAllText(html, htmlBefore.Replace("color:red", "color:#00AA33"),
+                                  new System.Text.UTF8Encoding(false));
+                return (true, "已写入 1 处改动");
+            });
+        Check("ApplyWithHistory 报告成功", ok2, msg2);
+
+        var h2 = ProjectStore.LoadHistory(proj);
+        Check("写入后历史多了 1 条", h2.Count == histCountBefore + 1,
+              $"{histCountBefore} -> {h2.Count}");
+        if (h2.Count > 0)
+        {
+            var e2 = h2[0];
+            Check("新条目来源标为 web-patch", e2.Source == "web-patch", e2.Source);
+            Check("新条目含 old→new 差异",
+                  e2.Files.Count == 1
+                  && e2.Files[0].Edits[0].Old.Contains("color:red")
+                  && e2.Files[0].Edits[0].New.Contains("#00AA33"),
+                  $"{e2.Files.FirstOrDefault()?.Edits.FirstOrDefault()?.Old}");
+            Check("新条目带备份目录", !string.IsNullOrEmpty(e2.Files[0].BackupDir),
+                  $"{e2.Files[0].BackupDir}");
+
+            // 用这条新历史的备份回退，html 应恢复成改动前
+            var (n3, err3) = ProjectStore.RevertTo(e2);
+            Check("网页改动也能回退", n3 == 1 && err3.Count == 0,
+                  $"n={n3} err={string.Join("|", err3)}");
+            Check("HTML 被还原", File.ReadAllText(html) == htmlBefore,
+                  File.ReadAllText(html).Replace("\n", "\\n"));
+        }
+
+        // ---- 清理备份不能删掉历史还引用着的 ----
+        Console.WriteLine("  -- 备份清理的保护 --");
+        var backupRoot = ProjectStore.BackupDirFor(proj);
+        var referenced = ProjectStore.LoadHistory(proj)
+            .SelectMany(e => e.Files)
+            .Select(f => f.BackupDir)
+            .Where(b => !string.IsNullOrEmpty(b))
+            .ToHashSet();
+        var onDisk = Directory.GetDirectories(backupRoot).Select(Path.GetFileName).ToHashSet();
+        Check("历史引用着的备份都还在磁盘上",
+              referenced.All(b => onDisk.Contains(b)),
+              $"引用 {referenced.Count} 个，磁盘 {onDisk.Count} 个");
+
+        return ok;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[smoke] FAIL: 改动历史往返测试抛异常 {ex}");
+        return false;
+    }
+    finally
+    {
+        try { Directory.Delete(root, true); } catch { }
+        // 工程数据目录按路径哈希建在 %APPDATA%\QScope\projects 下，
+        // 测试用的临时工程也要顺手清掉，别在真实数据目录里留垃圾
+        try
+        {
+            var dataDir = Path.Combine(ProjectStore.ProjectsDir, ProjectStore.HashOf(proj));
+            if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);
+        }
+        catch { }
+    }
+}

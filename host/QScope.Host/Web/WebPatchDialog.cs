@@ -13,13 +13,15 @@ namespace QScope.Host.Web;
 public class WebPatchDialog : Window
 {
     private readonly WebPatcher.PatchResult _patch;
+    private readonly string _projectPath;
 
     public bool Applied { get; private set; }
     public string ResultMessage { get; private set; } = "";
 
-    public WebPatchDialog(WebPatcher.PatchResult patch)
+    public WebPatchDialog(WebPatcher.PatchResult patch, string projectPath)
     {
         _patch = patch;
+        _projectPath = projectPath;
 
         var bg = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F));
         var panel = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2C));
@@ -144,7 +146,25 @@ public class WebPatchDialog : Window
         {
             btnApply.IsEnabled = false;
             btnApply.Content = "正在保存…";
-            var (ok, msg) = WebPatcher.Apply(_patch);
+
+            // 走「备份 → 写入 → 记历史」的统一包装：
+            // 网页模式此前完全没有备份，改错了没法回退，历史里也查不到。
+            var changeFiles = _patch.Files
+                .Select(fp => (fp.File, fp.Edits.Select(e => new Services.ChangeEdit
+                {
+                    Line = 0,
+                    Note = e.Note,
+                    Old = e.OldLinePreview,
+                    New = e.NewLinePreview,
+                    InsertAfter = true,   // 网页改动没有行号概念，按"整行替换/插入"展示
+                }).ToList()))
+                .ToList();
+
+            var (ok, msg) = Services.ChangeHistory.ApplyWithHistory(
+                _projectPath, "web-patch", changeFiles,
+                () => WebPatcher.Apply(_patch),
+                _patch.Skipped);
+
             ResultMessage = msg;
             if (ok)
             {

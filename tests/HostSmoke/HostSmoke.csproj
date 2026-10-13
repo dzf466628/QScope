@@ -13,6 +13,11 @@
     <!-- 直接链接主程序的真实源码，测的就是交付代码 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProbeSession.cs" Link="ProbeSession.cs" />
     <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
+    <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\EntryProbe.cs" Link="EntryProbe.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\AppSettings.cs" Link="AppSettings.cs" />
   </ItemGroup>
 
 </Project>

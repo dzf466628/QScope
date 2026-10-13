@@ -742,7 +742,7 @@ public class WebModeController
             Log?.Invoke("没有检测到可回写的改动");
             return;
         }
-        var dlg = new WebPatchDialog(patch) { Owner = _owner };
+        var dlg = new WebPatchDialog(patch, _workdir) { Owner = _owner };
         dlg.ShowDialog();
         if (dlg.Applied)
         {
