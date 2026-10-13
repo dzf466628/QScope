@@ -580,6 +580,12 @@ class ProbeRuntime:
                 cur["layoutSpacing"] = play.spacing()
             except Exception:
                 pass
+            # 布局类型：回写 stretch 时必须据此判断 addWidget 是否接受该参数
+            # （QGridLayout / QStackedLayout 不接受 stretch，硬加会生成 TypeError 源码）
+            try:
+                cur["parentLayoutType"] = type(play).__name__
+            except Exception:
+                pass
         return cur
 
     def handle_patch(self, hexid: str) -> None:

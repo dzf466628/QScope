@@ -17,6 +17,15 @@
   - 同一行多处替换先按列倒序合成到原始行；diff 里 old 永远是磁盘原始内容。
   - 写回前重新读盘校验 old 行未变；同一文件的多处改动按行倒序落盘，
     插入/替换按优先级处理，避免行号错位。
+  - 同一 (行, 起列, 止列) 区间只允许一条编辑：两条的话第二条会按旧列偏移切开
+    已经变长的文本，产出语法错误的源码。各段落职责已互相错开，另有一层去重兜底。
+  - 每段只处理「用户真正改过」的属性（userChanges）。反例：只改了颜色时，
+    不得用运行时文本去覆盖源码里的 setText 字面量。
+
+最后一道闸门（_syntax_ok）：
+  落盘前用 ast.parse 校验回写结果。列偏移算错、多条编辑互相叠加这类问题在生成
+  阶段很难穷举拦截，与其把用户的工程改成跑不起来的样子，不如拒绝写入并把
+  具体行号报出来（宿主会显示「源码写入失败」并允许重试）。
 """
 from __future__ import annotations
 
@@ -192,7 +201,11 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 text_done = result[0]
                 text_noted = result[1]
                 break
-    if not text_done and not text_noted and widget_path:
+    if not text_done and not text_noted and widget_path and text_target:
+        # 兜底：构造处没有字符串字面量时，改该控件的 setText("...")。
+        # 必须带 text_target 条件——否则「只改了颜色/SVG 描边」也会走到这里，
+        # 用运行时文本覆盖源码里的 setText 字面量（文本框内容被悄悄改写），
+        # 并且会和 SVG 描边等后续段落落在同一区间上，套用两次直接产出语法错误的源码。
         for node in ast.walk(tree):
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
                 c = node.value
@@ -288,7 +301,40 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 return True
         return False
 
-    if any(p in uc for p in style_props) and widget_path:
+    def merge_css_decls(existing: str, items: list[str]) -> str:
+        """把 items 并入一段「纯声明」CSS：同名属性就地替换值，未声明的追加。
+
+        早期实现是一律追加，导致每次改颜色都往 setStyleSheet 里堆一份
+        `color: A; color: B; color: C;`——后写的虽然生效，但源码越改越脏。
+        这里改成同名属性就地替换，保持声明顺序与原属性名大小写。
+        """
+        import re as _re
+        result: list[tuple[str, str]] = []
+        for part in existing.split(";"):
+            if ":" not in part:
+                continue
+            k, v = part.split(":", 1)
+            if k.strip():
+                result.append((k.strip(), v.strip()))
+        for item in items:
+            m = _re.match(r"\s*([A-Za-z-]+)\s*:\s*(.+?)\s*;?\s*$", item)
+            if not m:
+                continue
+            prop, val = m.group(1), m.group(2).strip()
+            for i, (k, _old) in enumerate(result):
+                if k.lower() == prop.lower():
+                    result[i] = (k, val)      # 保留源码里的属性名写法
+                    break
+            else:
+                result.append((prop, val))
+        return "; ".join(f"{k}: {v}" for k, v in result) + ";"
+
+    if any(p in uc for p in style_props) and widget_path and "styleSheet" not in uc:
+        # 注意：用户显式编辑过 QSS 时（styleSheet 在改动集里）必须整段跳过本节。
+        # 本节会给已有 setStyleSheet 的字符串「追加」声明，而 5.10 节会「整体替换」
+        # 同一个节点——两者落在同一个 (行, 起列, 止列) 区间上，逐个套用会让第二次
+        # 替换按旧列偏移切开已经变长的文本，生成 `setStyleSheet('a;'b;')` 这种
+        # 语法都不合法的源码。显式 QSS 是用户看到的最终状态，本就应当由 5.10 全权负责。
         found_ss = False
         last_ss_line = None  # 记录该控件最后一个 setStyleSheet 的行号（含无法直接修改的）
         for node in ast.walk(tree):
@@ -326,7 +372,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 if "{" in arg.value:
                     new_css = arg.value.rstrip() + f"\n{widget_selector} {{ {css_extra} }}"
                 else:
-                    new_css = arg.value.rstrip().rstrip(";") + "; " + css_extra
+                    # 纯声明串：同名属性就地改值，避免堆出 color: A; color: B; …
+                    new_css = merge_css_decls(arg.value, css_items)
                 spans.append((arg.lineno, arg.col_offset, arg.end_col_offset,
                               repr(new_css), "颜色/字号"))
             else:
@@ -377,6 +424,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             anchor = last_ss_line or (getattr(creation_stmt, "end_lineno", None) or src_line)
             inserts.append((anchor, f'{widget_path}.setStyleSheet("{css}")',
                             "颜色/字号（新增样式表）"))
+    elif any(p in uc for p in style_props) and "styleSheet" in uc:
+        skipped.append("颜色/字号：已同时手工编辑 QSS，样式由「样式表」一项统一回写，此处不再追加")
 
     # 5) 布局边距/间距/拉伸
     # 思路：源码里「布局变量.addWidget(控件路径, ...)」一行同时暴露了布局变量
@@ -453,18 +502,31 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
                 inserts_before.append((addwidget_stmt.lineno, nl.join(missing_lines),
                                        "布局边距/间距（新增）"))
 
-            # stretch：改 addWidget 的 stretch 参数
+            # stretch：改 addWidget 的 stretch 参数。
+            # 只有「盒式布局」的 addWidget 才接受 stretch（QBoxLayout 家族）。
+            # QGridLayout.addWidget(w, row, col) / QStackedLayout.addWidget(w) 都不接受，
+            # 硬加 `, stretch=N)` 会生成启动即 TypeError 的源码；宁可跳过并提示。
             if "stretch" in lay_changed:
-                stretch_val = int(float(uc["stretch"]))
+                box_layouts = {"QHBoxLayout", "QVBoxLayout", "QBoxLayout"}
+                layout_type = current.get("parentLayoutType")
                 kw = next((k for k in addwidget.keywords if k.arg == "stretch"), None)
-                if kw is not None and isinstance(kw.value, ast.Constant):
-                    spans.append((kw.value.lineno, kw.value.col_offset,
-                                 kw.value.end_col_offset, str(stretch_val), "拉伸"))
+                # 布局类型未知（旧探针/单控件补丁）时退回结构判断：
+                # 只有 addWidget(控件) 单实参形式才可能是盒式布局。
+                box_ok = (layout_type in box_layouts) if layout_type \
+                    else (len(addwidget.args) <= 1)
+                if not box_ok:
+                    skipped.append(
+                        f"拉伸：{layout_type or '该布局'} 的 addWidget 不接受 stretch，需手动处理")
                 else:
-                    # 把右括号替换成 ", stretch=N)"，保留括号闭合
-                    endp = addwidget.end_col_offset
-                    spans.append((addwidget.end_lineno, endp - 1, endp,
-                                 f", stretch={stretch_val})", "拉伸"))
+                    stretch_val = int(float(uc["stretch"]))
+                    if kw is not None and isinstance(kw.value, ast.Constant):
+                        spans.append((kw.value.lineno, kw.value.col_offset,
+                                     kw.value.end_col_offset, str(stretch_val), "拉伸"))
+                    else:
+                        # 把右括号替换成 ", stretch=N)"，保留括号闭合
+                        endp = addwidget.end_col_offset
+                        spans.append((addwidget.end_lineno, endp - 1, endp,
+                                     f", stretch={stretch_val})", "拉伸"))
         else:
             skipped.append(f"布局：未找到 {widget_path}.addWidget 归属，{', '.join(lay_changed)} 需手动修改")
 
@@ -878,6 +940,21 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             inserts.append((anchor, f'{widget_path}.setVisible({vis_val})',
                             "可见性（新增）"))
 
+    # 同区间去重（结构性兜底）：同一 (行, 起列, 止列) 上只允许一条编辑。
+    # 一旦有两条，套用第二条时用的还是旧列偏移，会把已经变长/变短的文本切错，
+    # 产出 `setStyleSheet('a;'b;')`、`setText('<svg/>')` 这类语法都不合法的源码。
+    # 各段落职责本应互斥，这里做最后一道保险：保留先注册的那条并提示。
+    deduped_spans: list[tuple[int, int, int, str, str]] = []
+    seen_ranges: set[tuple[int, int, int]] = set()
+    for span in spans:
+        rng = (span[0], span[1], span[2])
+        if rng in seen_ranges:
+            skipped.append(f"{span[4]}：与同一位置的其它编辑重叠，已保留优先项（避免写坏源码）")
+            continue
+        seen_ranges.add(rng)
+        deduped_spans.append(span)
+    spans = deduped_spans
+
     # 按行、按列倒序把单行 span 合成到原始行上
     by_line: dict[int, list[tuple[int, int, str]]] = {}
     notes: dict[int, str] = {}
@@ -916,8 +993,11 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             "note": note + "（多行合并为单行）",
         })
 
-    # 插入新行（在锚点行之后）
-    for after_line, text, note in inserts:
+    # 插入新行（在锚点行之后）。
+    # 注意 reversed()：apply_patch 对同一行按列表顺序逐个 lines[pos:pos] = ...，
+    # 后插的会落在前面（每次都在同一位置插入），最终文件顺序与这里相反。
+    # 反向生成，落盘后才是「先算出的语句在前」，与源码阅读顺序一致。
+    for after_line, text, note in reversed(inserts):
         ind = indent_of(after_line)
         edits.append({
             "line": after_line,
@@ -927,8 +1007,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             "note": note,
         })
 
-    # 插入新行（在锚点行之前，缩进与锚点一致）
-    for before_line, text, note in inserts_before:
+    # 插入新行（在锚点行之前，缩进与锚点一致）；同样需要 reversed()，理由同上
+    for before_line, text, note in reversed(inserts_before):
         ind = indent_of(before_line)
         body = nl.join(ind + t for t in text.split(nl))
         edits.append({
@@ -953,6 +1033,67 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     }
 
 
+def _sorted_edits_desc(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """倒序处理：行号从大到小；同一行按 insertAfter -> 替换 -> insertBefore。"""
+    return sorted(
+        edits,
+        key=lambda e: (e["line"], 2 if e.get("insertAfter") else
+                       (0 if e.get("insertBefore") else 1)),
+        reverse=True,
+    )
+
+
+def _simulate(lines_in: list[str], edits: list[dict[str, Any]], nl: str,
+              verify_old: bool = True) -> tuple[bool, str]:
+    """在内存里把编辑套用到行数组上（不落盘）。
+
+    返回 (是否成功, 失败原因)。成功时 lines_in 被就地改写为结果。
+    写前校验与落盘共用同一段逻辑，避免两处实现漂移。
+    """
+    for ed in _sorted_edits_desc(edits):
+        new_lines = ed["new"].split(nl)
+
+        if ed.get("insertAfter"):
+            pos = ed["line"]  # 插到第 line 行之后 = 0 号位 line
+            if pos < 0 or pos > len(lines_in):
+                return False, f"插入位置（第 {ed['line']} 行后）不存在"
+            lines_in[pos:pos] = new_lines
+            continue
+
+        if ed.get("insertBefore"):
+            pos = ed["line"] - 1  # 插到第 line 行之前 = 0 号位 line-1
+            if pos < 0 or pos > len(lines_in):
+                return False, f"插入位置（第 {ed['line']} 行前）不存在"
+            lines_in[pos:pos] = new_lines
+            continue
+
+        idx = ed["line"] - 1
+        end_line = ed.get("endLine", ed["line"])
+        end_idx = end_line - 1
+        if idx < 0 or end_idx >= len(lines_in):
+            return False, f"第 {ed['line']} 行已不存在"
+        if verify_old:
+            old_check = (lines_in[idx] if end_line == ed["line"]
+                         else nl.join(lines_in[idx:end_idx + 1]))
+            if old_check != ed["old"]:
+                return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
+        lines_in[idx:end_idx + 1] = new_lines
+    return True, ""
+
+
+def _syntax_ok(text: str, path: str) -> tuple[bool, str]:
+    """回写结果必须仍可解析。这是最后一道防线：宁可拒绝写入，
+    也不能把用户的工程改成跑不起来的样子（列偏移算错、多处编辑互相叠加
+    都会生成语法错误的源码，而这类问题在生成阶段很难穷举拦截）。"""
+    try:
+        ast.parse(text, filename=path)
+    except SyntaxError as e:
+        return False, (f"回写结果存在语法错误（第 {e.lineno} 行），已放弃写入以免破坏源码：{e.msg}")
+    except Exception as e:  # 极端情况：解析器自身异常也不写
+        return False, f"回写结果无法校验，已放弃写入：{e!r}"
+    return True, ""
+
+
 def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
     """只在内存中校验补丁，供多文件事务写入前做全量检查。"""
     path = patch["file"]
@@ -960,23 +1101,11 @@ def validate_patch(patch: dict[str, Any]) -> tuple[bool, str]:
         lines, nl = _read_lines_for(path, patch.get("_encoding"))
     except OSError as e:
         return False, f"读取源码失败：{e}"
-    sorted_edits = sorted(
-        patch.get("edits", []),
-        key=lambda e: (e["line"], 2 if e.get("insertAfter") else
-                       (0 if e.get("insertBefore") else 1)), reverse=True)
-    for ed in sorted_edits:
-        if ed.get("insertAfter") or ed.get("insertBefore"):
-            continue
-        idx = ed["line"] - 1
-        end_line = ed.get("endLine", ed["line"])
-        end_idx = end_line - 1
-        if idx < 0 or end_idx >= len(lines):
-            return False, f"第 {ed['line']} 行已不存在"
-        old_check = (lines[idx] if end_line == ed["line"]
-                     else nl.join(lines[idx:end_idx + 1]))
-        if old_check != ed["old"]:
-            return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
-    return True, "补丁校验通过"
+    work = list(lines)
+    ok, msg = _simulate(work, patch.get("edits", []), nl)
+    if not ok:
+        return False, msg
+    return _syntax_ok(nl.join(work), path)
 
 
 def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[bool, str]:
@@ -988,47 +1117,12 @@ def apply_patch(patch: dict[str, Any], perform_copies: bool = True) -> tuple[boo
     except OSError as e:
         return False, f"读取源码失败：{e}"
 
-    # 倒序处理：行号从大到小；同一行先插入再替换（插入点在该行之后，
-    # 不影响该行自身的索引）。
-    sorted_edits = sorted(
-        patch["edits"],
-        # 同一行倒序处理顺序：insertAfter(2) -> 替换(1) -> insertBefore(0)
-        key=lambda e: (e["line"],
-                       2 if e.get("insertAfter") else
-                       (0 if e.get("insertBefore") else 1)),
-        reverse=True,
-    )
-    for ed in sorted_edits:
-        new_lines = ed["new"].split(nl)
-
-        if ed.get("insertAfter"):
-            pos = ed["line"]  # 插到第 line 行之后 = 0 号位 line
-            if pos < 0 or pos > len(lines):
-                return False, f"插入位置（第 {ed['line']} 行后）不存在"
-            lines[pos:pos] = new_lines
-            continue
-
-        if ed.get("insertBefore"):
-            pos = ed["line"] - 1  # 插到第 line 行之前 = 0 号位 line-1
-            if pos < 0 or pos > len(lines):
-                return False, f"插入位置（第 {ed['line']} 行前）不存在"
-            lines[pos:pos] = new_lines
-            continue
-
-        idx = ed["line"] - 1
-        end_line = ed.get("endLine", ed["line"])
-        end_idx = end_line - 1
-        if idx < 0 or end_idx >= len(lines):
-            return False, f"第 {ed['line']} 行已不存在"
-        # 校验旧块
-        if end_line == ed["line"]:
-            old_check = lines[idx]
-        else:
-            old_check = nl.join(lines[idx:end_idx + 1])
-        if old_check != ed["old"]:
-            return False, f"第 {ed['line']} 行已被外部修改，放弃回写（请重新检查）"
-        # 替换：单行直接换；多行把 [idx..end_idx] 换成 new（可能含换行）
-        lines[idx:end_idx + 1] = new_lines
+    ok, msg = _simulate(lines, patch["edits"], nl)
+    if not ok:
+        return False, msg
+    ok, msg = _syntax_ok(nl.join(lines), path)
+    if not ok:
+        return False, msg
 
     # 先复制图片（图片替换：新图复制到原目录），再写源码——
     # 复制失败时源码保持原样，避免出现「源码已改、图片没到位」的中间状态。
