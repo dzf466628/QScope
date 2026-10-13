@@ -211,23 +211,58 @@ public class ProbeSession
         return true;
     }
 
+    /// <summary>优雅退出的等待上限；超时就强杀。</summary>
+    private const int GracefulExitMs = 1200;
+    private const int KillWaitMs = 1500;
+
+    /// <summary>
+    /// 同步停止。**只给测试与非 UI 线程用** —— 它最坏会阻塞
+    /// 1200（等优雅退出）+ 1500（等强杀）+ 150（等退出日志落地）≈ 2.9 秒。
+    /// UI 上的退出/切工程请走 StopAsync()，否则用户看到的就是"点了没反应"。
+    /// </summary>
     public void Stop()
     {
         var proc = LiveProc;
         if (proc != null)
         {
             try { SendCommand("QUIT"); } catch { /* ignore */ }
-            // 探针收到 QUIT 会走 Qt 优雅退出（保留目标清理逻辑），给 2.5s 余量；
-            // 探针自身在 2.5s 后也有强杀兜底，这里超时再补一刀整树终止。
-            if (!proc.WaitForExit(2500))
+            if (!proc.WaitForExit(GracefulExitMs))
             {
                 try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
-                proc.WaitForExit(2000);
+                proc.WaitForExit(KillWaitMs);
             }
             // Exited 回调在线程池上异步触发（负责写退出日志与状态通知），
             // 给它一个很短的窗口落地，再释放句柄，避免日志丢失。
             Thread.Sleep(150);
         }
+        DisposeProc();
+    }
+
+    /// <summary>
+    /// 异步停止：等待与强杀全部在后台线程上做，UI 线程不阻塞。
+    ///
+    /// 这是「退出程序 / 回工程库卡住」的根因所在：目标程序收到 QUIT 后要跑完
+    /// 自己的收尾（Qt 退出、清理），这段时间以前是拿 UI 线程在干等，
+    /// 主窗口不重绘也不响应，看起来就是卡死。
+    /// </summary>
+    public async Task StopAsync()
+    {
+        var proc = LiveProc;
+        if (proc == null)
+        {
+            DisposeProc();
+            return;
+        }
+        await Task.Run(() =>
+        {
+            try { SendCommand("QUIT"); } catch { /* ignore */ }
+            if (!proc.WaitForExit(GracefulExitMs))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                proc.WaitForExit(KillWaitMs);
+            }
+            Thread.Sleep(150);
+        }).ConfigureAwait(true);
         DisposeProc();
     }
 

@@ -29,6 +29,13 @@ public class AppSettings
     public double? HomeWidth { get; set; }
     public double? HomeHeight { get; set; }
 
+    /// <summary>
+    /// 网页模式下内嵌浏览器占（浏览器 + 属性面板）宽度的比例。
+    /// 用比例而不是固定像素：固定 560px 在宽窗口下浏览器显得很小、
+    /// 在窄窗口下又挤掉属性面板，用户看到的"比例不对"就是这个。
+    /// </summary>
+    public double? BrowserColRatio { get; set; }
+
     private static string SettingsPath
     {
         get

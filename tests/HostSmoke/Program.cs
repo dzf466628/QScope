@@ -125,7 +125,10 @@ Thread.Sleep(400);
 // 只测探针命令是不够的：宿主与探针之间的文件路径传递、等待策略都在这一侧。
 Console.WriteLine("---- 测试 THUMB（工程缩略图）----");
 string thumbPath = Path.Combine(Path.GetTempPath(), $"qscope_hostsmoke_thumb_{Guid.NewGuid():N}.png");
+var swThumb = System.Diagnostics.Stopwatch.StartNew();
 bool thumbOk = session.CaptureThumbnailAsync(thumbPath, 10000).GetAwaiter().GetResult();
+swThumb.Stop();
+Console.WriteLine($"[smoke] THUMB 抓图耗时 = {swThumb.ElapsedMilliseconds} ms（工程库回首页时会等它）");
 long thumbSize = 0;
 bool pngSig = false;
 try
@@ -172,10 +175,13 @@ Console.WriteLine(pass
     ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok）"
     : "HOSTSMOKE FAIL");
 
+var swStop = System.Diagnostics.Stopwatch.StartNew();
 session.Stop();
+swStop.Stop();
+Console.WriteLine($"[smoke] Stop() 耗时 = {swStop.ElapsedMilliseconds} ms" +
+                  (swStop.ElapsedMilliseconds > 300 ? "  ← 同步版会冻结 UI 这么久" : ""));
 Thread.Sleep(1000);
 return pass ? 0 : 3;
-
 // ---------------------------------------------------------------------------
 
 // 改动历史的往返测试：造一个「工程 + 探针格式的 history.jsonl + 备份」，
@@ -336,6 +342,23 @@ static bool RunHistoryRoundTrip()
         Check("历史引用着的备份都还在磁盘上",
               referenced.All(b => onDisk.Contains(b)),
               $"引用 {referenced.Count} 个，磁盘 {onDisk.Count} 个");
+
+        // ---- TaskTimeout：不返回的任务必须被时间上限截断 ----
+        // 「回工程库」的第一步是抓缩略图，而抓图调用在不返回时会把整个界面
+        // 永久卡死（窗口还在、点什么都没反应）。这条守的就是那个上限。
+        Console.WriteLine("  -- TaskTimeout（防永久卡死）--");
+        // 声明成 Task（非泛型）才会走 Task 那个重载，否则会命中泛型版本
+        Task never = new TaskCompletionSource<bool>().Task;   // 永远不完成
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool done1 = TaskTimeout.WaitAsync(never, 300).GetAwaiter().GetResult();
+        sw.Stop();
+        Check("永不返回的任务会被超时截断", !done1, "竟然返回 true");
+        Check("超时耗时接近设定值（不是立即返回，也不是一直等）",
+              sw.ElapsedMilliseconds is >= 250 and < 1500, $"{sw.ElapsedMilliseconds} ms");
+
+        var quick = Task.FromResult(42);
+        var (done2, val2) = TaskTimeout.WaitAsync(quick, 5000).GetAwaiter().GetResult();
+        Check("正常完成的任务照常取到结果", done2 && val2 == 42, $"done={done2} val={val2}");
 
         return ok;
     }

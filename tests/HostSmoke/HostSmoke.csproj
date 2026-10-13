@@ -17,6 +17,7 @@
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\EntryProbe.cs" Link="EntryProbe.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\TaskTimeout.cs" Link="TaskTimeout.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\AppSettings.cs" Link="AppSettings.cs" />
   </ItemGroup>
 

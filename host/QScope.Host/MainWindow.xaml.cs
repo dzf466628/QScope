@@ -187,6 +187,10 @@ public partial class MainWindow : Window
         CmbViewport.SelectedIndex = 0;
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
+        // 拖完分隔条把结果换算成比例存起来：否则 GridSplitter 会把 Star 列写成固定像素，
+        // 之后窗口再变大浏览器列也不跟了（用户看到的"比例不对"）
+        BrowserSplitter.DragCompleted += (_, _) => CaptureBrowserRatio();
+        _browserRatio = _settings.BrowserColRatio ?? 0.45;
 
         if (_agentDir == null)
             AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
@@ -359,13 +363,34 @@ public partial class MainWindow : Window
     /// </summary>
     private bool _leavingToLibrary;
 
+    /// <summary>离开工程收尾的上限：到点先放行首页，避免被卡住的任务锁死在工程里。</summary>
+    private const int LeaveFuseMs = 12000;
+
+    /// <summary>把已放弃等待的任务的异常标记为已观察，避免变成未观察异常。</summary>
+    private static void ObserveFault(Task t)
+    {
+        _ = t.ContinueWith(x => { _ = x.Exception; },
+                           TaskContinuationOptions.OnlyOnFaulted);
+    }
+
     private async void ShowLibrary()
     {
         if (_leavingToLibrary) return;
         _leavingToLibrary = true;
         try
         {
-            await LeaveCurrentProjectAsync();
+            // 保险丝：离开工程里有若干异步收尾（抓缩略图、停目标程序、卸浏览器），
+            // 任何一步万一不返回（第三方 API 卡住），用户就会被永久锁在工作区里 ——
+            // 窗口还在、点什么都没反应。这里设个上限，到点无论如何先把首页显示出来。
+            var leaving = LeaveCurrentProjectAsync();
+            var finished = await Task.WhenAny(leaving, Task.Delay(LeaveFuseMs));
+            if (finished != leaving)
+            {
+                AppendLog($"离开工程超过 {LeaveFuseMs / 1000} 秒未收尾完，先显示工程库" +
+                          "（后台仍在继续收尾）");
+                ObserveFault(leaving);
+            }
+
             _inLibrary = true;
 
             LibraryRoot.Visibility = Visibility.Visible;
@@ -385,7 +410,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 离开当前工程。顺序有讲究：缩略图必须在目标进程还活着的时候抓，
-    /// 状态要在清空工作区之前存。
+    /// 状态要在清空工作区之前存，而耗时的停止动作必须挪出 UI 线程。
     /// </summary>
     private async Task LeaveCurrentProjectAsync()
     {
@@ -394,7 +419,20 @@ public partial class MainWindow : Window
 
         CaptureProjectState();
 
-        try { if (_session.IsRunning) _session.Stop(); } catch { /* ignore */ }
+        // 停目标程序：以前这里是同步 Stop()，UI 线程要干等目标退出（实测至少 ~0.45s，
+        // 目标自带退出逻辑时更久），点的瞬间就像卡住了。现在改成异步 + 状态提示。
+        if (_session.IsRunning)
+        {
+            TxtStatusLog.Text = "正在停止目标程序…";
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+            try { await _session.StopAsync(); } catch { /* ignore */ }
+        }
+        // 网页模式：先卸载页面再摘出可视树，卸载本身也要时间，给个提示
+        if (_mode == "web")
+        {
+            TxtStatusLog.Text = "正在卸载内嵌浏览器…";
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+        }
         try { _web.Detach(); } catch { /* ignore */ }
 
         // 浏览器是原生子窗口（HwndHost），不摘出可视树会盖住首页
@@ -551,7 +589,7 @@ public partial class MainWindow : Window
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             bool ok = _mode == "web"
                 ? await _web.CaptureThumbnailAsync(path)
-                : await _session.CaptureThumbnailAsync(path);
+                : await _session.CaptureThumbnailAsync(path, timeoutMs: 3000);
             if (ok) AppendLog("已更新工程缩略图");
         }
         catch { /* 缩略图失败不影响使用 */ }
@@ -678,11 +716,13 @@ public partial class MainWindow : Window
             if (!BrowserHost.Children.Contains(_browser))
                 BrowserHost.Children.Add(_browser);
             _browser.Visibility = Visibility.Visible;
-            BrowserColDef.Width = new GridLength(560);
             BrowserColDef.MinWidth = 320;   // 拖动下限
             SplitterColDef.Width = new GridLength(6);
             BrowserSplitter.Visibility = Visibility.Visible;
             BrowserBorder.Visibility = Visibility.Visible;
+            // 列宽按比例给（见 ApplyBrowserRatio），不再是固定 560px：
+            // 固定像素会让浏览器列在窗口变宽时不跟着长，看着"比例不对"。
+            ApplyBrowserRatio();
         }
         else
         {
@@ -696,6 +736,8 @@ public partial class MainWindow : Window
             SplitterColDef.Width = new GridLength(0);
             BrowserSplitter.Visibility = Visibility.Collapsed;
             BrowserBorder.Visibility = Visibility.Collapsed;
+            // 属性面板收回全部剩余宽度（浏览器的比例不再占用它）
+            PropsColDef.Width = new GridLength(1, GridUnitType.Star);
         }
 
         // 按当前模式的内容算最小宽度，并且只在装不下时放大。
@@ -765,6 +807,38 @@ public partial class MainWindow : Window
             }
         }
         UpdateSaveLabel();
+    }
+
+    /// <summary>
+    /// 浏览器列占（浏览器 + 属性面板）宽度的比例。默认 0.45。
+    /// </summary>
+    private double _browserRatio = 0.45;
+
+    /// <summary>把当前比例应用到两列的宽度上（都用 Star，窗口变宽时才会按比例一起长）。</summary>
+    private void ApplyBrowserRatio()
+    {
+        double r = Math.Clamp(_browserRatio, 0.15, 0.8);
+        BrowserColDef.Width = new GridLength(r, GridUnitType.Star);
+        PropsColDef.Width = new GridLength(1 - r, GridUnitType.Star);
+    }
+
+    /// <summary>
+    /// 用户拖过分隔条后，把结果**换算成比例**再写回，而不是留成固定像素。
+    /// GridSplitter 拖动后会把 Star 列写成绝对值，不换算的话拖一次就再也不随窗口
+    /// 缩放了 —— 那正是"比例不对"的由来。
+    /// </summary>
+    private void CaptureBrowserRatio()
+    {
+        if (_mode != "web") return;
+        double props = PropsColDef.ActualWidth;
+        double browser = BrowserColDef.ActualWidth;
+        double total = props + browser;
+        if (total <= 1) return;
+
+        _browserRatio = Math.Clamp(browser / total, 0.15, 0.8);
+        _settings.BrowserColRatio = _browserRatio;
+        try { _settings.Save(); } catch { /* 记不住不影响本次使用 */ }
+        ApplyBrowserRatio();
     }
 
     /// <summary>
@@ -849,21 +923,17 @@ public partial class MainWindow : Window
         var core = _browser.CoreWebView2;
         if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
 
-        // 自动缩放：保持视口宽高比铺满预览区（小视口放大、大视口缩小，取两方向的较小值）
+        // 缩放由**宽度**决定：让模拟出来的视口宽度正好铺满预览区，高度方向的溢出
+        // 靠滚动看（设备预览的通行做法，DevTools 也是这样）。
+        //
+        // 以前取 min(宽适配, 高适配)，于是宽预览区下页面只占一部分宽度、右边留一条空白，
+        // 看着就是"比例不对"。而且高适配会让手机预设被压得更小 —— 手机预览本来就该
+        // 是"填满宽度、纵向滚动"。
         double zoom = 1.0;
         if (opt.Width > 0)
         {
             double availW = BrowserHost.ActualWidth - 2;
-            double availH = BrowserHost.ActualHeight - 2;
-            if (availW > 0 && availW < opt.Width) zoom = availW / opt.Width;
-            if (availH > 0 && availH < opt.Height) zoom = Math.Min(zoom, availH / opt.Height);
-            if (availW > 0 && availW > opt.Width && availH > 0)
-            {
-                // 预设比预览区小：放大铺满（受另一方向限制）
-                double fitW = availW / opt.Width;
-                double fitH = availH / opt.Height;
-                zoom = Math.Min(fitW, fitH);
-            }
+            if (availW > 1) zoom = availW / opt.Width;
         }
         try { _browser.ZoomFactor = Math.Clamp(zoom, 0.1, 3.0); } catch { /* 未就绪忽略 */ }
 
@@ -3242,11 +3312,104 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        // 顺序：先存工程状态（此时会话还在，能记下规模），再收尾进程。
-        try { CaptureProjectState(); } catch { /* ignore */ }
-        try { _session.Stop(); } catch { /* ignore */ }
-        try { _web.Shutdown(); } catch { /* ignore */ }
+        // 收尾已经在 OnClosing 里做完了（那里是异步且带反馈的），
+        // 这里只兜底保存一次全局设置。
         try { SaveSettings(); } catch { /* ignore */ }
         base.OnClosed(e);
+    }
+
+    /// <summary>收尾是否已经跑完（跑完才真正放行关闭）。</summary>
+    private bool _shutdownDone;
+    private bool _shutdownRunning;
+    private bool _closeConfirmed;
+
+    /// <summary>
+    /// 关闭前先把耗时的收尾挪出 UI 线程。
+    ///
+    /// 以前是全部塞在 OnClosed 里同步做：停目标程序要等它优雅退出
+    ///（实测响应再快的目标也要 ~0.45s，目标自己有退出逻辑时更久，
+    /// 上限 ~2.9s），网页模式还要加上内嵌浏览器的销毁。UI 线程全程在干等，
+    /// 窗口不重绘、不响应，用户看到的就是"点退出之后卡住"。
+    ///
+    /// 现在：保存状态（快）→ 取消本次关闭 → 后台收尾 + 状态提示 → 再真正关闭。
+    /// </summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_shutdownDone)
+        {
+            base.OnClosing(e);
+            return;
+        }
+
+        // 有未保存改动时先问一句（关程序和回工程库一样，不能静默丢弃）
+        if (!_closeConfirmed)
+        {
+            if (!ConfirmLeaveProject())
+            {
+                e.Cancel = true;
+                return;
+            }
+            _closeConfirmed = true;
+        }
+
+        // 保存工程状态要在停进程之前（此时还能读到规模等信息），且很快
+        try { CaptureProjectState(); } catch { /* ignore */ }
+
+        // 只有真的有东西要收尾才走异步：目标程序在跑，或内嵌浏览器真的挂在可视树上。
+        // 不能只看 _mode —— 回首页不会重置它，从网页工程回到库再关窗口会白白走一遍收尾。
+        bool browserLive = _browser.CoreWebView2 != null && BrowserHost.Children.Contains(_browser);
+        bool mustWait = _session.IsRunning || browserLive;
+        if (!mustWait)
+        {
+            _shutdownDone = true;
+            try { _web.Shutdown(); } catch { /* ignore */ }
+            base.OnClosing(e);
+            return;
+        }
+
+        e.Cancel = true;              // 先不放行，等收尾跑完再关
+        if (_shutdownRunning) return; // 收尾在途，重复点关闭不再触发
+        _shutdownRunning = true;
+        _ = ShutdownThenCloseAsync();
+    }
+
+    private async Task ShutdownThenCloseAsync()
+    {
+        try
+        {
+            IsEnabled = false;
+            TxtState.Text = "正在退出…";
+            TxtStatusLog.Text = _session.IsRunning
+                ? "正在停止目标程序（等它自己退出，超时会强制结束）…"
+                : "正在关闭内嵌浏览器…";
+            AppendLog(TxtStatusLog.Text);
+            // 让上面的提示先渲染出来，否则异步收尾可能抢在重绘之前
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+
+            // 停目标程序：等待与强杀都在后台线程（以前是 UI 线程干等，就是卡顿来源）
+            if (_session.IsRunning)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                await _session.StopAsync();
+                AppendLog($"目标程序已停止（{sw.ElapsedMilliseconds} ms）");
+            }
+
+            // 浏览器先卸载页面再销毁，否则销毁时要等页面自己收尾，更慢。
+            // 注意 Dispose 必须在 UI 线程上做（WebView2 的要求），所以这里不 await Task.Run。
+            try
+            {
+                TxtStatusLog.Text = "正在关闭内嵌浏览器…";
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+                _web.Detach();       // 内部 ClosePage：把页面导到 about:blank
+                _web.Shutdown();     // 释放内嵌浏览器
+            }
+            catch { /* ignore */ }
+        }
+        catch { /* 收尾失败也必须能关掉窗口，不能把用户锁死在程序里 */ }
+        finally
+        {
+            _shutdownDone = true;
+            try { Close(); } catch { /* ignore */ }
+        }
     }
 }

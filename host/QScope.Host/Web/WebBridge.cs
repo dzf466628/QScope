@@ -165,15 +165,30 @@ public class WebBridge
     /// <summary>
     /// 整页截图，用作工程库首页的卡片缩略图。切离工程前调用。
     /// 与「元素预览」不同：这个是整页，不需要先选中元素。
+    ///
+    /// **必须带超时**：WebView2 的 CapturePreviewAsync 在浏览器进程出问题
+    ///（崩溃、被外部结束、页面卡在加载）时可能一直不返回。这里是
+    /// 「回工程库」流程的前置步骤，没有超时就会把整个回首页永久卡死 ——
+    /// 窗口还在、界面还在，但点什么都没反应。
     /// </summary>
-    public async Task<bool> CaptureThumbnailAsync(string outPath)
+    public async Task<bool> CaptureThumbnailAsync(string outPath, int timeoutMs = 3000)
     {
         try
         {
             var core = _webView?.CoreWebView2;
             if (core == null) return false;
-            using var ms = new MemoryStream();
-            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+
+            // 超时路径下不销毁这个流：截图任务可能仍在后台写它，
+            // 提前 Dispose 会让它在后台抛异常（而且没人观察）。
+            var ms = new MemoryStream();
+            var capture = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            if (!await Services.TaskTimeout.WaitAsync(capture, timeoutMs))
+            {
+                OnLog?.Invoke($"缩略图抓取超时（{timeoutMs} ms），跳过（不影响打开工程）");
+                return false;
+            }
+            await capture;   // 让可能的异常走下面的 catch
+
             var bytes = ms.ToArray();
             if (bytes.Length == 0) return false;
             var tmp = outPath + ".tmp";
