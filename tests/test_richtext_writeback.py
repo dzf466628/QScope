@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """回归测试：富文本回写保留字号 + f-string setStyleSheet 后插入不被覆盖。"""
-import os, sys, tempfile, ast
+import os, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
 
 from qscope_probe import source_patch as sp

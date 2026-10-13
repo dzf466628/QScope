@@ -37,10 +37,12 @@ public static class WebTreeMerge
             }
             else
             {
-                // 全新节点：Link 后插入
+                // 全新节点：Link 后插入（必须同样登记进 kept，
+                // 否则会被下方的孤儿清理循环误删——曾导致树面板全空）
                 Link(newNode, null);
                 existing.Insert(target, newNode);
                 oldMap[newNode.Path] = newNode;
+                kept.Add(newNode.Path);
             }
             target++;
         }
@@ -79,7 +81,15 @@ public static class WebTreeMerge
         if (x is null || y is null) return false;
         return x.Color == y.Color && x.Background == y.Background
             && Math.Abs(x.FontSize - y.FontSize) < 0.01
-            && x.FontFamily == y.FontFamily && x.Bold == y.Bold && x.Italic == y.Italic;
+            && x.FontFamily == y.FontFamily && x.Bold == y.Bold && x.Italic == y.Italic
+            && Math.Abs(x.MarginTop - y.MarginTop) < 0.01
+            && Math.Abs(x.MarginRight - y.MarginRight) < 0.01
+            && Math.Abs(x.MarginBottom - y.MarginBottom) < 0.01
+            && Math.Abs(x.MarginLeft - y.MarginLeft) < 0.01
+            && Math.Abs(x.PaddingTop - y.PaddingTop) < 0.01
+            && Math.Abs(x.PaddingRight - y.PaddingRight) < 0.01
+            && Math.Abs(x.PaddingBottom - y.PaddingBottom) < 0.01
+            && Math.Abs(x.PaddingLeft - y.PaddingLeft) < 0.01;
     }
 
     /// <summary>把新快照数据复制到现有节点（不动 Kids/Parent/IsExpanded/PropsDirty）。</summary>

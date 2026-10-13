@@ -139,7 +139,6 @@ def main():
             ("marginL", "25"),
             ("spacing", "30"),
         ]
-        ver = data["version"]
         for prop, val in changes:
             proc.stdin.write(f"SET:{hexid}:{prop}:{val}\n")
             proc.stdin.flush()

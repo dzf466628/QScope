@@ -15,7 +15,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 网页工程模式：内嵌浏览器（系统 WebView2 运行时已由启动检测保证） -->
+    <!-- 网页工程模式：内嵌浏览器。打开工程时会先探测 WebView2 运行时
+         （WebBridge.EnsureRuntimeAvailable），缺失时给出安装指引 -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
   </ItemGroup>
 

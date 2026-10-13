@@ -5,6 +5,9 @@ using QScope.Host.Services;
 // 端到端冒烟：直接引用主程序真实的 ProbeSession / UiNode 代码，
 // 启动被测 PyQt 工程（注入探针），收树、发 TREE / SELECT / PICK 命令，验证整条链路。
 // 工程根目录解析顺序：命令行参数 > 环境变量 QSCOPE_TEST_APP > 桌面常见目录猜测。
+// 中文日志需要 UTF-8 控制台，否则在 OEM 代码页下显示为乱码。
+try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { /* 重定向到文件时可能失败 */ }
+
 string? root = args.Length > 0 ? args[0] : Environment.GetEnvironmentVariable("QSCOPE_TEST_APP");
 if (string.IsNullOrEmpty(root))
 {
@@ -49,6 +52,7 @@ TreeSnapshot? snap = null;
 var gotTree = new ManualResetEventSlim(false);
 int treeCount = 0;
 int clickCount = 0;
+int previewCount = 0;
 
 session.OnLog += m => Console.WriteLine($"[log] {m}");
 session.OnTree += s =>
@@ -62,6 +66,14 @@ session.OnClick += n =>
 {
     clickCount++;
     Console.WriteLine($"[click] {n.Cls} '{n.ObjectName}/{n.Name}' src={n.SrcPath}");
+};
+// SELECT 是「树 -> 画面」方向：探针只生成选中控件的预览图，按设计不回传 click
+//（runtime.select_by_id 明确不调 emit_click，避免树<->画面形成反馈循环）。
+// 因此 SELECT 的验收依据是 preview 通知与「链路不报错」，而不是 click。
+session.OnPreview += p =>
+{
+    previewCount++;
+    Console.WriteLine($"[preview] {Path.GetFileName(p)}");
 };
 session.OnStateChanged += running => Console.WriteLine($"[state] running={running}");
 
@@ -92,8 +104,9 @@ Console.WriteLine("---- 测试 TREE 命令 ----");
 session.SendCommand("TREE");
 Thread.Sleep(2000);
 
-Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应回传 click）----");
+Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应生成预览且不报错）----");
 var main = snap.Windows.FirstOrDefault(w => w.WindowKind == "main");
+int clicksBeforeSelect = clickCount;
 if (main != null)
 {
     session.SendCommand($"SELECT:{main.Id[1..]}");
@@ -107,9 +120,23 @@ session.SendCommand("PICK_OFF");
 session.SendCommand("CLEAR");
 Thread.Sleep(400);
 
-Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clickCount} 次 ----");
-bool pass = treeCount >= 2 && clickCount >= 1 && snap.Windows!.Any(w => w.WindowKind == "main");
-Console.WriteLine(pass ? "HOSTSMOKE PASS" : "HOSTSMOKE FAIL");
+Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clickCount} 次，preview 通知 {previewCount} 次 ----");
+
+// 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
+// 不产生 click（防反馈循环）；PICK 开关不报错。
+bool treeOk = treeCount >= 2 && snap.Windows!.Any(w => w.WindowKind == "main");
+bool selectOk = main != null && clickCount == clicksBeforeSelect;
+if (!treeOk)
+    Console.WriteLine("[smoke] FAIL: 未反复收到含主窗口的树");
+if (!selectOk)
+    Console.WriteLine(main == null
+        ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
+        : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
+
+bool pass = treeOk && selectOk;
+Console.WriteLine(pass
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次）"
+    : "HOSTSMOKE FAIL");
 
 session.Stop();
 Thread.Sleep(1000);

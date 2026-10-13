@@ -18,6 +18,7 @@ public class ProbeSession
     private string _workdir = "";
     private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
     private readonly object _stdinLock = new();
+    private readonly object _treeLock = new();   // 保护 _pendingTree / _treePending
     private TreeSnapshot? _pendingTree;
     private bool _treePending;
 
@@ -78,11 +79,13 @@ public class ProbeSession
         try
         {
             // PowerShell 单引号转义；用 .Contains 做字面子串匹配，
-            // 避免 -like 把工程路径中的 [ ] 等字符当作通配符
+            // 避免 -like 把工程路径中的 [ ] 等字符当作通配符。
+            // Name LIKE 'python%'：除 python.exe/pythonw.exe 外，也覆盖
+            // python3.13.exe 等带版本号命名的解释器（误伤面极小）。
             string wd = workdir.Replace("'", "''");
             string entryName = Path.GetFileName(entry).Replace("'", "''");
             string ps =
-                $"$procs = Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | " +
+                $"$procs = Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | " +
                 $"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{wd}') -and $_.CommandLine.Contains('{entryName}') }}; " +
                 $"if ($procs) {{ $procs | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Output $_.ProcessId }} }}";
             var kill = Process.Start(new ProcessStartInfo
@@ -120,6 +123,7 @@ public class ProbeSession
         }
 
         KillExisting(workdir, entry);
+        DisposeProc();   // 释放上一次会话残留的进程对象
 
         _workdir = workdir;
         _session = "s" + Guid.NewGuid().ToString("N").Substring(0, 10);
@@ -159,9 +163,17 @@ public class ProbeSession
             _proc.ErrorDataReceived += (_, e) => { if (e.Data != null) Log("[stderr] " + e.Data); };
             _proc.Exited += (_, _) =>
             {
-                var exited = _proc;
-                OnStateChanged?.Invoke(false);
-                Log($"目标进程已退出（ExitCode={exited?.ExitCode}）");
+                // 防御性包裹：Stop() 会 Dispose 进程对象，若回调此刻在途，
+                // 直接访问 ExitCode 可能抛 ObjectDisposedException。
+                try
+                {
+                    var exited = _proc;
+                    int? code = null;
+                    try { code = exited?.ExitCode; } catch { /* 已释放，取不到码 */ }
+                    OnStateChanged?.Invoke(false);
+                    Log($"目标进程已退出（ExitCode={code?.ToString() ?? "?"}）");
+                }
+                catch { /* ignore */ }
             };
             if (!_proc.Start())
             {
@@ -199,7 +211,24 @@ public class ProbeSession
                 try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
                 proc.WaitForExit(2000);
             }
+            // Exited 回调在线程池上异步触发（负责写退出日志与状态通知），
+            // 给它一个很短的窗口落地，再释放句柄，避免日志丢失。
+            Thread.Sleep(150);
         }
+        DisposeProc();
+    }
+
+    /// <summary>
+    /// 释放进程对象（含重定向管道与退出事件的 OS 句柄）。
+    /// 反复「启动 → 停止」不释放会持续泄漏句柄；Exited 处理器已做防御性包裹，
+    /// 因此这里释放不会因为回调在途而抛异常。
+    /// </summary>
+    private void DisposeProc()
+    {
+        var p = _proc;
+        _proc = null;
+        if (p == null) return;
+        try { p.Dispose(); } catch { /* ignore */ }
     }
 
     public void SendCommand(string cmd)
@@ -307,19 +336,30 @@ public class ProbeSession
                 }
             }
             if (snap == null) return;
-            // 节流：200ms 窗口内的多次树更新合并为最后一次，避免 UI 频繁重建闪烁
-            _pendingTree = snap;
-            if (!_treePending)
+            // 节流：200ms 窗口内的多次树更新合并为最后一次，避免 UI 频繁重建闪烁。
+            // 「写待发快照」与「取待发快照并复位标志」都必须在同一把锁内完成：
+            // 否则在「读快照」与「复位标志」之间到达的新快照会被吞掉
+            //（它看到 _treePending 仍为 true 就不再另起任务，随后标志被复位）。
+            bool needTask;
+            lock (_treeLock)
             {
-                _treePending = true;
-                Task.Run(async () =>
-                {
-                    await Task.Delay(200);
-                    var tree = _pendingTree;
-                    _treePending = false;
-                    if (tree != null) OnTree?.Invoke(tree);
-                });
+                _pendingTree = snap;
+                needTask = !_treePending;
+                if (needTask) _treePending = true;
             }
+            if (!needTask) return;
+            Task.Run(async () =>
+            {
+                await Task.Delay(200);
+                TreeSnapshot? tree;
+                lock (_treeLock)
+                {
+                    tree = _pendingTree;
+                    _pendingTree = null;
+                    _treePending = false;
+                }
+                if (tree != null) OnTree?.Invoke(tree);
+            });
         }
         catch (Exception e)
         {

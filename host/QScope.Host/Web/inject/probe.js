@@ -15,6 +15,9 @@
                       HEAD: 1, NOSCRIPT: 1, TEMPLATE: 1, BASE: 1 };
   var MAX_DEPTH = 14;
   var MAX_TEXT = 80;
+  // 节点总数上限：超大页面只枚举前 MAX_NODES 个，truncated=true 提示宿主
+  var MAX_NODES = 4000;
+  var nodeCount = 0;
 
   // ---------------- 工具 ----------------
 
@@ -78,16 +81,27 @@
 
   // ---------------- DOM 枚举 ----------------
 
-  function enumNode(el, depth) {
+  function isSvgRoot(el) {
+    // <svg> 与其内部子元素都在 SVG 命名空间；按根元素判定折叠整棵子树
+    return el.namespaceURI && el.namespaceURI.indexOf("svg") >= 0;
+  }
+
+  function enumNode(el, depth, inSvg) {
     if (depth > MAX_DEPTH) return null;
+    nodeCount++;
+    if (nodeCount > MAX_NODES) return null; // 超限剪枝，enumAll 里上报 truncated
     var kids = [];
     var children = el.children;
-    for (var i = 0; i < children.length; i++) {
-      var c = children[i];
-      if (IGNORE_TAGS[c.tagName]) continue;
-      if (c.hasAttribute && c.hasAttribute("data-qscope")) continue; // 我们的 overlay
-      var kn = enumNode(c, depth + 1);
-      if (kn) kids.push(kn);
+    // SVG 子树折叠为叶子：svg 内部（path/g/rect…）对样式回写没有价值，只产生噪声
+    var foldKids = inSvg;
+    if (!foldKids) {
+      for (var i = 0; i < children.length; i++) {
+        var c = children[i];
+        if (IGNORE_TAGS[c.tagName]) continue;
+        if (c.hasAttribute && c.hasAttribute("data-qscope")) continue; // 我们的 overlay
+        var kn = enumNode(c, depth + 1, isSvgRoot(c));
+        if (kn) kids.push(kn);
+      }
     }
     var rect = el.getBoundingClientRect();
     var cs = window.getComputedStyle(el);
@@ -108,6 +122,15 @@
         ff: (cs.fontFamily || "").split(",")[0].replace(/["']/g, "").trim(),
         b: cs.fontWeight === "bold" || parseInt(cs.fontWeight, 10) >= 600,
         i: cs.fontStyle === "italic",
+        // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
+        mt: parseFloat(cs.marginTop) || 0,
+        mr: parseFloat(cs.marginRight) || 0,
+        mb: parseFloat(cs.marginBottom) || 0,
+        ml: parseFloat(cs.marginLeft) || 0,
+        pt: parseFloat(cs.paddingTop) || 0,
+        pr: parseFloat(cs.paddingRight) || 0,
+        pb: parseFloat(cs.paddingBottom) || 0,
+        pl: parseFloat(cs.paddingLeft) || 0,
       },
       k: kids,
     };
@@ -116,8 +139,11 @@
   function enumAll() {
     var root = document.body || document.documentElement;
     if (!root) return null;
-    var tree = enumNode(root, 0);
-    return { title: document.title || "", count: countNodes(tree), tree: tree };
+    nodeCount = 0;
+    var tree = enumNode(root, 0, false);
+    var page = (location.pathname || "").replace(/^\//, "");
+    return { title: document.title || "", count: countNodes(tree), tree: tree,
+             page: page || "index.html", truncated: nodeCount > MAX_NODES };
   }
 
   function countNodes(n) {

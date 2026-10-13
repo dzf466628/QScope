@@ -11,6 +11,7 @@ public class AppSettings
 {
     public string? Workdir { get; set; }
     public string? PythonExe { get; set; }
+    public string? WebWorkdir { get; set; }   // 网页模式上次打开的工程目录
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public double? WindowWidth { get; set; }

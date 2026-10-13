@@ -3,8 +3,6 @@
 import os, sys, tempfile, ast
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
 
-from qscope_probe import source_patch
-
 sample = '''from PyQt6.QtWidgets import QLabel
 logo = QLabel()
 logo.setText(

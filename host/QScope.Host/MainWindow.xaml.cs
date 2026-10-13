@@ -15,24 +15,6 @@ namespace QScope.Host;
 
 public partial class MainWindow : Window
 {
-    // ========== Win32 API（禁用最大化按钮） ==========
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
-        const int GWL_STYLE = -16;
-        const int WS_MAXIMIZEBOX = 0x10000;
-        int style = GetWindowLong(hwnd, GWL_STYLE);
-        SetWindowLong(hwnd, GWL_STYLE, style & ~WS_MAXIMIZEBOX);
-    }
-
-    // ========== Win32 API（窗口嵌入用） ==========
-
     private readonly ProbeSession _session = new();
     private readonly ObservableCollection<UiNode> _rootList = new();
     private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
@@ -48,7 +30,21 @@ public partial class MainWindow : Window
     private readonly List<Action> _propertyCommitters = new();
     private bool _syncingFromProbe;
     private bool _rendering;
+    private bool _starting;   // 启动流程在途（跨 await 的重复点击保护）
     private string? _pendingPickId;  // 拾取后待树刷新完成再选中
+    // 当前模式："pyqt"（桌面工程注入）| "web"（网页工程，同一棵树/属性面板 + 最右内嵌浏览器）
+    private string _mode = "pyqt";
+    private readonly Web.WebModeController _web;
+
+    /// <summary>
+    /// 内嵌浏览器（网页模式专属）。HwndHost 子窗口常驻可视树会在模式切换时
+    /// 留下黑色残影盖住 WPF 内容，因此按需挂载/移除，PyQt 模式彻底不在树中。
+    /// </summary>
+    private readonly Microsoft.Web.WebView2.Wpf.WebView2 _browser =
+        new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x20, 0x20, 0x24) };
+
+    /// <summary>浏览器视口预设（Width=0 表示自适应列宽）。</summary>
+    private sealed record ViewportOption(string Name, double Width, double Height);
 
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
     private static readonly Brush OkBrush = (Brush)Application.Current.FindResource("OkBrush");
@@ -87,6 +83,78 @@ public partial class MainWindow : Window
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
         _session.OnPreview += path => Dispatcher.Invoke(() => UpdatePreview(path));
 
+        // ---- 网页模式控制器（复用同一棵树、同一属性面板，仅浏览器列专属） ----
+        _web = new Web.WebModeController(this, Tree, PropsScroll, PropsPanel, _browser);
+        _web.Log += msg => Dispatcher.Invoke(() => AppendLog(msg));
+        // 状态文字变化也同步一次按钮可用性：网页工程打开/失败/崩溃都会走这里，
+        // 而「拾取 / 重抓」的可用性取决于网页工程是否已就绪。
+        _web.StateText += t => Dispatcher.Invoke(() =>
+        {
+            TxtState.Text = t;
+            SyncModeButtons();
+        });
+        _web.StateOk += ok => Dispatcher.Invoke(() =>
+            DotState.Fill = ok ? OkBrush : (Brush)FindResource("TextDimBrush"));
+        _web.PickStateSync += on => Dispatcher.Invoke(() =>
+        {
+            if (BtnPick.IsChecked != on) BtnPick.IsChecked = on; // 页面侧 ESC 退出同步回开关
+        });
+        _web.StatsText += s => Dispatcher.Invoke(() => TxtStats.Text = s);
+        _web.PageReady += () => Dispatcher.Invoke(ApplyViewport); // 导航完成重算视口缩放
+        _web.ElementPreview += (bytes, path) => Dispatcher.Invoke(() =>
+        {
+            // 与 PyQt 模式对称的「元素预览」：显示选中元素的当前渲染截图
+            if (bytes is { Length: > 0 })
+            {
+                try
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    using var ms = new MemoryStream(bytes);
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    PreviewImage.Source = bmp;
+                    PreviewLabel.Text = "元素预览 · " + path;
+                    PreviewBorder.Visibility = Visibility.Visible;
+                }
+                catch { /* 截图解码失败保持上一张 */ }
+            }
+        });
+        _web.ChangesChanged += () => Dispatcher.Invoke(UpdateSaveLabel);
+        _web.SearchClearedByPick += () => Dispatcher.Invoke(() =>
+        {
+            if (TxtSearch.Text.Length > 0)
+            {
+                TxtSearch.Text = "";
+                AppendLog("已清空搜索过滤以定位拾取元素");
+            }
+        });
+        _web.BrowserFatal += _ => Dispatcher.Invoke(() =>
+        {
+            BtnPick.IsChecked = false;
+            MessageBox.Show(this,
+                "内嵌浏览器进程已退出，页面不可用。\n请重新选择工程打开。",
+                "QScope · 网页工程", MessageBoxButton.OK, MessageBoxImage.Warning);
+        });
+
+        // ---- 浏览器视口预设（常用比例 / 各端尺寸） ----
+        CmbViewport.ItemsSource = new List<ViewportOption>
+        {
+            new("自适应列宽", 0, 0),
+            new("手机 375 × 667（9:16）", 375, 667),
+            new("手机 390 × 844（约19.5:9）", 390, 844),
+            new("平板 768 × 1024（3:4）", 768, 1024),
+            new("小桌面 1024 × 768（4:3）", 1024, 768),
+            new("桌面 1280 × 800（16:10）", 1280, 800),
+            new("桌面 1920 × 1080（16:9）", 1920, 1080),
+        };
+        CmbViewport.DisplayMemberPath = nameof(ViewportOption.Name);
+        CmbViewport.SelectedIndex = 0;
+        // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
+        BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
+
         if (_agentDir == null)
             AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
         else
@@ -101,7 +169,10 @@ public partial class MainWindow : Window
     {
         if (_settings.WindowWidth is { } w && _settings.WindowHeight is { } h)
         {
-            Width = w; Height = h;
+            // 启动时固定是 PyQt 布局（浏览器列收起），上次保存的宽窗口直接还原会出现
+            // 大片空白——宽度夹在 [MinWidth, 820] 的紧凑范围；网页模式打开时再拉宽
+            Width = Math.Clamp(w, MinWidth, 820);
+            Height = Math.Max(h, MinHeight);
             if (_settings.WindowLeft is { } l && _settings.WindowTop is { } t)
             {
                 // 仅当保存的位置仍在虚拟屏幕内才恢复：外接显示器移除后旧坐标
@@ -149,21 +220,264 @@ public partial class MainWindow : Window
 
     private void BtnBrowse_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "选择 PyQt 工程根目录（含 main.py）" };
+        var dlg = new OpenFolderDialog { Title = "选择工程文件夹（自动识别 PyQt / 网页工程）" };
+        // 初始目录停在对应模式上次打开的工程，减少翻找
+        var last = _mode == "web" ? _settings.WebWorkdir : _settings.Workdir;
+        if (!string.IsNullOrEmpty(last) && Directory.Exists(last))
+            dlg.InitialDirectory = last;
         if (dlg.ShowDialog(this) != true) return;
-        _workdir = dlg.FolderName;
-        TxtWorkdir.Text = _workdir;
+        DetectAndOpenProject(dlg.FolderName);
+    }
 
-        // 入口探测：根目录 main.py
-        if (File.Exists(Path.Combine(_workdir, "main.py")))
-            _entry = "main.py";
+    /// <summary>
+    /// 选择工程后自动分型：含 main.py → PyQt 注入模式；含 index.html 等网页入口 →
+    /// 网页模式（内嵌浏览器自动显示在最右侧）。同一窗口承载，无需用户手动切换。
+    /// </summary>
+    private void DetectAndOpenProject(string folder)
+    {
+        if (File.Exists(Path.Combine(folder, "main.py")))
+        {
+            // 从网页模式切到 PyQt 工程：有未保存改动时先确认，避免静默丢弃
+            if (_mode == "web" && !_web.ConfirmDetach()) return;
+            SetMode("pyqt");
+            _workdir = folder;
+            TxtWorkdir.Text = _workdir;
 
-        // Python 探测：优先工程虚拟环境（.venv / venv / env），再全局
-        _pythonExe = FindVenvPython(_workdir) ?? FindGlobalPython();
-        TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
+            // 入口探测：根目录 main.py
+            if (File.Exists(Path.Combine(_workdir, "main.py")))
+                _entry = "main.py";
 
-        AppendLog($"已选择工程：{_workdir}");
-        AppendLog(_pythonExe != null ? $"Python：{_pythonExe}" : "未自动找到 Python，请手动选择");
+            // Python 探测：优先工程虚拟环境（.venv / venv / env），再全局
+            _pythonExe = FindVenvPython(_workdir) ?? FindGlobalPython();
+            TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
+
+            AppendLog($"已选择工程：{_workdir}");
+            AppendLog(_pythonExe != null ? $"PyQt 工程 · Python：{_pythonExe}" : "未自动找到 Python，请手动选择");
+            return;
+        }
+
+        if (Web.WebBridge.FindEntry(folder) != null)
+        {
+            SetMode("web");
+            AppendLog($"已选择工程：{folder}");
+            AppendLog("网页工程 · 正在内嵌浏览器中打开…");
+            _ = _web.OpenProjectAsync(folder);
+            // 记住网页工程目录（下次「选择工程」对话框可从上次位置开始）
+            try
+            {
+                _settings.WebWorkdir = folder;
+                _settings.Save();
+            }
+            catch { /* 设置保存失败不影响使用 */ }
+            return;
+        }
+
+        MessageBox.Show(this,
+            "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html）。\n" +
+            "请确认选择了正确的工程文件夹。",
+            "QScope");
+    }
+
+    // ---------------- 模式切换 ----------------
+
+    /// <summary>
+    /// 切换 PyQt / 网页模式。同一时刻只打开一个工程；
+    /// 控件树与属性面板全程复用（切数据源与模板），网页模式仅额外在最右展开内嵌浏览器列。
+    /// 浏览器是 HwndHost（Win32 子窗口）：PyQt 模式必须整体移出可视树，
+    /// 只靠 Visibility/列宽收起会留下黑色残影盖住 WPF 内容。
+    /// </summary>
+    private void SetMode(string mode)
+    {
+        if (_mode == mode) return;
+        _mode = mode;
+        bool web = mode == "web";
+
+        // ---- 浏览器列：动态挂载/移除（先于树切换，避免布局竞态） ----
+        if (web)
+        {
+            if (!BrowserHost.Children.Contains(_browser))
+                BrowserHost.Children.Add(_browser);
+            _browser.Visibility = Visibility.Visible;
+            BrowserColDef.Width = new GridLength(560);
+            BrowserColDef.MinWidth = 320;   // 拖动下限
+            SplitterColDef.Width = new GridLength(6);
+            BrowserSplitter.Visibility = Visibility.Visible;
+            BrowserBorder.Visibility = Visibility.Visible;
+            // 切换工程窗口跟随切换：三栏布局需要更宽
+            MinWidth = 1100;
+            if (Width < MinWidth) Width = MinWidth;
+        }
+        else
+        {
+            // 卸载网页：只移出可视树不够，旧页面仍在后台跑并继续推送事件
+            // （会覆盖状态栏统计、清空搜索框），渲染进程也一直占内存。
+            _web.Detach();
+            BrowserHost.Children.Remove(_browser);   // 彻底移出可视树，根除黑色残影
+            _browser.Visibility = Visibility.Collapsed;
+            BrowserColDef.Width = new GridLength(0);
+            BrowserColDef.MinWidth = 0;
+            SplitterColDef.Width = new GridLength(0);
+            BrowserSplitter.Visibility = Visibility.Collapsed;
+            BrowserBorder.Visibility = Visibility.Collapsed;
+            // 切回 PyQt 工程窗口同步收窄（浏览器列已收起，宽窗只剩空白）
+            MinWidth = 760;
+            if (Width > 820) Width = 820;
+        }
+
+        // ---- 同一棵树：切数据源与模板（ItemContainerStyle 两边字段同名，共用） ----
+        if (web)
+        {
+            Tree.ItemsSource = _web.RootList;
+            Tree.ItemTemplate = (DataTemplate)Resources["WebTreeTemplate"];
+        }
+        else
+        {
+            Tree.ItemsSource = _rootList;
+            Tree.ItemTemplate = (DataTemplate)Resources["PyQtTreeTemplate"];
+        }
+
+        // ---- 按钮与文案 ----
+        // 网页模式没有目标进程：启动/停止无意义，交给绑定链禁用。
+        // 拾取/重抓的可用性必须在这里按模式重新判定——它们原先只在 SetRunning()
+        // 里跟随会话状态赋值，导致「跑过 PyQt 会话 → 停止 → 打开网页工程」后
+        // 顶部拾取/重抓仍停在禁用态。
+        BtnDiscardAll.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
+        SyncModeButtons();
+        TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）" : "PyQt 模式";
+        TxtStats.Text = "";
+        TxtTreeHint.Text = web
+            ? "网页工程已在右侧内嵌浏览器打开。点树定位、开拾取点选元素，改动实时生效。"
+            : "选择工程文件夹后点「启动注入」。探针通过 PYTHONPATH 自动挂载，不改目标工程任何文件。";
+
+        if (web)
+        {
+            DotState.Fill = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
+            TxtState.Text = "未打开工程";
+            PreviewBorder.Visibility = Visibility.Visible;   // 网页模式启用元素预览区（选中元素后显示截图）
+            PreviewImage.Source = null;
+            PreviewLabel.Text = "选中元素后此处显示其预览";
+        }
+        else
+        {
+            DotState.Fill = _session.IsRunning ? OkBrush : (Brush)FindResource("TextDimBrush");
+            TxtState.Text = _session.IsRunning ? "已注入，正在探测" : "未连接";
+            // 属性面板可能残留网页内容：无选中时清掉恢复 PyQt 空态；
+            // 有选中则恢复树选中与属性面板（ItemsSource 刚被换过）
+            if (_selected == null)
+            {
+                PropsPanel.Children.Clear();
+                PropsPanel.Children.Add(new TextBlock
+                {
+                    Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
+                });
+                PreviewBorder.Visibility = Visibility.Collapsed;  // 清掉网页元素预览残留
+                PreviewImage.Source = null;
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _syncingFromProbe = true;
+                    SelectNodeInView(_selected);
+                    _syncingFromProbe = false;
+                    if (_selected.PropsDirty) RenderProps(_selected);
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+        }
+        UpdateSaveLabel();
+    }
+
+    /// <summary>
+    /// 按当前模式与会话状态统一刷新「启动/停止/重抓/拾取」的可用性。
+    /// 单一入口，避免各处在模式切换与进程状态变化之间漏掉某一个按钮。
+    /// </summary>
+    private void SyncModeButtons()
+    {
+        if (_mode == "web")
+        {
+            bool ready = _web.HasWorkdir;   // 工程未打开/打开失败时不可拾取
+            BtnStart.IsEnabled = false;
+            BtnStop.IsEnabled = false;
+            BtnRefresh.IsEnabled = ready;
+            BtnPick.IsEnabled = ready;
+        }
+        else
+        {
+            bool running = _session.IsRunning;
+            BtnStart.IsEnabled = !running;
+            BtnStop.IsEnabled = running;
+            BtnRefresh.IsEnabled = running;
+            BtnPick.IsEnabled = running;
+        }
+    }
+
+    /// <summary>
+    /// 「保存修改」按钮文案 + 启用状态（随模式语义不同）：
+    /// 网页模式 = 有未保存改动即可保存（由 WebModeController 的 ChangesChanged 驱动）；
+    /// PyQt 模式 = 有选中控件即可保存（由树选中事件驱动，这里不动 IsEnabled）。
+    /// </summary>
+    private void UpdateSaveLabel()
+    {
+        if (_mode == "web")
+        {
+            int n = _web.ChangesCount;
+            BtnSaveAll.IsEnabled = n > 0;   // 关键：改动出现时必须点亮保存按钮
+            BtnDiscardAll.IsEnabled = n > 0;
+            IconSaveLabel.Text = n > 0 ? $"保存修改({n})" : "保存修改";
+        }
+        else
+        {
+            BtnDiscardAll.IsEnabled = false;
+            IconSaveLabel.Text = "保存修改";
+        }
+    }
+
+    // ---------------- 浏览器视口预设 ----------------
+
+    private void CmbViewport_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => ApplyViewport();
+
+    /// <summary>
+    /// 应用当前选中的视口预设：自适应 = 铺满浏览器列；
+    /// 固定尺寸 = 按预设宽高显示（居中顶置），列宽/高度不够时按比例缩小（ZoomFactor）整幅预览。
+    /// </summary>
+    private void ApplyViewport()
+    {
+        if (CmbViewport.SelectedItem is not ViewportOption opt) return;
+        if (_mode != "web") return;
+        var core = _browser.CoreWebView2;
+        if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
+
+        // 自动缩放：保持视口宽高比铺满预览区（小视口放大、大视口缩小，取两方向的较小值）
+        double zoom = 1.0;
+        if (opt.Width > 0)
+        {
+            double availW = BrowserHost.ActualWidth - 2;
+            double availH = BrowserHost.ActualHeight - 2;
+            if (availW > 0 && availW < opt.Width) zoom = availW / opt.Width;
+            if (availH > 0 && availH < opt.Height) zoom = Math.Min(zoom, availH / opt.Height);
+            if (availW > 0 && availW > opt.Width && availH > 0)
+            {
+                // 预设比预览区小：放大铺满（受另一方向限制）
+                double fitW = availW / opt.Width;
+                double fitH = availH / opt.Height;
+                zoom = Math.Min(fitW, fitH);
+            }
+        }
+        try { _browser.ZoomFactor = Math.Clamp(zoom, 0.1, 3.0); } catch { /* 未就绪忽略 */ }
+
+        // CDP 设备模拟：改真正的布局视口（media query / vw / 响应式断点真实响应）。
+        // 0 宽 = 清除覆盖恢复自适应；宽度 ≤500 用 mobile 模拟（触屏 / 无悬停）
+        string json = opt.Width > 0
+            ? $"{{\"width\":{(int)opt.Width},\"height\":{(int)opt.Height},\"deviceScaleFactor\":0,\"mobile\":{(opt.Width <= 500 ? "true" : "false")}}}"
+            : "{\"width\":0,\"height\":0,\"deviceScaleFactor\":0,\"mobile\":false}";
+        _ = core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride", json)
+            .ContinueWith(t =>
+            {
+                if (t.IsFaulted)
+                    Dispatcher.Invoke(() => AppendLog("视口模拟设置失败：" +
+                        t.Exception?.GetBaseException().Message));
+            });
     }
 
     private void BtnPython_Click(object sender, RoutedEventArgs e)
@@ -303,13 +617,19 @@ public partial class MainWindow : Window
                 CreateNoWindow = true,
             });
             if (p == null) return null;
-            if (!p.WaitForExit(4000))
+            using (p)
             {
-                try { p.Kill(true); } catch { /* ignore */ }
-                return null;
+                // 先读完两个管道再等退出，避免大输出时互相阻塞
+                var stdoutTask = p.StandardOutput.ReadToEndAsync();
+                _ = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(4000))
+                {
+                    try { p.Kill(true); } catch { /* ignore */ }
+                    return null;
+                }
+                var s = stdoutTask.GetAwaiter().GetResult().Trim();
+                return !string.IsNullOrEmpty(s) && File.Exists(s) ? s : null;
             }
-            var s = p.StandardOutput.ReadToEnd().Trim();
-            return !string.IsNullOrEmpty(s) && File.Exists(s) ? s : null;
         }
         catch { /* ignore */ }
         return null;
@@ -345,13 +665,17 @@ public partial class MainWindow : Window
                 CreateNoWindow = true,
             });
             if (p == null) return result;
-            p.WaitForExit(3000);
-            var lines = p.StandardOutput.ReadToEnd()
-                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var raw in lines)
+            using (p)
             {
-                var path = raw.Trim();
-                if (!string.IsNullOrEmpty(path)) result.Add(path);
+                // 先读完输出再等退出：反过来可能在管道写满时与子进程互相等待
+                var output = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(3000);
+                foreach (var raw in output.Split(new[] { '\r', '\n' },
+                             StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var path = raw.Trim();
+                    if (!string.IsNullOrEmpty(path)) result.Add(path);
+                }
             }
         }
         catch { /* ignore */ }
@@ -360,8 +684,11 @@ public partial class MainWindow : Window
 
     // ---------------- 启动 / 停止 / 重抓 / 拾取 ----------------
 
-    private void BtnStart_Click(object sender, RoutedEventArgs e)
+    private async void BtnStart_Click(object sender, RoutedEventArgs e)
     {
+        // 启动流程现在跨 await（后台线程跑语法检查 / 清理 / 注入），
+        // 必须挡住在途期间的重复点击，否则会并发走两次 Start。
+        if (_starting) return;
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
         {
             MessageBox.Show(this, "请先选择工程文件夹", "QScope");
@@ -385,6 +712,8 @@ public partial class MainWindow : Window
                 return;
         }
         SetBusy(true);
+        _starting = true;
+        BtnStart.IsEnabled = false;
         _rootList.Clear();
         _expandedIds.Clear();
         _selected = null;
@@ -402,48 +731,79 @@ public partial class MainWindow : Window
 
         // 会话文件名包含随机 session，不清理其他实例的临时文件。
 
-        // 语法检查：入口文件编译不通过就不启动
-        bool syntaxOk = true;
-        string syntaxErr = "";
+        // 语法检查 + 残留进程清理 + 启动注入都涉及外部进程/COM 调用，
+        // 全部放到后台线程执行，避免启动瞬间 UI 冻结（原先 PowerShell 查进程
+        // 与语法检查串行跑在 UI 线程上，进度条会僵住 1~3 秒）。
         try
         {
-            var check = Process.Start(new ProcessStartInfo
+            var (syntaxOk, syntaxErr) = await Task.Run(
+                () => SyntaxCheck(_pythonExe!, _workdir!, entryPath));
+            if (!syntaxOk)
             {
-                // ast.parse 只做语法检查：py_compile 会在目标工程 __pycache__ 里
-                // 落 .pyc，与「不改动目标工程文件」的承诺不符，这里改为纯内存解析。
-                FileName = _pythonExe,
-                Arguments = $"-c \"import ast,sys; ast.parse(open(sys.argv[1],'rb').read(), sys.argv[1])\" \"{entryPath}\"",
-                WorkingDirectory = _workdir,
+                MessageBox.Show(this,
+                    $"入口文件有语法错误，启动可能失败：\n\n{syntaxErr}\n" +
+                    $"请先修复源码中的语法错误再启动。",
+                    "QScope · 语法检查", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            AppendLog($"启动前清理完成：树/选中/临时文件已重置"
+                      + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
+            bool started = await Task.Run(
+                () => _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath));
+            if (!started)
+            {
+                // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动
+                SetBusy(false);
+            }
+        }
+        finally
+        {
+            _starting = false;
+            SyncModeButtons();   // 成功时按 running 收起启动按钮，失败时恢复可点
+        }
+    }
+
+    /// <summary>
+    /// 入口文件语法检查（纯内存 ast.parse，不落 .pyc，符合「不改动目标工程文件」）。
+    /// 返回 (是否通过, 错误文本)。检查本身失败时按「通过」处理，不阻断启动。
+    /// </summary>
+    private static (bool ok, string err) SyntaxCheck(string pythonExe, string workdir, string entryPath)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                WorkingDirectory = workdir,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
-            });
-            if (check != null)
+            };
+            // 用 ArgumentList 传参：入口路径含引号/空格时不会破坏命令行。
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("import ast,sys; ast.parse(open(sys.argv[1],'rb').read(), sys.argv[1])");
+            psi.ArgumentList.Add(entryPath);
+
+            using var check = Process.Start(psi);
+            if (check == null) return (true, "");
+            // 先起两个排空任务再等退出：任一管道写满都会让子进程阻塞在写上。
+            var outTask = check.StandardOutput.ReadToEndAsync();
+            var errTask = check.StandardError.ReadToEndAsync();
+            bool exited = check.WaitForExit(5000);
+            string err = "";
+            try { err = errTask.GetAwaiter().GetResult(); } catch { /* 读失败按无错误处理 */ }
+            try { _ = outTask.GetAwaiter().GetResult(); } catch { /* 同上 */ }
+            if (!exited)
             {
-                syntaxErr = check.StandardError.ReadToEnd();
-                check.WaitForExit(5000);
-                syntaxOk = check.ExitCode == 0;
+                try { check.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                return (true, "语法检查超时（已跳过）");
             }
+            return (check.ExitCode == 0, err);
         }
         catch (Exception ex)
         {
-            syntaxErr = ex.Message;
-        }
-        if (!syntaxOk)
-        {
-            MessageBox.Show(this,
-                $"入口文件有语法错误，启动可能失败：\n\n{syntaxErr}\n" +
-                $"请先修复源码中的语法错误再启动。",
-                "QScope · 语法检查", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-
-        AppendLog($"启动前清理完成：树/选中/临时文件已重置"
-                  + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
-        if (!_session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath))
-        {
-            // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动
-            SetBusy(false);
+            return (true, ex.Message);
         }
     }
 
@@ -461,6 +821,11 @@ public partial class MainWindow : Window
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == "web")
+        {
+            _web.ReloadPage(); // 网页模式：刷新页面（导航完成自动重抓树）
+            return;
+        }
         SetBusy(true);
         _session.SendCommand("TREE");
         AppendLog("已请求重抓控件树");
@@ -468,7 +833,11 @@ public partial class MainWindow : Window
 
     private async void BtnSaveAll_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected == null)
+        if (_mode == "web")
+        {
+            _web.SaveAll(); // 网页模式：构建 HTML/CSS 补丁 → 预览 → 落盘
+            return;
+        }        if (_selected == null)
         {
             AppendLog("请先在树或拾取中选中一个控件");
             return;
@@ -512,20 +881,53 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>网页模式：显式放弃全部未保存改动（源码不变，只清空回写记录）。</summary>
+    private void BtnDiscardAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_mode != "web") return;
+        int n = _web.ChangesCount;
+        if (n == 0) return;
+        var r = MessageBox.Show(this,
+            $"确定要放弃这 {n} 处未保存改动吗？\n" +
+            "页面会保持当前外观，但这些改动不会再写回源码。\n" +
+            "如需恢复源码状态，可点「重抓/刷新」。",
+            "QScope · 网页工程", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+        if (r != MessageBoxResult.OK) return;
+        _web.DiscardChanges();
+    }
+
     private void BtnPick_Checked(object sender, RoutedEventArgs e)
     {
+        if (_mode == "web")
+        {
+            PanelWeb_SetPickVisual(true);
+            _web.SetPick(true);
+            return;
+        }
         _session.SendCommand("PICK_ON");
-        IconPick.Background = (SolidColorBrush)FindResource("AccentBrush");
-        IconPick.Foreground = Brushes.White;
+        PanelWeb_SetPickVisual(true);
         AppendLog("拾取模式：在目标程序窗口上点击任意控件（点击会被拦截，不触发业务）");
     }
 
     private void BtnPick_Unchecked(object sender, RoutedEventArgs e)
     {
+        if (_mode == "web")
+        {
+            PanelWeb_SetPickVisual(false);
+            _web.SetPick(false);
+            return;
+        }
         _session.SendCommand("PICK_OFF");
         _session.SendCommand("CLEAR");
-        IconPick.Background = Brushes.Transparent;
-        IconPick.ClearValue(ForegroundProperty);
+        PanelWeb_SetPickVisual(false);
+    }
+
+    /// <summary>拾取开关的视觉反馈（两种模式共用同一样式）。</summary>
+    private void PanelWeb_SetPickVisual(bool on)
+    {
+        IconPick.Background = on ? (SolidColorBrush)FindResource("AccentBrush") : Brushes.Transparent;
+        if (on) IconPick.Foreground = Brushes.White;
+        else IconPick.ClearValue(ForegroundProperty);
     }
 
     private void IconPick_Click(object sender, RoutedEventArgs e)
@@ -538,13 +940,18 @@ public partial class MainWindow : Window
 
     private void SetRunning(bool running)
     {
-        BtnStart.IsEnabled = !running;
-        BtnStop.IsEnabled = running;
-        BtnRefresh.IsEnabled = running;
-        BtnPick.IsEnabled = running;
-        if (!running) BtnPick.IsChecked = false;
-        DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
-        TxtState.Text = running ? "已注入，正在探测" : "未连接";
+        // 网页模式下按钮可用性由 SyncModeButtons 按网页就绪状态决定，
+        // 不会被 PyQt 会话状态覆盖；同时避免误关掉用户刚打开的页面拾取。
+        if (!running && _mode != "web") BtnPick.IsChecked = false;
+        SyncModeButtons();
+        // 状态点/状态文字同样只在 PyQt 模式下跟随会话：网页模式的状态由
+        // WebModeController 维护（已打开 / 打开失败 / 浏览器已崩溃），
+        // 后端 PyQt 进程退出不该把它改写成「未连接」。
+        if (_mode != "web")
+        {
+            DotState.Fill = running ? OkBrush : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
+            TxtState.Text = running ? "已注入，正在探测" : "未连接";
+        }
         // 两个方向都解除忙碌：进程退出/启动失败时进度条不会卡在转动状态
         SetBusy(false);
 
@@ -963,6 +1370,13 @@ public partial class MainWindow : Window
 
     private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
+        // 网页模式：同一棵树选中 DOM 节点 → 控制器渲染属性并定位页面
+        if (_mode == "web")
+        {
+            if (Tree.SelectedItem is Web.WebNode wnode)
+                _web.SelectNode(wnode);
+            return;
+        }
         if (Tree.SelectedItem is not UiNode node)
         {
             PreviewBorder.Visibility = Visibility.Collapsed;
@@ -977,7 +1391,15 @@ public partial class MainWindow : Window
 
     // ---------------- 过滤（搜索 + 内部窗口开关） ----------------
 
-    private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_mode == "web")
+        {
+            _web.ApplyFilter(TxtSearch.Text);
+            return;
+        }
+        ApplyFilter();
+    }
 
     private void Filter_Changed(object sender, RoutedEventArgs e) => ApplyFilter();
     private void InternalFilter_Changed(object sender, RoutedEventArgs e)
@@ -1029,6 +1451,13 @@ public partial class MainWindow : Window
 
     private void RenderProps(UiNode n)
     {
+        // 面板重建会销毁正在编辑的输入框（点树时 SelectedItemChanged 先于 LostFocus
+        // 触发，失焦提交来不及执行）——重建前强制提交焦点编辑器（Commit 挂在 TextBox.Tag）
+        if (Keyboard.FocusedElement is TextBox ftb &&
+            PropsPanel.IsAncestorOf(ftb) && ftb.Tag is Action flush)
+        {
+            try { flush(); } catch { /* 提交失败不阻塞面板重建 */ }
+        }
         n.PropsDirty = false;
         // 重建会销毁所有子元素，滚动位置随之归零；先记下再在布局完成后恢复，
         // 保证"树刷新只在数据变化时重建、重建也不跳顶"。
@@ -1490,8 +1919,10 @@ public partial class MainWindow : Window
             AcceptsReturn = false,
         };
         string _original = tb.Text ?? "";
+        var _debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
+            _debounce.Stop();
             if (_rendering) return;
             string v = tb.Text ?? "";
             if (v == _original) return;
@@ -1499,11 +1930,18 @@ public partial class MainWindow : Window
             _original = v;
         }
         _propertyCommitters.Add(Commit);
+        tb.TextChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            _debounce.Stop();
+            _debounce.Start();   // 输入停顿即实时生效（无需回车/失焦）
+        };
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Commit();
+        tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
         return tb;
     }
 
@@ -1520,8 +1958,10 @@ public partial class MainWindow : Window
             AcceptsReturn = false,
         };
         string original = tb.Text ?? "";
+        var _debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
+            _debounce.Stop();
             if (_rendering) return;
             string v = tb.Text ?? "";
             if (v == original) return;
@@ -1529,11 +1969,18 @@ public partial class MainWindow : Window
             original = v;
         }
         _propertyCommitters.Add(Commit);
+        tb.TextChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            _debounce.Stop();
+            _debounce.Start();   // 输入停顿即实时生效
+        };
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Commit();
+        tb.Tag = (Action)Commit;
         return tb;
     }
 
@@ -1701,6 +2148,20 @@ public partial class MainWindow : Window
         return panel;
     }
 
+    /// <summary>
+    /// 系统字体名（排序后只枚举一次）。属性面板每次重建都会调用字体下拉框，
+    /// 而 Fonts.SystemFontFamilies 在中文 Windows 上要枚举两三百个字体、
+    /// 每次排序都有可感知成本——选中不同控件时会反复付这个成本，故做静态缓存。
+    /// 仅允许在 UI 线程调用（由 MakeFontComboBox 保证）。
+    /// </summary>
+    private static List<string>? _systemFontNames;
+
+    private static List<string> SystemFontNames()
+        => _systemFontNames ??= Fonts.SystemFontFamilies
+            .Select(f => f.Source)
+            .OrderBy(s => s, StringComparer.CurrentCulture)
+            .ToList();
+
     private ComboBox MakeFontComboBox(string currentFont, string nodeId)
     {
         var cb = new ComboBox
@@ -1711,10 +2172,10 @@ public partial class MainWindow : Window
             MinWidth = 100,
             MaxHeight = 24,
         };
-        // 填充系统字体
-        foreach (var ff in Fonts.SystemFontFamilies.OrderBy(f => f.Source))
+        // 填充系统字体（走缓存，不在每次面板重建时重新枚举）
+        foreach (var name in SystemFontNames())
         {
-            cb.Items.Add(ff.Source);
+            cb.Items.Add(name);
         }
         // 设置当前值
         cb.Text = currentFont ?? "";
@@ -1828,11 +2289,20 @@ public partial class MainWindow : Window
             _orig = v;
         }
         _propertyCommitters.Add(Commit);
+        var _numDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _numDebounce.Tick += (_, _) => Commit();
+        tb.TextChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            _numDebounce.Stop();
+            _numDebounce.Start();   // 输入停顿即实时生效
+        };
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Commit();
+        tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
 
         void Step(double delta)
         {
@@ -2355,15 +2825,10 @@ public partial class MainWindow : Window
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) { TxtLog.Clear(); TxtStatusLog.Text = ""; }
 
-    /// <summary>打开网页工程探测器（独立窗口，全部逻辑在 Web/ 目录，不影响 PyQt 模式）。</summary>
-    private void IconWeb_Click(object sender, RoutedEventArgs e)
-    {
-        new Web.WebStudioWindow { Owner = this }.Show();
-    }
-
     protected override void OnClosed(EventArgs e)
     {
         try { _session.Stop(); } catch { /* ignore */ }
+        try { _web.Shutdown(); } catch { /* ignore */ }
         try { SaveSettings(); } catch { /* ignore */ }
         base.OnClosed(e);
     }

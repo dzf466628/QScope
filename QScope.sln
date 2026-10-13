@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{A7677D79
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HostSmoke", "tests\HostSmoke\HostSmoke.csproj", "{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebSmoke", "tests\WebSmoke\WebSmoke.csproj", "{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,9 +30,14 @@ Global
 		{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{37C54820-6BDE-400A-8D24-1EADECB9C9F2} = {DD868674-9731-4A32-AD85-D4FD8A18815F}
 		{5E2D5C58-B1B3-4BE0-A75D-BF6248953538} = {A7677D79-2A6B-4453-81D3-2BC2E13355F7}
+		{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93} = {A7677D79-2A6B-4453-81D3-2BC2E13355F7}
 	EndGlobalSection
 EndGlobal

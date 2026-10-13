@@ -570,6 +570,10 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
 
     cls_name = type(w).__name__
     g = _safe(lambda: w.geometry())
+    # 父级布局查询只做一次：inLayout 与 parentLayout 共用同一结果。
+    # _find_parent_layout 要对父容器的整棵布局树做递归，按控件数量累计接近 O(n²)，
+    # 而 dump 每 1~2 秒就可能跑一次，因此不做重复遍历。
+    parent_layout, parent_index = _find_parent_layout(w)
     node: dict[str, Any] = {
         "id": f"q{id(w):x}",
         "cls": cls_name,
@@ -584,7 +588,7 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         "hidden": bool(_safe(lambda: w.isHidden(), False)),
         "enabled": bool(_safe(lambda: w.isEnabled(), True)),
         "isWindow": bool(_safe(lambda: w.isWindow(), False)),
-        "inLayout": bool(_is_in_layout(w)),
+        "inLayout": parent_layout is not None,
     }
 
     # 富文本原文（QLabel 用 HTML 拼艺术字/拼色时，保留原始 HTML 另存一栏）
@@ -806,16 +810,15 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
             "spacing": _safe(lambda: lay.spacing(), 0),
         }
 
-    # 父级布局参数（本控件被哪个布局管、边距/间距/拉伸）
-    play, pidx = _find_parent_layout(w)
-    if play is not None:
-        pm = _safe(lambda: play.contentsMargins())
-        stretch = _safe(lambda: play.stretch(pidx), 0)
+    # 父级布局参数（本控件被哪个布局管、边距/间距/拉伸）——复用上方已算出的结果
+    if parent_layout is not None:
+        pm = _safe(lambda: parent_layout.contentsMargins())
+        stretch = _safe(lambda: parent_layout.stretch(parent_index), 0)
         node["parentLayout"] = {
-            "type": type(play).__name__,
+            "type": type(parent_layout).__name__,
             "margin": [pm.left(), pm.top(), pm.right(), pm.bottom()] if pm else [0, 0, 0, 0],
-            "spacing": _safe(lambda: play.spacing(), 0),
-            "index": pidx,
+            "spacing": _safe(lambda: parent_layout.spacing(), 0),
+            "index": parent_index,
             "stretch": int(stretch or 0),
         }
 
@@ -856,7 +859,7 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   widget_icon_paths: dict | None = None,
                   exclude_ids: set[int] | None = None) -> dict[str, Any]:
     """枚举所有顶层窗口，递归序列化整棵树。"""
-    from PyQt6.QtWidgets import QApplication, QWidget
+    from PyQt6.QtWidgets import QApplication
 
     exclude_ids = exclude_ids or set()
     app = QApplication.instance()

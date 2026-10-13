@@ -9,11 +9,19 @@
 """
 from __future__ import annotations
 
+import linecache
 import os
 from PyQt6 import sip
 import sys
 import traceback
 import weakref
+
+# 本模块是否已经打过补丁。sitecustomize 与「目标工程自己 import bootstrap 并调用
+# install()」是一对常见的双路径；没有这道守卫时会二次包裹 QWidget.__init__ /
+# QApplication.__init__，同一个 QApplication 上会挂两个 ProbeRuntime（各一套定时器
+# 与 stdin 线程，共用同一组 %TEMP% JSON）。表现为 SET 落在一个 runtime、PATCH_ALL
+# 落在另一个，补丁静默漏掉用户改动——所以必须幂等。
+_installed = False
 
 
 def _workdirs() -> list[str]:
@@ -47,14 +55,46 @@ def _remember(d: dict, key, value) -> None:
 
 
 def install() -> None:
+    global _installed
+    if _installed:
+        print("[QScope] hooks already installed, duplicate install skipped", flush=True)
+        return
+
     try:
         from PyQt6.QtWidgets import QApplication, QWidget
     except Exception as e:  # 目标不是 PyQt 程序或 PyQt6 缺失
         print(f"[QScope] PyQt6 not available, probe disabled: {e!r}", flush=True)
         return
 
+    # PyQt6 可用才置位：环境不满足时保持可重试，不影响后续再 install。
+    _installed = True
+
     workdirs = _workdirs()
     agent_dir = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    # 事件循环入口帧识别：Qt 在事件循环内部自建控件（下拉弹层 / 菜单内部件 /
+    # tooltip 等）时，Python 栈上唯一的「用户帧」就是停在 app.exec() 那一行的帧
+    # ——它显然不是创建位置。不排除它的话，这些内部窗口会被挂上假源码位置：
+    # 属性面板显示「创建位置 = app.exec() 行」，保存时还可能把改动写到那一行去。
+    #
+    # 判定方式用「该帧当前停在的源码行是否为 exec 调用」——不拦截 Qt 的 exec
+    # 方法：PyQt6 里 QApplication.exec/QDialog.exec/QMenu.exec 是 sip 的
+    # methoddescriptor（非 Python staticmethod），包装起来极易多传/少传 self。
+    # 事件循环里由用户回调（信号/定时器）创建的控件不受影响：栈上会先命中
+    # 更内层的用户帧，根本走不到这个边界帧。
+    _exec_line_cache: dict[tuple[str, int], bool] = {}
+
+    def is_event_loop_frame(fr) -> bool:
+        key = (fr.f_code.co_filename, fr.f_lineno)
+        hit = _exec_line_cache.get(key)
+        if hit is None:
+            try:
+                line = linecache.getline(key[0], key[1]) or ""
+            except Exception:
+                line = ""
+            hit = ".exec(" in line or ".exec_(" in line or "app.exec(" in line
+            _exec_line_cache[key] = hit
+        return hit
 
     # 源码创建位置登记表：widget -> (file, line)。
     # 用 WeakKeyDictionary：控件被 GC 后条目自动摘除，既不泄漏，也避免
@@ -87,6 +127,10 @@ def install() -> None:
                     continue  # 探针自己创建的
             except ValueError:
                 pass
+            # 事件循环入口帧（停在 app.exec() / dialog.exec() 那一行的用户帧）：
+            # 它是 Qt 内部控件的「栈底」，不是创建位置，就此放弃归因。
+            if is_event_loop_frame(fr):
+                return None, None
             for wd in workdirs:
                 try:
                     if os.path.commonpath([fn, wd]) == wd:

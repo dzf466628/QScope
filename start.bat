@@ -9,13 +9,17 @@ set "EXE=host\QScope.Host\bin\Debug\net8.0-windows\QScope.exe"
 set "PROJ=host\QScope.Host\QScope.Host.csproj"
 set "SMOKE_EXE=tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe"
 set "SMOKE_PROJ=tests\HostSmoke\HostSmoke.csproj"
+set "WEB_SMOKE_EXE=tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe"
+set "WEB_SMOKE_PROJ=tests\WebSmoke\WebSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
 rem start.bat              launch the QScope host (default)
 rem start.bat test         run all Python regression scripts
 rem start.bat e2e          run the injection end-to-end test
+rem start.bat wtest        run the multi-dialog probe regression (smoke_windows.py)
 rem start.bat smoke [dir]  build and run the C# host smoke test
+rem start.bat web-smoke    build and run the web mode smoke test
 rem start.bat open-tests   open the tests folder in Explorer
 rem start.bat help         show this help
 if /i "%~1"=="test" goto :test_all
@@ -23,8 +27,12 @@ if /i "%~1"=="tests" goto :test_all
 if /i "%~1"=="--test" goto :test_all
 if /i "%~1"=="e2e" goto :test_e2e
 if /i "%~1"=="--e2e" goto :test_e2e
+if /i "%~1"=="wtest" goto :test_windows
+if /i "%~1"=="--wtest" goto :test_windows
 if /i "%~1"=="smoke" goto :test_smoke
 if /i "%~1"=="--smoke" goto :test_smoke
+if /i "%~1"=="web-smoke" goto :test_websmoke
+if /i "%~1"=="--web-smoke" goto :test_websmoke
 if /i "%~1"=="open-tests" goto :open_tests
 if /i "%~1"=="--open-tests" goto :open_tests
 if /i "%~1"=="help" goto :help
@@ -146,6 +154,21 @@ if "%RC%"=="0" (
 pause
 exit /b %RC%
 
+:test_windows
+call :test_env
+if errorlevel 1 exit /b 1
+echo [QScope] Running multi-dialog probe regression (smoke_windows.py)...
+"%PYTHON_EXE%" "%ROOT%tests\smoke_windows.py"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] Window smoke passed.
+) else (
+    echo [QScope] Window smoke failed. Code=%RC%
+)
+pause
+exit /b %RC%
+
 :test_smoke
 call :find_dotnet
 if not defined DOTNET (
@@ -182,6 +205,42 @@ if "%RC%"=="0" (
 pause
 exit /b %RC%
 
+:test_websmoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building WebSmoke...
+"%DOTNET%" build "%WEB_SMOKE_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] WebSmoke build failed.
+    pause
+    exit /b 1
+)
+if not exist "%WEB_SMOKE_EXE%" (
+    echo [QScope] WebSmoke executable was not produced.
+    pause
+    exit /b 1
+)
+echo [QScope] Running WebSmoke...
+if "%~2"=="" (
+    "%WEB_SMOKE_EXE%"
+) else (
+    "%WEB_SMOKE_EXE%" "%~2"
+)
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] WebSmoke passed.
+) else (
+    echo [QScope] WebSmoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
 :open_tests
 start "" explorer.exe "%ROOT%tests"
 exit /b 0
@@ -195,8 +254,10 @@ echo   start.bat --no-build   Launch the existing host build
 echo   start.bat --build      Force a host rebuild, then launch
 echo   start.bat test        Run all Python regression scripts
 echo   start.bat e2e         Run the injection end-to-end test
+echo   start.bat wtest       Run the multi-dialog probe regression
 echo   start.bat smoke       Build and run the C# HostSmoke test
 echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
+echo   start.bat web-smoke   Build and run the web mode smoke test
 echo   start.bat open-tests  Open the tests folder
 echo.
 pause

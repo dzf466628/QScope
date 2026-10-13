@@ -28,8 +28,8 @@ import tempfile
 import threading
 import time
 
-from .serializer import (build_windows, serialize, child_widgets, set_custom_text,
-                         custom_text_segments, update_custom_text_segment)
+from .serializer import (build_windows, serialize, set_custom_text,
+                         update_custom_text_segment)
 
 
 def _atomic_write(path: str, data: str) -> None:
@@ -613,7 +613,6 @@ class ProbeRuntime:
     def handle_patch_all(self) -> None:
         """收集所有改过的控件，生成合并补丁。"""
         from . import source_patch
-        from .serializer import widget_text, _is_in_layout
 
         all_files: dict[str, dict] = {}
         all_skipped: list[str] = []
@@ -810,7 +809,6 @@ class ProbeRuntime:
 
     def apply_set(self, w, prop: str, value: str) -> None:
         from PyQt6.QtCore import QRect
-        from PyQt6.QtGui import QPalette, QColor, QFont
 
         if prop in ("x", "y", "w", "h"):
             g = w.geometry()
@@ -1223,8 +1221,6 @@ class ProbeRuntime:
             pass
 
     def poll_commands(self) -> None:
-        import sys
-
         for _ in range(16):
             try:
                 line = self._cmds.get_nowait()

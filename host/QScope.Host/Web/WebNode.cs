@@ -47,7 +47,13 @@ public class WebNode : INotifyPropertyChanged
                 : !string.IsNullOrEmpty(ClassAttr) ? "." + ClassAttr.Split(' ')[0]
                 : !string.IsNullOrEmpty(Text) ? Text : "";
             string display = string.IsNullOrEmpty(label) ? Tag : $"{Tag}  {label}";
-            if (display.Length > 70) display = display[..70] + "…";
+            if (display.Length > 70)
+            {
+                int cut = 70;
+                // 避免把代理对（emoji 等）截成半个字符
+                if (char.IsHighSurrogate(display[cut - 1])) cut--;
+                display = display[..cut] + "…";
+            }
             return display;
         }
     }
@@ -70,6 +76,16 @@ public class WebStyleInfo
     [JsonPropertyName("ff")] public string FontFamily { get; set; } = "";
     [JsonPropertyName("b")] public bool Bold { get; set; }
     [JsonPropertyName("i")] public bool Italic { get; set; }
+
+    // 盒模型当前值（面板回显用）
+    [JsonPropertyName("mt")] public double MarginTop { get; set; }
+    [JsonPropertyName("mr")] public double MarginRight { get; set; }
+    [JsonPropertyName("mb")] public double MarginBottom { get; set; }
+    [JsonPropertyName("ml")] public double MarginLeft { get; set; }
+    [JsonPropertyName("pt")] public double PaddingTop { get; set; }
+    [JsonPropertyName("pr")] public double PaddingRight { get; set; }
+    [JsonPropertyName("pb")] public double PaddingBottom { get; set; }
+    [JsonPropertyName("pl")] public double PaddingLeft { get; set; }
 }
 
 /// <summary>整页枚举快照（probe.js enum() 的返回）。</summary>
@@ -78,6 +94,10 @@ public class WebDomSnapshot
     [JsonPropertyName("title")] public string Title { get; set; } = "";
     [JsonPropertyName("count")] public int Count { get; set; }
     [JsonPropertyName("tree")] public WebNode? Tree { get; set; }
+    /// <summary>当前页面在工程内的相对路径（如 index.html），回写定位用。</summary>
+    [JsonPropertyName("page")] public string Page { get; set; } = "index.html";
+    /// <summary>节点数超上限被截断（probe.js MAX_NODES），树不完整。</summary>
+    [JsonPropertyName("truncated")] public bool Truncated { get; set; }
 }
 
 /// <summary>probe.js 推送的小事件（拾取/状态/日志）。</summary>

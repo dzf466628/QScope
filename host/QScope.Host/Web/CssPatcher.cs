@@ -1,0 +1,382 @@
+using System.Text;
+
+namespace QScope.Host.Web;
+
+/// <summary>
+/// 轻量 CSS 规则解析与匹配器：把工程内的 .css 文件解析成规则列表，
+/// 用与 HtmlLocator 相同的元素树模拟选择器命中，供「CSS 文件回写」做安全判定。
+///
+/// 安全策略（刻意保守）：
+///  - 只有当某属性恰好存在一条「可判定选择器、命中目标元素、且全文档只命中这一个元素」
+///    的规则时，才把新值写进该规则——避免改一个卡片却动了共享同一类的所有元素；
+///  - 含组合器（&gt; + ~）、伪类/伪元素、@keyframes 百分比等无法安全判定的选择器
+///    一律视为不可命中，上层自动回退为 HTML 内联 style；
+///  - 不做优先级（specificity）计算：同一元素若有多条规则声明同一属性，同样回退内联。
+/// 本类只负责解析/匹配/定位声明区间，编辑组装与落盘由 WebPatcher 完成。
+/// </summary>
+public static class CssPatcher
+{
+    public sealed class CssDeclaration
+    {
+        public string Prop = "";
+        public string Value = "";
+        public int ValueStart;   // 值在文件中的区间（替换用）
+        public int ValueEnd;
+    }
+
+    public sealed class CssRule
+    {
+        public string File = "";            // 绝对路径
+        public string SelectorText = "";    // 选择器原文
+        public int BlockStart;              // '{' 之后（声明区起点）
+        public int BlockEnd;                // '}' 下标（声明区终点，不含）
+        public List<CssDeclaration> Decls = new();
+        public bool Selectable;             // 选择器可安全判定
+        public bool Wildcard;               // 含 * 通配段（reset 类规则，禁止作为写入目标）
+        private SelectorPart[][]? _compiled;
+
+        /// <summary>
+        /// 判断规则是否命中祖先链 chain（chain[0] 为文档根、末位为目标元素）。
+        /// 任一复合选择器以「链尾元素 + 若干祖先」完整命中即视为命中。
+        /// </summary>
+        public bool Matches(CssSelectorEngine engine, List<HtmlLocator.Element> chain)
+        {
+            if (!Selectable || chain.Count == 0) return false;
+            _compiled ??= SelectorText.Split(',')
+                .Select(s => s.Trim())
+                .Where(s => s.Length > 0)
+                .Select(engine.Compile)
+                .ToArray();
+            var target = chain[^1];
+            foreach (var seq in _compiled)
+            {
+                if (seq.Length == 0) continue;
+                if (!CssSelectorEngine.MatchPart(target, seq[^1])) continue;
+                // 剩余段依次向祖先匹配（后代语义：允许隔代）
+                int idx = seq.Length - 2;
+                int chainIdx = chain.Count - 2;
+                while (idx >= 0 && chainIdx >= 0)
+                {
+                    if (CssSelectorEngine.MatchPart(chain[chainIdx], seq[idx])) idx--;
+                    chainIdx--;
+                }
+                if (idx < 0) return true;
+            }
+            return false;
+        }
+    }
+
+    // ---------------- 解析 ----------------
+
+    /// <summary>解析 CSS 文本为规则列表（支持顶层与 @media/@supports 嵌套块内的规则）。</summary>
+    public static List<CssRule> Parse(string css, string file)
+    {
+        var rules = new List<CssRule>();
+        int i = 0;
+        int n = css.Length;
+        // 大括号深度：>0 表示处于 @media 等容器块内，内部仍按普通规则解析
+        while (i < n)
+        {
+            SkipTrivia(css, ref i);
+            if (i >= n) break;
+            char c = css[i];
+            if (c == '}') { i++; continue; }             // 容器块闭合
+            if (c == '@')
+            {
+                // @ 容器（media/supports）递入其块；其余 @ 规则（import/charset/font-face…）整体跳过
+                int brace = css.IndexOf('{', i);
+                if (brace < 0) break;
+                string atName = ReadAtName(css, i);
+                int close = FindMatchingBrace(css, brace);
+                if (atName is "media" or "supports")
+                {
+                    i = brace + 1;
+                    // 解析容器内规则：临时把 i 推进到块内，由主循环自然处理
+                    int end = close < 0 ? n : close;
+                    ParseInner(css, i, end, file, rules);
+                    i = end;
+                    continue;
+                }
+                i = close < 0 ? n : close + 1;
+                continue;
+            }
+
+            int selStart = i;
+            int brace2 = css.IndexOf('{', i);
+            if (brace2 < 0) break;
+            string selector = css.Substring(selStart, brace2 - selStart).Trim();
+            int close2 = FindMatchingBrace(css, brace2);
+            if (close2 < 0) { i = n; break; }
+            rules.Add(MakeRule(css, selector, brace2, close2, file));
+            i = close2 + 1;
+        }
+        return rules;
+    }
+
+    private static void ParseInner(string css, int start, int end, string file, List<CssRule> rules)
+    {
+        int i = start;
+        while (i < end)
+        {
+            SkipTrivia(css, ref i);
+            if (i >= end) break;
+            if (css[i] == '}') { i++; continue; }
+            int brace = css.IndexOf('{', i);
+            if (brace < 0 || brace >= end) break;
+            string selector = css.Substring(i, brace - i).Trim();
+            int close = FindMatchingBrace(css, brace);
+            if (close < 0) break;
+            if (close < end)
+                rules.Add(MakeRule(css, selector, brace, close, file));
+            i = Math.Min(close + 1, end);
+        }
+    }
+
+    private static CssRule MakeRule(string css, string selector, int openBrace, int closeBrace, string file)
+    {
+        var rule = new CssRule
+        {
+            File = file,
+            SelectorText = selector,
+            BlockStart = openBrace + 1,
+            BlockEnd = closeBrace,
+            Selectable = IsSelectable(selector),
+            Wildcard = IsWildcard(selector),
+        };
+        // 声明解析（跳过注释；按 ';' 分隔，属性:值）
+        int i = rule.BlockStart;
+        while (i < closeBrace)
+        {
+            SkipTrivia(css, ref i, stopAt: closeBrace);
+            if (i >= closeBrace) break;
+            int colon = css.IndexOf(':', i);
+            if (colon < 0 || colon >= closeBrace) break;
+            string prop = css.Substring(i, colon - i).Trim().ToLowerInvariant();
+            if (prop.Length == 0) { i = colon + 1; continue; }
+            int semi = NextSemiOutsideParens(css, colon + 1, closeBrace);
+            int vEnd = (semi < 0 ? closeBrace : semi);
+            int vs = colon + 1, ve = vEnd;
+            TrimRange(css, ref vs, ref ve);
+            if (vs < ve)
+            {
+                rule.Decls.Add(new CssDeclaration
+                {
+                    Prop = prop,
+                    Value = css.Substring(vs, ve - vs),
+                    ValueStart = vs,
+                    ValueEnd = ve,
+                });
+            }
+            i = semi < 0 ? closeBrace : semi + 1;
+        }
+        return rule;
+    }
+
+    /// <summary>是否含 * 通配段（如 "* { box-sizing }"）：命中一切元素，禁止作为回写目标。</summary>
+    private static bool IsWildcard(string selector)
+        => selector.Split(',').Any(s => s.Trim()
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("*"));
+
+    private static string ReadAtName(string css, int at)
+    {
+        int i = at + 1;
+        while (i < css.Length && (char.IsLetterOrDigit(css[i]) || css[i] == '-')) i++;
+        return css.Substring(at + 1, i - at - 1).ToLowerInvariant();
+    }
+
+    private static void SkipTrivia(string css, ref int i, int stopAt = int.MaxValue)
+    {
+        int n = css.Length;
+        while (i < n && i < stopAt)
+        {
+            char c = css[i];
+            if (c == '/' && i + 1 < n && css[i + 1] == '*')
+            {
+                int end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? n : end + 2;
+                continue;
+            }
+            if (char.IsWhiteSpace(c)) { i++; continue; }
+            break;
+        }
+    }
+
+    private static int NextSemiOutsideParens(string css, int from, int limit)
+    {
+        int depth = 0;
+        for (int i = from; i < limit; i++)
+        {
+            char c = css[i];
+            if (c == '(') depth++;
+            else if (c == ')' && depth > 0) depth--;
+            else if (c == ';' && depth == 0) return i;
+        }
+        return -1;
+    }
+
+    private static void TrimRange(string s, ref int start, ref int end)
+    {
+        while (start < end && char.IsWhiteSpace(s[start])) start++;
+        while (end > start && char.IsWhiteSpace(s[end - 1])) end--;
+    }
+
+    private static int FindMatchingBrace(string css, int openBrace)
+    {
+        int depth = 0;
+        for (int i = openBrace; i < css.Length; i++)
+        {
+            char c = css[i];
+            if (c == '{') depth++;
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>选择器是否可安全判定：不含组合器/伪类/属性选择器/通配注入等。</summary>
+    private static bool IsSelectable(string selector)
+    {
+        foreach (var raw in selector.Split(','))
+        {
+            // 统一空白为空格，便于按空格拆后代段
+            var part = string.Concat(raw.Select(ch => char.IsWhiteSpace(ch) ? ' ' : ch)).Trim();
+            if (part.Length == 0) return false;
+            if (part.Contains('>') || part.Contains('+') || part.Contains('~')) return false;
+            if (part.Contains('[') || part.Contains(':')) return false;   // 属性选择器/伪类/伪元素
+            foreach (var simple in part.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (simple.Length == 0) return false;
+                if (!(simple[0] == '.' || simple[0] == '#' || char.IsAsciiLetter(simple[0]) || simple == "*"))
+                    return false; // %（keyframes）、& 等一律不可判定
+            }
+        }
+        return true;
+    }
+
+    // ---------------- 选择器匹配 ----------------
+
+    /// <summary>简单选择器：tag / #id / .class（可叠加，如 button.primary）。</summary>
+    public sealed class SelectorPart
+    {
+        public string? Tag;         // null = 任意（*）
+        public string? Id;
+        public List<string> Classes = new();
+    }
+
+    public sealed class CssSelectorEngine
+    {
+        public SelectorPart[] Compile(string compoundSelector)
+        {
+            var seq = new List<SelectorPart>();
+            foreach (var simple in compoundSelector.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = new SelectorPart();
+                int i = 0;
+                if (simple[0] == '*') { i = 1; p.Tag = null; }
+                else if (char.IsAsciiLetter(simple[0]))
+                {
+                    while (i < simple.Length && (char.IsAsciiLetterOrDigit(simple[i]) || simple[i] == '-')) i++;
+                    p.Tag = simple[..i].ToLowerInvariant();
+                }
+                while (i < simple.Length)
+                {
+                    if (simple[i] == '#')
+                    {
+                        int s = ++i;
+                        while (i < simple.Length && (char.IsAsciiLetterOrDigit(simple[i]) || simple[i] == '-' || simple[i] == '_')) i++;
+                        p.Id = simple[s..i];
+                    }
+                    else if (simple[i] == '.')
+                    {
+                        int s = ++i;
+                        while (i < simple.Length && (char.IsAsciiLetterOrDigit(simple[i]) || simple[i] == '-' || simple[i] == '_')) i++;
+                        if (i > s) p.Classes.Add(simple[s..i]);
+                    }
+                    else break; // 无法识别的字符：停止（IsSelectable 已拦截大部分）
+                }
+                seq.Add(p);
+            }
+            return seq.ToArray();
+        }
+
+        public static bool MatchPart(HtmlLocator.Element el, SelectorPart p)
+        {
+            if (p.Tag != null && !string.Equals(p.Tag, el.Tag, StringComparison.OrdinalIgnoreCase)) return false;
+            if (p.Id != null && !string.Equals(p.Id, el.Id, StringComparison.Ordinal)) return false;
+            if (p.Classes.Count > 0)
+            {
+                var classes = el.ClassAttr.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                foreach (var need in p.Classes)
+                    if (!classes.Contains(need, StringComparer.Ordinal)) return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>找出元素到文档根的祖先链（chain[0]=根、末位=元素本身）；不在树中返回 null。</summary>
+    public static List<HtmlLocator.Element>? BuildChain(List<HtmlLocator.Element> roots, HtmlLocator.Element target)
+    {
+        List<HtmlLocator.Element>? chain = null;
+        void Walk(HtmlLocator.Element cur, List<HtmlLocator.Element> path)
+        {
+            path.Add(cur);
+            if (chain == null && ReferenceEquals(cur, target)) chain = new List<HtmlLocator.Element>(path);
+            if (chain == null)
+                foreach (var c in cur.Children)
+                {
+                    Walk(c, path);
+                    if (chain != null) return;
+                }
+            path.RemoveAt(path.Count - 1);
+        }
+        var stack = new List<HtmlLocator.Element>();
+        foreach (var r in roots)
+        {
+            Walk(r, stack);
+            if (chain != null) break;
+        }
+        return chain;
+    }
+
+    /// <summary>
+    /// 为「元素 el 的属性 prop」寻找唯一可安全写入的规则。
+    /// 安全语义：可判定选择器中恰好一条规则命中该元素，且全文档只有这一个元素命中它。
+    /// （不要求规则已声明该属性：同规则内追加的声明在层叠中覆盖块内简写，
+    /// 命中唯一保证不会误伤其他元素。）返回 null 表示没有安全目标，上层回退 HTML 内联。
+    /// </summary>
+    public static CssRule? FindUniqueRule(
+        IEnumerable<CssRule> rules, CssSelectorEngine engine,
+        List<HtmlLocator.Element> docRoots, HtmlLocator.Element el, string prop)
+    {
+        var chain = BuildChain(docRoots, el);
+        if (chain == null) return null;
+        CssRule? hit = null;
+        foreach (var rule in rules)
+        {
+            if (rule.Wildcard) continue; // 通配 reset 规则命中一切，永不能作为写入目标
+            if (!rule.Matches(engine, chain)) continue;
+            // 已有一条候选：多条规则同时命中时无法判定优先级，直接放弃
+            if (hit != null) return null;
+            hit = rule;
+        }
+        if (hit == null) return null;
+        // 全文档唯一命中才安全：避免「改一个卡片，三个同类卡片都变」
+        int matchCount = 0;
+        var chainBuf = new List<HtmlLocator.Element>();
+        foreach (var root in docRoots) CountMatches(root, hit, engine, chainBuf, ref matchCount);
+        return matchCount == 1 ? hit : null;
+    }
+
+    private static void CountMatches(HtmlLocator.Element cur, CssRule rule, CssSelectorEngine engine,
+        List<HtmlLocator.Element> chain, ref int count)
+    {
+        // DFS 时沿途维护祖先链，避免对每个元素重建链（O(n²)）
+        chain.Add(cur);
+        if (rule.Matches(engine, chain)) count++;
+        foreach (var c in cur.Children) CountMatches(c, rule, engine, chain, ref count);
+        chain.RemoveAt(chain.Count - 1);
+    }
+}

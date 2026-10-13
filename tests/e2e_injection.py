@@ -98,7 +98,6 @@ def main() -> None:
     )
 
     notifications: list[str] = []
-    deadline = time.time() + 25
 
     def read_until(predicate, timeout: float):
         end = time.time() + timeout
@@ -119,7 +118,7 @@ def main() -> None:
     try:
         # 1) 就绪
         if read_until(lambda s: s.startswith("QSCOPE=ready"), 15) is None:
-            fail(f"未收到 ready，输出：\n" + "\n".join(notifications[-20:]))
+            fail("未收到 ready，输出：\n" + "\n".join(notifications[-20:]))
         print("[e2e] runtime ready")
 
         # 2) 等对话框弹出后的树（>=2 个窗口）

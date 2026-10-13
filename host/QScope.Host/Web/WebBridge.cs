@@ -27,6 +27,7 @@ public class WebBridge
     public event Action<string>? OnPicked;          // 拾取到元素的 CSS 路径
     public event Action<bool>? OnPickStateChanged;  // 页面侧拾取开关确认（含 ESC 退出）
     public event Action? OnPageReady;               // 页面导航完成，可拉树
+    public event Action<string, bool>? OnBrowserFailed; // 浏览器进程故障（描述, 是否致命）
 
     public bool IsInitialized => _initialized;
     public string Workdir => _workdir;
@@ -37,6 +38,27 @@ public class WebBridge
 
     public static string? FindEntry(string workdir)
         => EntryCandidates.Select(e => Path.Combine(workdir, e)).FirstOrDefault(File.Exists);
+
+    /// <summary>
+    /// 前置检测 WebView2 运行时是否存在。缺失时抛出带安装指引的异常，
+    /// 避免 EnsureCoreWebView2Async 抛出无指引的底层错误（COMException）。
+    /// </summary>
+    private static void EnsureRuntimeAvailable()
+    {
+        string? version = null;
+        try
+        {
+            version = CoreWebView2Environment.GetAvailableBrowserVersionString();
+        }
+        catch { /* 探测失败按缺失处理 */ }
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            throw new InvalidOperationException(
+                "未检测到 Microsoft WebView2 Runtime，内嵌浏览器无法启动。" +
+                "\n请下载安装：https://developer.microsoft.com/microsoft-edge/webview2/" +
+                "\n（Windows 10/11 多数已内置，安装后重启本工具即可）");
+        }
+    }
 
     /// <summary>读取打包进程序集的注入脚本（Resource Include）。</summary>
     public static string LoadProbeScript()
@@ -68,6 +90,8 @@ public class WebBridge
 
         if (!_initialized)
         {
+            // 前置检测：运行时缺失时给出可操作的安装指引，而不是底层 COM 异常
+            EnsureRuntimeAvailable();
             // 独立用户数据目录：与用户自己的 Edge 配置（Cookie/插件/历史）彻底隔离
             var dataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -82,9 +106,16 @@ public class WebBridge
             cv.WebMessageReceived += OnWebMessage;
             cv.NavigationCompleted += OnNavigationCompleted;
             cv.NewWindowRequested += OnNewWindowRequested;   // 禁止页面弹出新窗口
-            await cv.AddScriptToExecuteOnDocumentCreatedAsync(LoadProbeScript());
+            // 浏览器进程级故障必须显式上报：否则崩溃后界面无任何反馈（空白面板）
+            cv.ProcessFailed += (_, e) =>
+            {
+                bool fatal = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+                OnBrowserFailed?.Invoke(e.ProcessFailedKind.ToString(), fatal);
+            };
+            var probeJs = LoadProbeScript();
+            await cv.AddScriptToExecuteOnDocumentCreatedAsync(probeJs);
             _initialized = true;
-            OnLog?.Invoke("内嵌浏览器已就绪（独立数据目录，与用户浏览器隔离）");
+            OnLog?.Invoke($"内嵌浏览器已就绪（独立数据目录；探测脚本 {probeJs.Length} 字符）");
         }
         else
         {
@@ -127,6 +158,39 @@ public class WebBridge
     public Task SetPickAsync(bool on)
         => EvalAsync($"window.__qscope && __qscope.pick({(on ? "true" : "false")})");
 
+    /// <summary>重新加载当前页面（导航完成后会自动触发树刷新）。</summary>
+    public void Reload()
+    {
+        try
+        {
+            _webView?.CoreWebView2?.Reload();
+        }
+        catch (Exception ex)
+        {
+            OnLog?.Invoke("重新加载失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 卸载当前页面：导航到空白页，页面侧探测脚本随之销毁。
+    /// 用于切离网页模式——只把 WebView2 移出可视树不够，旧页面仍在后台跑，
+    /// 它推送的 ready/pick/pickstate 事件会继续驱动控制器（覆盖状态栏统计、
+    /// 清空搜索框），并且渲染进程一直占着内存。
+    /// </summary>
+    public void ClosePage()
+    {
+        try
+        {
+            var core = _webView?.CoreWebView2;
+            if (core == null) return;
+            core.Navigate("about:blank");
+        }
+        catch (Exception ex)
+        {
+            OnLog?.Invoke("卸载页面失败：" + ex.Message);
+        }
+    }
+
     /// <summary>树 → 页面定位：滚动到元素并短暂描边。</summary>
     public Task LocateAsync(string path)
         => EvalAsync($"window.__qscope && __qscope.locate({JsonEncode(path)})");
@@ -167,6 +231,51 @@ public class WebBridge
         {
             OnLog?.Invoke("脚本执行失败：" + ex.Message);
             return "null";
+        }
+    }
+
+    /// <summary>
+    /// 截取指定元素的当前渲染图像（PNG 字节）。元素不存在/过小/浏览器未就绪返回 null。
+    /// 坐标用文档坐标（含滚动），CDP captureBeyondViewport 允许截取视口外元素；
+    /// CDP 截图基于 CSS 像素，与视口模拟/缩放状态一致。
+    /// </summary>
+    public async Task<byte[]?> CaptureElementAsync(string cssPath)
+    {
+        var cv = _webView?.CoreWebView2;
+        if (cv == null) return null;
+        try
+        {
+            // 1) 取元素文档坐标（rect + 滚动偏移）
+            var rectJson = await EvalAsync(
+                "(function(){var el=document.querySelector(" + JsonEncode(cssPath) + ");" +
+                "if(!el)return null;var r=el.getBoundingClientRect();" +
+                "return JSON.stringify({x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height});})()");
+            if (string.IsNullOrEmpty(rectJson) || rectJson == "null") return null;
+            double x, y, w, h;
+            using (var doc = JsonDocument.Parse(rectJson))
+            {
+                x = doc.RootElement.GetProperty("x").GetDouble();
+                y = doc.RootElement.GetProperty("y").GetDouble();
+                w = doc.RootElement.GetProperty("w").GetDouble();
+                h = doc.RootElement.GetProperty("h").GetDouble();
+            }
+            if (w < 2 || h < 2) return null;
+
+            // 2) CDP 截图（clip 为文档坐标，scale=1 原始清晰度）
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            string clipJson =
+                "{\"format\":\"png\",\"captureBeyondViewport\":true," +
+                $"\"clip\":{{\"x\":{x.ToString("0.##", culture)},\"y\":{y.ToString("0.##", culture)}," +
+                $"\"width\":{Math.Min(w, 4000).ToString("0.##", culture)}," +
+                $"\"height\":{Math.Min(h, 4000).ToString("0.##", culture)},\"scale\":1}}}}";
+            string result = await cv.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", clipJson);
+            using var rdoc = JsonDocument.Parse(result);
+            string b64 = rdoc.RootElement.GetProperty("data").GetString() ?? "";
+            return b64.Length == 0 ? null : Convert.FromBase64String(b64);
+        }
+        catch
+        {
+            return null;   // 截图失败不影响主流程（预览保持上一张/空）
         }
     }
 

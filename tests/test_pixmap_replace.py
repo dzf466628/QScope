@@ -16,7 +16,7 @@ with open(new_img, "wb") as f:
     f.write(b"\x89PNG\r\n\x1a\n new_image_content")
 
 # 源码
-src = f'''from PyQt6.QtGui import QIcon
+src = '''from PyQt6.QtGui import QIcon
 class MainWindow:
     def __init__(self):
         self.app_icon = QIcon("RepoPulse.png")
