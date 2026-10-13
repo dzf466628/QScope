@@ -20,7 +20,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<UiNode> _rootList = new();
     private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
     private bool _showInternal = false;
-    private readonly HashSet<string> _expandedIds = new();
+    /// <summary>展开状态记忆（按 id + 稳定身份）：只按 id 记会让重建后的控件"展开又关上"。</summary>
+    private readonly UiTreeExpansion _expansion = new();
     private readonly AppSettings _settings = AppSettings.Load();
 
     private string? _workdir;
@@ -445,7 +446,7 @@ public partial class MainWindow : Window
         BrowserBorder.Visibility = Visibility.Collapsed;
 
         _rootList.Clear();
-        _expandedIds.Clear();
+        _expansion.Load(null, null);
         _selected = null;
         _pendingPickId = null;
         PropsPanel.Children.Clear();
@@ -477,7 +478,8 @@ public partial class MainWindow : Window
             ui.WindowHeight = Height;
             ui.ShowInternal = _showInternal;
             ui.FilterKeyword = TxtSearch.Text;
-            ui.TreeExpanded = _expandedIds.ToList();
+            ui.TreeExpanded = _expansion.SnapshotIds.ToList();
+            ui.TreeExpandedKeys = _expansion.SnapshotKeys.ToList();
             if (_mode == "pyqt")
             {
                 _current.Stats.Windows = _lastTreeWindows;
@@ -530,9 +532,7 @@ public partial class MainWindow : Window
         _showInternal = rec.Ui.ShowInternal;
         ChkInternal.IsChecked = _showInternal;
         TxtSearch.Text = rec.Ui.FilterKeyword ?? "";
-        _expandedIds.Clear();
-        if (rec.Ui.TreeExpanded != null)
-            foreach (var id in rec.Ui.TreeExpanded) _expandedIds.Add(id);
+        _expansion.Load(rec.Ui.TreeExpanded, rec.Ui.TreeExpandedKeys);
         _pythonExe = rec.Kind == "pyqt"
             ? (File.Exists(rec.PythonExe) ? rec.PythonExe
                : FindVenvPython(rec.Path) ?? FindGlobalPython())
@@ -923,25 +923,20 @@ public partial class MainWindow : Window
         var core = _browser.CoreWebView2;
         if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
 
-        // 缩放由**宽度**决定：让模拟出来的视口宽度正好铺满预览区，高度方向的溢出
-        // 靠滚动看（设备预览的通行做法，DevTools 也是这样）。
-        //
-        // 以前取 min(宽适配, 高适配)，于是宽预览区下页面只占一部分宽度、右边留一条空白，
-        // 看着就是"比例不对"。而且高适配会让手机预设被压得更小 —— 手机预览本来就该
-        // 是"填满宽度、纵向滚动"。
-        double zoom = 1.0;
-        if (opt.Width > 0)
-        {
-            double availW = BrowserHost.ActualWidth - 2;
-            if (availW > 1) zoom = availW / opt.Width;
-        }
-        try { _browser.ZoomFactor = Math.Clamp(zoom, 0.1, 3.0); } catch { /* 未就绪忽略 */ }
+        // 缩放交给 CDP 的 scale（见 WebViewport 注释）：不要再设 ZoomFactor ——
+        // 两者会叠加，页面真实的布局宽度会变成「预设 ÷ 缩放」，
+        // 1280×800 这种横版预设就完全失效（实测按 3919px 排版）。
+        double scale = Web.WebViewport.ComputeZoom(BrowserHost.ActualWidth, opt.Width);
+        try { _browser.ZoomFactor = 1.0; } catch { /* 未就绪忽略 */ }
 
-        // CDP 设备模拟：改真正的布局视口（media query / vw / 响应式断点真实响应）。
-        // 0 宽 = 清除覆盖恢复自适应；宽度 ≤500 用 mobile 模拟（触屏 / 无悬停）
-        string json = opt.Width > 0
-            ? $"{{\"width\":{(int)opt.Width},\"height\":{(int)opt.Height},\"deviceScaleFactor\":0,\"mobile\":{(opt.Width <= 500 ? "true" : "false")}}}"
-            : "{\"width\":0,\"height\":0,\"deviceScaleFactor\":0,\"mobile\":false}";
+        if (Web.WebViewport.ZoomClampedLow(BrowserHost.ActualWidth, opt.Width))
+            AppendLog($"预览区太窄（{BrowserHost.ActualWidth:F0}px），" +
+                      $"「{opt.Name}」已被压到最小缩放，右侧会看不全。把浏览器列拖宽一些即可。");
+
+        // CDP 设备模拟：改真正的布局视口（media query / vw / 响应式断点真实响应），
+        // 并用 scale 把整幅模拟视口缩放到预览区宽度。
+        // 0 宽 = 清除覆盖恢复自适应
+        string json = Web.WebViewport.BuildDeviceMetricsJson(opt.Width, opt.Height, scale);
         _ = core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride", json)
             .ContinueWith(t =>
             {
@@ -1186,7 +1181,7 @@ public partial class MainWindow : Window
         _starting = true;
         BtnStart.IsEnabled = false;
         _rootList.Clear();
-        _expandedIds.Clear();
+        _expansion.Load(null, null);
         _selected = null;
         _pendingPickId = null;
         _syncingFromProbe = false;
@@ -1472,7 +1467,7 @@ public partial class MainWindow : Window
         if (snap.Windows == null)
         {
             _rootList.Clear();
-            _expandedIds.Clear();
+            _expansion.Load(null, null);
             ApplyFilter();
             SetBusy(false);
             return;
@@ -1490,9 +1485,8 @@ public partial class MainWindow : Window
         var treeScroll = FindTreeScrollViewer();
         if (treeScroll != null) savedScroll = treeScroll.VerticalOffset;
 
-        // 保存旧展开状态
-        foreach (var n in Traverse(_rootList))
-            if (n.IsExpanded) _expandedIds.Add(n.Id);
+        // 保存旧展开状态（展开与收起都记：只记展开的话，用户收起的节点下次刷新会自己弹开）
+        _expansion.Capture(Traverse(_rootList).Select(Ref));
 
         // LinkNode 新树（构建 Parent/Kids 关系，应用记忆的展开状态）
         foreach (var w in snap.Windows)
@@ -1504,9 +1498,8 @@ public partial class MainWindow : Window
         // 增量 merge：保留未变化节点的 TreeViewItem 容器，只增删/更新变化节点，避免全树闪烁
         MergeNodes(_rootList, snap.Windows);
 
-        // 只保留仍存在于新树中的展开 id（控件销毁后指针 id 可能被新控件复用）
-        var liveIds = new HashSet<string>(Traverse(_rootList).Select(n => n.Id));
-        _expandedIds.IntersectWith(liveIds);
+        // 只保留仍存在于新树中的记录（控件销毁后指针 id 可能被新控件复用）
+        _expansion.Prune(Traverse(_rootList).Select(Ref));
 
         int windowCount = snap.Windows.Count;
 
@@ -1595,8 +1588,30 @@ public partial class MainWindow : Window
                 LinkNode(c, node);
                 node.Kids.Add(c);
             }
-        if (_expandedIds.Contains(node.Id)) node.IsExpanded = true;
+        if (_expansion.ShouldExpand(node.Id, StableKeyOf(node))) node.IsExpanded = true;
     }
+
+    /// <summary>
+    /// 节点的稳定身份：objectName（没有就用类名）+ 类名，串上父链。
+    /// 控件的运行时 id 在销毁重建后会变，光靠 id 认不出"还是那个控件"，
+    /// 于是刚展开的节点会被当成新节点插入、默认收起（"展开一下子又关上"）。
+    /// </summary>
+    private static string StableKeyOf(UiNode node)
+    {
+        var chain = new List<string>();
+        var cur = node;
+        int guard = 0;
+        while (cur != null && guard++ < 64)
+        {
+            chain.Add(UiTreeExpansion.ComposeKey(cur.ObjectName, cur.Cls, null));
+            cur = cur.Parent;
+        }
+        chain.Reverse();
+        return string.Join("/", chain);
+    }
+
+    private static UiTreeExpansion.NodeRef Ref(UiNode n)
+        => new(n.Id, StableKeyOf(n), n.IsExpanded);
 
     /// <summary>比较两个节点的显示关键字段，判断是否需要刷新 UI。</summary>
     private static bool SizeEqual(SizeInfo? a, SizeInfo? b) => (a == null && b == null) || (a != null && b != null && a.W == b.W && a.H == b.H);

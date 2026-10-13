@@ -158,6 +158,7 @@ Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clic
 // 历史的解析与回退都在宿主这一侧，两边字段对不上是很容易犯的错。
 Console.WriteLine("---- 测试改动历史（解析 + 回退）----");
 bool historyOk = RunHistoryRoundTrip();
+bool treeOk2 = RunTreeExpansion();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -170,7 +171,7 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2;
 Console.WriteLine(pass
     ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok）"
     : "HOSTSMOKE FAIL");
@@ -182,6 +183,86 @@ Console.WriteLine($"[smoke] Stop() 耗时 = {swStop.ElapsedMilliseconds} ms" +
                   (swStop.ElapsedMilliseconds > 300 ? "  ← 同步版会冻结 UI 这么久" : ""));
 Thread.Sleep(1000);
 return pass ? 0 : 3;
+// ---------------------------------------------------------------------------
+
+// 控件树展开状态的记忆：用户报的"展开一下子又关上、根本选中不了"就出在这里。
+// 起因是只按控件的运行时 id 记展开态，而 id 在控件销毁重建后会变，
+// 于是刚展开的节点在下一次快照里成了陌生节点、被当新节点插入并默认收起。
+static bool RunTreeExpansion()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试树展开状态记忆（稳定身份）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // 稳定身份：objectName 优先，回退类名，带父链
+    string win = UiTreeExpansion.ComposeKey("MainWindow", "QMainWindow", null);
+    string grp = UiTreeExpansion.ComposeKey("settingsGroup", "QGroupBox", win);
+    string btn = UiTreeExpansion.ComposeKey("okBtn", "QPushButton", grp);
+    Check("稳定身份按父链拼接", grp.StartsWith(win) && btn.StartsWith(grp), $"{btn}");
+    Check("没有 objectName 时回退类名",
+          UiTreeExpansion.ComposeKey("", "QLabel", win) == win + "/QLabel");
+    Check("同名控件在不同父节点下不串味",
+          UiTreeExpansion.ComposeKey("t", "QLabel", win) != UiTreeExpansion.ComposeKey("t", "QLabel", grp));
+
+    // ---- 场景 1：同一快照再来一次，展开态要保持 ----
+    var exp = new UiTreeExpansion();
+    var snap1 = new[]
+    {
+        new UiTreeExpansion.NodeRef("#1", win, true),
+        new UiTreeExpansion.NodeRef("#2", grp, true),
+        new UiTreeExpansion.NodeRef("#3", btn, false),
+    };
+    exp.Capture(snap1);
+    exp.Prune(snap1);
+    Check("同一快照再来一次：展开的仍展开",
+          exp.ShouldExpand("#1", win) && exp.ShouldExpand("#2", grp));
+    Check("同一快照再来一次：收起的仍收起", !exp.ShouldExpand("#3", btn));
+
+    // ---- 场景 2：控件重建，id 变了但位置/名字没变（就是用户遇到的"展开又关上"）----
+    var snap2 = new[]
+    {
+        new UiTreeExpansion.NodeRef("#9", win, true),    // 窗口重建，新 id
+        new UiTreeExpansion.NodeRef("#8", grp, true),    // 用户展开的那个也换了 id
+    };
+    Check("id 变了但稳定身份没变 → 仍然保持展开（本命修复）",
+          exp.ShouldExpand("#8", grp) && exp.ShouldExpand("#9", win),
+          "按 id 认会当成新节点、默认收起");
+    Check("换 id 后只按 id 认不出来（说明兜底确实在起作用）",
+          !exp.ShouldExpand("#8", "另一个/完全/不同的路径"), "稳定身份不该乱认");
+
+    // ---- 场景 3：用户收起 —— 必须记住，否则下次刷新又自己弹开 ----
+    var exp2 = new UiTreeExpansion();
+    exp2.Capture(new[] { new UiTreeExpansion.NodeRef("#2", grp, true) });
+    Check("展开后确实记住了", exp2.ShouldExpand("#2", grp));
+    exp2.Capture(new[] { new UiTreeExpansion.NodeRef("#2", grp, false) });
+    Check("收起之后不再展开（以前只加不减，收起会被弹开）",
+          !exp2.ShouldExpand("#2", grp));
+
+    // ---- 场景 4：节点消失后不该留下串味（id 可能被新控件复用）----
+    var exp3 = new UiTreeExpansion();
+    exp3.Capture(new[] { new UiTreeExpansion.NodeRef("#5", grp, true) });
+    exp3.Prune(new[] { new UiTreeExpansion.NodeRef("#6", win, false) });   // #5 没了
+    Check("节点消失后被清理（id 复用不会误展开）",
+          !exp3.ShouldExpand("#5", grp) && !exp3.ShouldExpand("#5", null));
+
+    // ---- 场景 5：工程记录往返 ----
+    var exp4 = new UiTreeExpansion();
+    exp4.Capture(new[] { new UiTreeExpansion.NodeRef("#1", win, true) });
+    var savedIds = exp4.SnapshotIds.ToList();
+    var savedKeys = exp4.SnapshotKeys.ToList();
+    var exp5 = new UiTreeExpansion();
+    exp5.Load(savedIds, savedKeys);
+    Check("工程记录往返后（id 与稳定身份都存）仍能恢复",
+          exp5.ShouldExpand("#1", win), $"keys={savedKeys.Count}");
+
+    return ok;
+}
+
 // ---------------------------------------------------------------------------
 
 // 改动历史的往返测试：造一个「工程 + 探针格式的 history.jsonl + 备份」，

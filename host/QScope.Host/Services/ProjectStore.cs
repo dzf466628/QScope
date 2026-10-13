@@ -16,6 +16,12 @@ public sealed class ProjectUiState
     public string? FilterKeyword { get; set; }
     /// <summary>展开的树节点 id（切换工程后恢复现场用）。</summary>
     public List<string>? TreeExpanded { get; set; }
+    /// <summary>
+    /// 展开节点的**稳定身份**（objectName + 类名 + 父链）。
+    /// 控件重建后 id 会变，只靠 TreeExpanded 里的 id 恢复不了现场 ——
+    /// 这也是"展开一下子又关上"的另一半原因。
+    /// </summary>
+    public List<string>? TreeExpandedKeys { get; set; }
     /// <summary>网页模式上次停留的页面文件名。</summary>
     public string? WebPage { get; set; }
 }
