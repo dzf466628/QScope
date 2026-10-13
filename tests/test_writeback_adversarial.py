@@ -719,6 +719,70 @@ def s20_safety_net_never_writes_broken_source():
         os.unlink(p)
 
 
+def s21_backup_before_write():
+    print("\n--- S21 落盘前备份：改错了能拿回原件 ---")
+    import glob
+    import shutil as _sh
+
+    root = sp._backup_root()
+    before = set(glob.glob(os.path.join(root, "*"))) if os.path.isdir(root) else set()
+
+    orig = 'from PyQt6.QtWidgets import QLabel\ntitle = QLabel("旧")\n'
+    p = write_tmp(orig)
+    made: list[str] = []
+    try:
+        patch = sp.build_patch(object(), p, 2, cur(text="新", userChanges={"text": "新"}))
+        ok, msg = sp.apply_patch(patch)
+        check("落盘成功", ok, msg)
+
+        after = set(glob.glob(os.path.join(root, "*")))
+        new_dirs = sorted(after - before)
+        made = list(new_dirs)
+        check("产生了备份目录", bool(new_dirs), f"backup root={root}")
+
+        if new_dirs:
+            d = new_dirs[-1]
+            bak = os.path.join(d, os.path.basename(p))
+            check("备份目录里有原文件", os.path.isfile(bak), f"{os.listdir(d)}")
+            if os.path.isfile(bak):
+                with open(bak, "rb") as f:
+                    content = f.read().decode("utf-8")
+                with open(p, "rb") as f:
+                    now = f.read().decode("utf-8")
+                check("备份内容 = 改动前的原件", content == orig, f"{content!r}")
+                check("备份内容 ≠ 改动后的文件（不是事后快照）", content != now,
+                      f"backup={content!r} now={now!r}")
+            check("备份里带 manifest（能还原原路径）",
+                  os.path.isfile(os.path.join(d, "manifest.txt")))
+        check("落盘消息里告知了备份位置", "备份到" in msg, msg)
+    finally:
+        for d in made:
+            _sh.rmtree(d, ignore_errors=True)
+        os.unlink(p)
+
+
+def s22_backup_not_created_when_rejected():
+    print("\n--- S22 被拒绝的落盘不该产生备份（避免垃圾目录）---")
+    import glob
+
+    root = sp._backup_root()
+    before = set(glob.glob(os.path.join(root, "*"))) if os.path.isdir(root) else set()
+
+    src = 'from PyQt6.QtWidgets import QLabel\ntag = QLabel("T")\n'
+    p = write_tmp(src)
+    try:
+        bad = {"file": p, "edits": [{
+            "line": 2, "old": 'tag = QLabel("T")', "new": 'tag = QLabel("T"', "note": "破坏",
+        }], "_encoding": "utf-8"}
+        ok, _msg = sp.apply_patch(bad)
+        check("语法不合法的补丁被拒绝", not ok)
+        after = set(glob.glob(os.path.join(root, "*"))) if os.path.isdir(root) else set()
+        check("拒绝时没有产生备份目录", after == before,
+              f"多出 {sorted(after - before)}")
+    finally:
+        os.unlink(p)
+
+
 def main() -> int:
     for fn in (s01_single_line_text, s02_multiline_text, s03_settext_line,
                s04_new_stylesheet_indent, s05_append_to_existing_qss,
@@ -728,7 +792,9 @@ def main() -> int:
                s14_insert_order, s15_absolute_geometry, s16_nested_attr_path,
                s17_apply_twice, s18_svg_only_change_must_not_touch_text,
                s19_color_only_must_not_rewrite_text,
-               s20_safety_net_never_writes_broken_source):
+               s20_safety_net_never_writes_broken_source,
+               s21_backup_before_write,
+               s22_backup_not_created_when_rejected):
         try:
             fn()
         except Exception:

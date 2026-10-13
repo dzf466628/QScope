@@ -24,6 +24,7 @@ rem start.bat smoke [dir]        build and run the C# host smoke test
 rem start.bat web-smoke          build and run the web mode smoke test
 rem start.bat accept-pyqt DIR    full-chain acceptance on a real PyQt project
 rem start.bat accept-web DIR     full-chain acceptance on a real web project
+rem start.bat publish [DIR]      build a distributable folder (host + agent probe)
 rem start.bat open-tests         open the tests folder in Explorer
 rem start.bat help               show this help
 if /i "%~1"=="test" goto :test_all
@@ -41,6 +42,8 @@ if /i "%~1"=="accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="--accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="accept-web" goto :accept_web
 if /i "%~1"=="--accept-web" goto :accept_web
+if /i "%~1"=="publish" goto :publish
+if /i "%~1"=="--publish" goto :publish
 if /i "%~1"=="open-tests" goto :open_tests
 if /i "%~1"=="--open-tests" goto :open_tests
 if /i "%~1"=="help" goto :help
@@ -304,6 +307,51 @@ if "%RC%"=="0" (
 pause
 exit /b %RC%
 
+:publish
+rem Build a distributable folder: published host + the agent probe next to it.
+rem LocateAgentDir walks up at most 7 levels from the exe looking for
+rem agent\sitecustomize.py, so a bare `dotnet publish` output CANNOT find the
+rem probe and PyQt mode would be dead on a copied build.
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found. Install .NET 8 SDK first.
+    pause
+    exit /b 1
+)
+set "OUTDIR=%~2"
+if "%OUTDIR%"=="" set "OUTDIR=%ROOT%dist\QScope"
+echo [QScope] Publishing host to "%OUTDIR%" ...
+"%DOTNET%" publish "%PROJ%" -c Release -o "%OUTDIR%" --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] Publish failed.
+    pause
+    exit /b 1
+)
+echo [QScope] Copying agent probe ...
+xcopy "%ROOT%agent" "%OUTDIR%\agent\" /E /I /Y /Q >nul
+if errorlevel 1 (
+    echo [QScope] Failed to copy the agent folder. The published build is not usable.
+    pause
+    exit /b 1
+)
+rem Do not ship byte-code caches: stale .pyc from another Python version can
+rem shadow sitecustomize.py on the target machine.
+if exist "%OUTDIR%\agent\__pycache__" rmdir /S /Q "%OUTDIR%\agent\__pycache__"
+if exist "%OUTDIR%\agent\qscope_probe\__pycache__" rmdir /S /Q "%OUTDIR%\agent\qscope_probe\__pycache__"
+if not exist "%OUTDIR%\agent\sitecustomize.py" (
+    echo [QScope] agent\sitecustomize.py is missing in the output. Aborting.
+    pause
+    exit /b 1
+)
+echo.
+echo [QScope] Distributable folder ready: "%OUTDIR%"
+echo [QScope] Run "%OUTDIR%\QScope.exe". Requirements on the target machine:
+echo           .NET 8 Desktop Runtime   https://dotnet.microsoft.com/download/dotnet/8.0
+echo           WebView2 Runtime         (only needed for web projects; Win10/11 usually has it)
+echo           Python + PyQt6           (in the project you want to inspect, not in QScope)
+pause
+exit /b 0
+
 :open_tests
 start "" explorer.exe "%ROOT%tests"
 exit /b 0
@@ -323,6 +371,7 @@ echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
 echo   start.bat web-smoke   Build and run the web mode smoke test
 echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
 echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
+echo   start.bat publish [DIR]   Build a distributable folder (host + agent probe)
 echo   start.bat open-tests  Open the tests folder
 echo.
 pause

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -53,6 +54,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // 标题栏带上版本号：出问题时用户报的版本才可核实（csproj 的 <Version>）
+        Title = $"QScope · UI 探测器  v{AppVersion()}";
         _agentDir = ProbeSession.LocateAgentDir();
         Tree.ItemsSource = _rootList;
 
@@ -162,6 +165,24 @@ public partial class MainWindow : Window
 
         RestoreSettings();
 
+    }
+
+    /// <summary>程序版本号（取自 csproj 的 &lt;Version&gt;；失败时退回 1.0.0）。</summary>
+    private static string AppVersion()
+    {
+        try
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            var v = info?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(v))
+            {
+                int plus = v.IndexOf('+');   // 去掉 SourceLink 追加的 commit 后缀
+                return plus > 0 ? v[..plus] : v;
+            }
+            return asm.GetName().Version?.ToString(3) ?? "1.0.0";
+        }
+        catch { return "1.0.0"; }
     }
 
     /// <summary>启动时还原上次的工程 / Python / 窗口布局。</summary>

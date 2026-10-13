@@ -37,6 +37,9 @@
 7. **改属性**：在右侧直接改文本、颜色、字号、加粗、布局边距/间距/拉伸，**实时预览**。
 8. **保存**：改完点顶部统一的【保存修改到源码】→ 弹出「旧 → 新」差异预览 →
    确认【保存修改】才真正写文件；写前会校验源码没被外部改动。
+   - 落盘前会把原件备份到 `%APPDATA%\QScope\backup\<时间戳>-<文件名>\`
+     （含 `manifest.txt` 记录原路径），改错了能拿回改前内容；只保留最近 30 份。
+   - 回写结果会用 `ast.parse` 校验，语法不合法就**拒绝写入**并报出行号，原文件保持不动。
 9. 顶部搜索框可按 objectName / 类名 / 文本过滤；勾选【显示 Qt 内部窗口】可看 Qt 自建隐藏窗口。
 10. 【停止】结束目标程序；关闭工具窗口也会自动收尾。
 
@@ -266,4 +269,35 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
+- 「撤销上次回写」的一键还原 UI（目前备份已落盘，需手动从备份目录取回）。
+- 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
 - pytest 测试入口（当前 19 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
+
+---
+
+## 七、打包与分发
+
+```bat
+start.bat publish                 :: 输出到 dist\QScope
+start.bat publish D:\some\where   :: 或指定目录
+```
+
+这一条会做两件事，缺一不可：
+
+1. `dotnet publish -c Release` 产出 `QScope.exe` 与依赖；
+2. **把 `agent\` 探针目录复制到输出目录旁边**，并清掉 `__pycache__`。
+
+> 为什么必须第 2 步：主壳靠 `ProbeSession.LocateAgentDir()` 从 exe 所在目录**向上最多 7 层**
+> 找 `agent\sitecustomize.py`。单独跑一次 `dotnet publish` 得到的目录里没有 `agent\`，
+> 拷到别的机器上 PyQt 模式会直接报「agent 探针目录缺失」——探针根本没带过去。
+
+**目标机需要**（这些是运行时依赖，与 QScope 自身无关）：
+
+| 依赖 | 何时需要 | 说明 |
+|---|---|---|
+| .NET 8 Desktop Runtime | 总是 | https://dotnet.microsoft.com/download/dotnet/8.0 |
+| WebView2 Runtime | 只用网页模式时 | Win10/11 多数已内置；缺失时打开网页工程会给出安装指引 |
+| Python + PyQt6 | 只用 PyQt 模式时 | **装在你要探测的那个工程里**，不是装在 QScope 上 |
+
+版本号在 `host/QScope.Host/QScope.Host.csproj` 的 `<Version>`，标题栏会显示
+（形如 `QScope · UI 探测器  v1.0.0`），便于用户报版本时核对。
