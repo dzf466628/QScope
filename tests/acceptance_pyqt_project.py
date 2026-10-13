@@ -33,6 +33,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 
@@ -70,6 +71,11 @@ class Probe:
         self.patch_file = os.path.join(tmp, f"QSCOPE_patch_{session}.json")
         self.proc: subprocess.Popen | None = None
         self.lines: list[str] = []
+        # 常驻读线程：持续把 stdout 吸进 lines。
+        # 不能只在 wait_for 里读 —— 那样两次 wait_for 之间产生的输出会留在管道里，
+        # 后面的断言扫到的就是过期内容（而且长时间不读还有写满管道阻塞目标进程的风险）。
+        self._lock = threading.Lock()
+        self._reader: threading.Thread | None = None
 
     def start(self, timeout: float = 60.0) -> bool:
         env = os.environ.copy()
@@ -85,26 +91,39 @@ class Probe:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             env=env, text=True, encoding="utf-8", errors="replace", cwd=self.workdir,
         )
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
         return self.wait_for(lambda s: s.startswith("QSCOPE=ready"), timeout) is not None
+
+    def _read_loop(self) -> None:
+        try:
+            assert self.proc and self.proc.stdout
+            for raw in self.proc.stdout:
+                line = raw.strip()
+                if line:
+                    with self._lock:
+                        self.lines.append(line)
+        except Exception:
+            pass
+
+    def snapshot(self) -> list[str]:
+        with self._lock:
+            return list(self.lines)
 
     def wait_for(self, predicate, timeout: float):
         end = time.time() + timeout
+        idx = 0
         while time.time() < end:
-            if self.proc is None:
-                return None
-            line = self.proc.stdout.readline()
-            if not line:
-                if self.proc.poll() is not None:
-                    return None
-                time.sleep(0.05)
-                continue
-            line = line.strip()
-            if not line:
-                continue
-            self.lines.append(line)
-            if predicate(line):
-                return line
+            snap = self.snapshot()
+            while idx < len(snap):
+                if predicate(snap[idx]):
+                    return snap[idx]
+                idx += 1
+            time.sleep(0.05)
         return None
+
+    def tail(self, n: int = 12) -> str:
+        return "\n".join(self.snapshot()[-n:])
 
     def send(self, cmd: str) -> None:
         """与 Host 完全一致的长度帧协议：@<字节长度>\\n<内容>\\n。
@@ -345,6 +364,49 @@ def phase1(project: str, python: str) -> dict:
         check("SET 颜色/字号写入样式表",
               "#FF3296" in ss.upper() and str(fs) == "20",
               f"styleSheet={ss!r} fontSize={fs}")
+
+        # 未保存改动计数：探针每次收树在通知里带 changed=N，
+        # 宿主机靠它决定「回首页/切工程」前要不要拦一下。
+        changed = None
+        for ln in reversed(probe.lines):
+            if "changed=" in ln:
+                try:
+                    changed = int(ln.split("changed=")[1].split()[0])
+                except (IndexError, ValueError):
+                    pass
+                break
+        check("收树上报未保存改动数（changed=N）", changed is not None,
+              "通知里没有 changed= 字段")
+        check("改过之后改动计数 > 0", (changed or 0) > 0, f"changed={changed}")
+
+        # THUMB：抓主窗口截图当工程库卡片封面
+        thumb = os.path.join(tempfile.gettempdir(), f"qscope_thumb_{os.getpid()}.png")
+        try:
+            if os.path.exists(thumb):
+                os.remove(thumb)
+        except OSError:
+            pass
+        probe.send("THUMB:" + thumb)
+        got_thumb = False
+        for _ in range(80):
+            if os.path.exists(thumb) and os.path.getsize(thumb) > 0:
+                got_thumb = True
+                break
+            time.sleep(0.1)
+        size = os.path.getsize(thumb) if os.path.exists(thumb) else 0
+        check("THUMB 生成工程缩略图", got_thumb and size > 200, f"size={size}")
+        if got_thumb:
+            with open(thumb, "rb") as f:
+                sig = f.read(8)
+            check("缩略图是合法 PNG", sig == b"\x89PNG\r\n\x1a\n", f"签名={sig!r}")
+            try:
+                os.remove(thumb)
+            except OSError:
+                pass
+        else:
+            # 失败时把探针自己报的原因带出来，否则只能看到一个 size=0
+            err = [ln for ln in probe.snapshot() if "thumb" in ln.lower()]
+            check("失败时探针给出了原因", False, err[-3:] if err else "探针没有任何 thumb 相关输出")
 
         # dump 性能
         t0 = time.time()

@@ -9,6 +9,83 @@
         FontFamily="Microsoft YaHei UI"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
+        <!-- 首页卡片容器：自动换行 -->
+        <ItemsPanelTemplate x:Key="ProjectWrapPanel">
+            <WrapPanel/>
+        </ItemsPanelTemplate>
+
+        <!-- ==================== 首页工程卡片 ==================== -->
+        <DataTemplate x:Key="ProjectCardTemplate">
+            <Border x:Name="Card" Width="224" Height="196" Margin="0,0,14,14"
+                    CornerRadius="8" Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="ProjectCard_Click">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="打开" Click="CardMenu_Open"/>
+                        <MenuItem Header="置顶 / 取消置顶" Click="CardMenu_Pin"/>
+                        <Separator/>
+                        <MenuItem Header="在资源管理器中打开" Click="CardMenu_Reveal"/>
+                        <MenuItem Header="从库中移除（不删文件）" Click="CardMenu_Remove"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="108"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 缩略图区（没有图时显示首字母占位） -->
+                    <Border Grid.Row="0" CornerRadius="7,7,0,0" Background="#131316" ClipToBounds="True">
+                        <Grid>
+                            <TextBlock Text="{Binding Initial}" FontSize="34" FontWeight="Bold"
+                                       Foreground="#3A3A46" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding PlaceholderVisibility}"/>
+                            <Image Source="{Binding ThumbSource}" Stretch="UniformToFill"/>
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,8,0,0"
+                                    CornerRadius="3" Padding="6,1" Background="#CC1B1B1F">
+                                <TextBlock x:Name="KindText" Text="{Binding KindLabel}"
+                                           FontSize="10" Foreground="{StaticResource AccentLightBrush}"/>
+                            </Border>
+                            <Border x:Name="PinBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,8,8,0" CornerRadius="3" Padding="5,1"
+                                    Background="#CC1B1B1F" Visibility="Collapsed">
+                                <TextBlock Text="置顶" FontSize="10" Foreground="{StaticResource WarnBrush}"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- 文字区 -->
+                    <StackPanel Grid.Row="1" Margin="10,8,10,8">
+                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding PathText}" FontSize="10" Margin="0,3,0,0"
+                                   Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="{Binding StatText}" FontSize="10"
+                                       Foreground="{StaticResource TextDimBrush}"/>
+                            <TextBlock Text="{Binding LastText}" FontSize="10" Margin="8,0,0,0"
+                                       Foreground="{StaticResource TextDimBrush}" Opacity="0.7"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Pinned}" Value="True">
+                    <Setter TargetName="PinBadge" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <!-- 网页工程换个徽章颜色，一眼区分 -->
+                <DataTrigger Binding="{Binding KindLabel}" Value="网页">
+                    <Setter TargetName="KindText" Property="Foreground" Value="#5DCAA5"/>
+                </DataTrigger>
+                <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
         <!-- PyQt 模式树模板（图标 + 类名/名称 + 尺寸） -->
         <HierarchicalDataTemplate x:Key="PyQtTreeTemplate" ItemsSource="{Binding Kids}">
             <StackPanel Orientation="Horizontal" Margin="0,1">
@@ -85,6 +162,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Logo -->
@@ -95,11 +173,28 @@
                     <TextBlock Text="cope" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" Foreground="White"/>
                 </StackPanel>
 
+                <!-- 当前工程 + 返回工程库（工作区唯一的返回入口） -->
+                <Button x:Name="BtnHome" Grid.Column="1" Style="{StaticResource Btn}"
+                        Margin="18,0,4,0" Padding="10,6" Click="BtnHome_Click"
+                        ToolTip="返回工程库（会保存当前工程状态）">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="◀" FontSize="10" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                        <TextBlock Text="工程库" Margin="6,0,0,0" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                        <TextBlock Text="·" Margin="8,0" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}" Opacity="0.5"/>
+                        <TextBlock x:Name="TxtProjectName" Text="未打开工程" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextBrush}" FontWeight="SemiBold"
+                                   MaxWidth="240" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Button>
+
                 <!-- 工程路径 -->
-                <Button x:Name="BtnBrowse" Grid.Column="1" Content="选择工程" Style="{StaticResource Btn}" Margin="20,0,4,0" Click="BtnBrowse_Click" Visibility="Collapsed"/>
-                <TextBlock Grid.Column="2" x:Name="TxtWorkdir" Text="未选择工程" VerticalAlignment="Center" Margin="8,0" Visibility="Collapsed"
+                <Button x:Name="BtnBrowse" Grid.Column="2" Content="选择工程" Style="{StaticResource Btn}" Margin="20,0,4,0" Click="BtnBrowse_Click" Visibility="Collapsed"/>
+                <TextBlock Grid.Column="3" x:Name="TxtWorkdir" Text="未选择工程" VerticalAlignment="Center" Margin="8,0" Visibility="Collapsed"
                            Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"/>
-                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed">
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed">
                     <TextBlock Text="Py:" Foreground="{StaticResource TextDimBrush}" VerticalAlignment="Center" FontSize="11"/>
                     <TextBlock x:Name="TxtPython" Text="未找到 python" VerticalAlignment="Center" Margin="4,0,0,0"
                                Foreground="{StaticResource TextDimBrush}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="180"/>
@@ -107,16 +202,16 @@
                 </StackPanel>
 
                 <!-- 操作按钮 -->
-                <Button x:Name="BtnStart" Grid.Column="4" Content="启动注入" Style="{StaticResource AccentBtn}" Click="BtnStart_Click" Visibility="Collapsed"/>
-                <Button x:Name="BtnStop" Grid.Column="5" Content="停止" Style="{StaticResource Btn}" IsEnabled="False" Click="BtnStop_Click" Visibility="Collapsed"/>
-                <Button x:Name="BtnRefresh" Grid.Column="6" Content="重抓" Style="{StaticResource Btn}" Click="BtnRefresh_Click" Visibility="Collapsed"/>
-                <ToggleButton x:Name="BtnPick" Grid.Column="7" Content="拾取" Style="{StaticResource TogglePick}"
+                <Button x:Name="BtnStart" Grid.Column="5" Content="启动注入" Style="{StaticResource AccentBtn}" Click="BtnStart_Click" Visibility="Collapsed"/>
+                <Button x:Name="BtnStop" Grid.Column="6" Content="停止" Style="{StaticResource Btn}" IsEnabled="False" Click="BtnStop_Click" Visibility="Collapsed"/>
+                <Button x:Name="BtnRefresh" Grid.Column="7" Content="重抓" Style="{StaticResource Btn}" Click="BtnRefresh_Click" Visibility="Collapsed"/>
+                <ToggleButton x:Name="BtnPick" Grid.Column="8" Content="拾取" Style="{StaticResource TogglePick}"
                               Checked="BtnPick_Checked" Unchecked="BtnPick_Unchecked" Visibility="Collapsed"/>
-                <Button x:Name="BtnSaveAll" Grid.Column="8" Content="保存修改" Style="{StaticResource AccentBtn}"
+                <Button x:Name="BtnSaveAll" Grid.Column="9" Content="保存修改" Style="{StaticResource AccentBtn}"
                         IsEnabled="False" Margin="8,0,0,0" Click="BtnSaveAll_Click" Visibility="Collapsed"/>
                 <!-- 仅网页模式显示：显式提供「放弃未保存改动」入口，
                      否则用户只能靠「重抓 → 弹窗选否」这条不直观的路径 -->
-                <Button x:Name="BtnDiscardAll" Grid.Column="9" Content="放弃改动" Style="{StaticResource Btn}"
+                <Button x:Name="BtnDiscardAll" Grid.Column="10" Content="放弃改动" Style="{StaticResource Btn}"
                         IsEnabled="False" Margin="6,0,0,0" ToolTip="丢弃当前网页工程的全部未保存改动（源码不变）"
                         Click="BtnDiscardAll_Click" Visibility="Collapsed"/>
             </Grid>
@@ -311,5 +406,65 @@
                            Foreground="{StaticResource TextDimBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>
+
+        <!-- ==================== 首页：工程库 ====================
+             作为根 Grid 的最后一个子节点，跨满所有行列并带不透明背景，
+             从而盖住整个工作区 —— 这样现有工作区的 XAML 一行都不用改。
+             注意：WebView2 是原生子窗口（HwndHost），Z 序上会盖住 WPF 内容，
+             所以回首页时必须先把浏览器从可视树里摘掉（见 ShowLibrary）。 -->
+        <Grid x:Name="LibraryRoot" Grid.Row="0" Grid.RowSpan="3"
+              Grid.Column="0" Grid.ColumnSpan="5"
+              Background="{StaticResource BgBrush}" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="76"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="32"/>
+            </Grid.RowDefinitions>
+
+            <!-- 标题区 -->
+            <Grid Grid.Row="0" Margin="28,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="Assets/QScope.png" Width="40" Height="40" Margin="0,0,14,0"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="工程库" FontSize="17" FontWeight="Bold"
+                                   Foreground="{StaticResource TextBrush}"/>
+                        <TextBlock x:Name="TxtLibraryHint" Text="选一个工程开始"
+                                   FontSize="11" Margin="0,3,0,0"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+                <Button x:Name="BtnAddProject" Content="+ 添加工程"
+                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Style="{StaticResource AccentBtn}" Padding="16,8"
+                        Click="BtnAddProject_Click"/>
+            </Grid>
+
+            <!-- 卡片区 -->
+            <ScrollViewer Grid.Row="1" Padding="28,4,28,0"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <ItemsControl x:Name="ProjectCards"
+                                  ItemTemplate="{StaticResource ProjectCardTemplate}"
+                                  ItemsPanel="{StaticResource ProjectWrapPanel}"/>
+                    <!-- 空状态 -->
+                    <StackPanel x:Name="LibraryEmpty" Visibility="Collapsed"
+                                Margin="0,80,0,0" HorizontalAlignment="Center">
+                        <TextBlock Text="还没有工程" FontSize="15" HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                        <TextBlock Text="点右上角「添加工程」，选一个已有的 PyQt 或网页工程文件夹"
+                                   FontSize="12" Margin="0,10,0,0" Opacity="0.7"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <TextBlock Grid.Row="2" Margin="28,0" VerticalAlignment="Center" FontSize="11"
+                       Opacity="0.55" TextTrimming="CharacterEllipsis"
+                       Foreground="{StaticResource TextDimBrush}"
+                       Text="工程记录、备份与改动历史都存放在 %APPDATA%\QScope，不会写进你的工程目录"/>
+        </Grid>
     </Grid>
 </Window>

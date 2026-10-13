@@ -120,10 +120,37 @@ session.SendCommand("PICK_OFF");
 session.SendCommand("CLEAR");
 Thread.Sleep(400);
 
+// ---- 测试 THUMB：工程库首页卡片封面靠它 ----
+// 这条验证的是 C# 侧 CaptureThumbnailAsync 的完整链路（发命令 → 探针抓主窗口 → 落 PNG），
+// 只测探针命令是不够的：宿主与探针之间的文件路径传递、等待策略都在这一侧。
+Console.WriteLine("---- 测试 THUMB（工程缩略图）----");
+string thumbPath = Path.Combine(Path.GetTempPath(), $"qscope_hostsmoke_thumb_{Guid.NewGuid():N}.png");
+bool thumbOk = session.CaptureThumbnailAsync(thumbPath, 10000).GetAwaiter().GetResult();
+long thumbSize = 0;
+bool pngSig = false;
+try
+{
+    if (File.Exists(thumbPath))
+    {
+        thumbSize = new FileInfo(thumbPath).Length;
+        var head = new byte[8];
+        using (var fs = File.OpenRead(thumbPath))
+        {
+            int n = fs.Read(head, 0, 8);
+            pngSig = n == 8 && head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47;
+        }
+        File.Delete(thumbPath);
+    }
+}
+catch { /* 清理失败不影响结论 */ }
+Console.WriteLine($"[smoke] THUMB ok={thumbOk} size={thumbSize} png={pngSig}");
+if (!thumbOk || thumbSize <= 200 || !pngSig)
+    Console.WriteLine("[smoke] FAIL: THUMB 未产出合法 PNG（工程库缩略图会缺失）");
+
 Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clickCount} 次，preview 通知 {previewCount} 次 ----");
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
-// 不产生 click（防反馈循环）；PICK 开关不报错。
+// 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
 bool treeOk = treeCount >= 2 && snap.Windows!.Any(w => w.WindowKind == "main");
 bool selectOk = main != null && clickCount == clicksBeforeSelect;
 if (!treeOk)
@@ -133,9 +160,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B）"
     : "HOSTSMOKE FAIL");
 
 session.Stop();

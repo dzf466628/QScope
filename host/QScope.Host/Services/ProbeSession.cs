@@ -55,6 +55,13 @@ public class ProbeSession
     public event Action<bool>? OnStateChanged;
     public event Action<string>? OnPreview;
 
+    /// <summary>
+    /// 「还没回写到源码的控件数」每次收树时更新。
+    /// 用途：切工程 / 回首页前判断要不要拦一下 —— 这些改动只活在目标进程内存里，
+    /// 一旦停掉进程就没了。
+    /// </summary>
+    public event Action<int>? OnChangedCount;
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -258,6 +265,35 @@ public class ProbeSession
         }
     }
 
+    /// <summary>
+    /// 请求目标程序抓一张主窗口截图写到指定路径，成功返回 true。
+    ///
+    /// 实现是「发命令 + 轮询文件出现」而不是等日志：日志文案将来可能改，
+    /// 而文件是否落地是确定的事实。
+    /// </summary>
+    public async Task<bool> CaptureThumbnailAsync(string outPath, int timeoutMs = 8000)
+    {
+        if (!IsRunning) return false;
+        try
+        {
+            try { if (File.Exists(outPath)) File.Delete(outPath); } catch { /* 删不掉就让探针覆盖 */ }
+            SendCommand("THUMB:" + outPath);
+        }
+        catch { return false; }
+
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(outPath))
+            {
+                // 探针先写 .tmp 再 os.replace，所以文件出现即已完整
+                return true;
+            }
+            await Task.Delay(120);
+        }
+        return false;
+    }
+
     private void HandleStdoutLine(string line)
     {
         if (line.StartsWith("QSCOPE="))
@@ -319,6 +355,15 @@ public class ProbeSession
 
     private void LoadTree(string signal)
     {
+        // signal 形如 "ver=3 windows=6 count=204 changed=4"，顺带取一下改动的控件数
+        try
+        {
+            foreach (var part in signal.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                if (part.StartsWith("changed=", StringComparison.Ordinal)
+                    && int.TryParse(part["changed=".Length..], out int n))
+                    OnChangedCount?.Invoke(n);
+        }
+        catch { /* 解析失败不影响收树 */ }
         try
         {
             TreeSnapshot? snap = null;

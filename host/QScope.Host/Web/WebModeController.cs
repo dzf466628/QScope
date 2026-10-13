@@ -114,6 +114,9 @@ public class WebModeController
         });
     }
 
+    /// <summary>整页截图，用作工程库首页的卡片缩略图。</summary>
+    public Task<bool> CaptureThumbnailAsync(string outPath) => _bridge.CaptureThumbnailAsync(outPath);
+
     /// <summary>主窗口关闭时调用：停防抖计时器并释放内嵌浏览器进程。</summary>
     public void Shutdown()
     {

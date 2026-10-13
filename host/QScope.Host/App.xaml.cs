@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using QScope.Host.Services;
 
 namespace QScope.Host;
 
@@ -11,6 +12,22 @@ public partial class App : Application
     {
         DispatcherUnhandledException += OnUnhandled;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandled;
+    }
+
+    /// <summary>
+    /// 手动建主窗口（App.xaml 里去掉了 StartupUri），这样能在建窗口之前先抢单实例锁：
+    /// 第二个实例直接把已在跑的那个窗口顶到前台然后自己退出，避免两个进程互相覆盖
+    /// %APPDATA%\QScope\projects 里的工程状态。
+    /// </summary>
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        if (!SingleInstance.TryAcquire())
+        {
+            Shutdown(0);
+            return;
+        }
+        new MainWindow().Show();
     }
 
     private static void Log(string msg)

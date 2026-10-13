@@ -4,19 +4,30 @@ using System.Text.Json;
 namespace QScope.Host.Services;
 
 /// <summary>
-/// 轻量持久化：记住上次的工程目录 / Python / 窗口位置，下次启动自动还原。
+/// 全局设置：窗口尺寸、上次打开的工程等**不属于单个工程**的东西。
+/// 每个工程自己的状态（解释器、布局、展开节点）在 ProjectStore 里单独存。
 /// 存于 %APPDATA%\QScope\settings.json；读写失败一律静默降级，不影响主流程。
 /// </summary>
 public class AppSettings
 {
+    // ---- 旧字段：v1.0.0 及以前是全局单份，现已迁移进工程库（保留仅为兼容读取）----
     public string? Workdir { get; set; }
     public string? PythonExe { get; set; }
-    public string? WebWorkdir { get; set; }   // 网页模式上次打开的工程目录
+    public string? WebWorkdir { get; set; }
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public double? WindowWidth { get; set; }
     public double? WindowHeight { get; set; }
     public bool ShowInternal { get; set; }
+
+    // ---- 全局状态 ----
+    /// <summary>上次打开的工程绝对路径：仅用于首页高亮"上次用的那个"，不再用于自动进入。</summary>
+    public string? LastProject { get; set; }
+    /// <summary>首页（工程库）自己的窗口尺寸，与各工程的布局分开记。</summary>
+    public double? HomeLeft { get; set; }
+    public double? HomeTop { get; set; }
+    public double? HomeWidth { get; set; }
+    public double? HomeHeight { get; set; }
 
     private static string SettingsPath
     {

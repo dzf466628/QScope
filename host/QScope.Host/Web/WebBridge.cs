@@ -39,6 +39,10 @@ public class WebBridge
     public static string? FindEntry(string workdir)
         => EntryCandidates.Select(e => Path.Combine(workdir, e)).FirstOrDefault(File.Exists);
 
+    /// <summary>只返回入口文件名（工程记录里存这个，比绝对路径更耐搬移）。</summary>
+    public static string? FindEntryName(string workdir)
+        => EntryCandidates.FirstOrDefault(e => File.Exists(Path.Combine(workdir, e)));
+
     /// <summary>
     /// 前置检测 WebView2 运行时是否存在。缺失时抛出带安装指引的异常，
     /// 避免 EnsureCoreWebView2Async 抛出无指引的底层错误（COMException）。
@@ -157,6 +161,32 @@ public class WebBridge
 
     public Task SetPickAsync(bool on)
         => EvalAsync($"window.__qscope && __qscope.pick({(on ? "true" : "false")})");
+
+    /// <summary>
+    /// 整页截图，用作工程库首页的卡片缩略图。切离工程前调用。
+    /// 与「元素预览」不同：这个是整页，不需要先选中元素。
+    /// </summary>
+    public async Task<bool> CaptureThumbnailAsync(string outPath)
+    {
+        try
+        {
+            var core = _webView?.CoreWebView2;
+            if (core == null) return false;
+            using var ms = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            var bytes = ms.ToArray();
+            if (bytes.Length == 0) return false;
+            var tmp = outPath + ".tmp";
+            await File.WriteAllBytesAsync(tmp, bytes);
+            File.Move(tmp, outPath, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            OnLog?.Invoke("缩略图抓取失败：" + ex.Message);
+            return false;
+        }
+    }
 
     /// <summary>重新加载当前页面（导航完成后会自动触发树刷新）。</summary>
     public void Reload()

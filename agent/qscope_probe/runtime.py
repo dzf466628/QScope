@@ -348,7 +348,11 @@ class ProbeRuntime:
                 "count": data["count"],
             }
             _atomic_write(self.tree_file, json.dumps(payload, ensure_ascii=False))
-            self._notify("tree", f"ver={self.tree_ver} windows={len(data['windows'])} count={data['count']}")
+            # changed=N：还没回写到源码的控件数。宿主用它决定「切工程/回首页」时
+            # 要不要拦一下（提醒改动只在目标进程内存里，停进程就没了）。
+            self._notify("tree",
+                         f"ver={self.tree_ver} windows={len(data['windows'])} "
+                         f"count={data['count']} changed={len(self._user_changes)}")
             # 全量重抓已包含最新状态，清掉脏标记避免 _tick 在 1 秒后再重复 dump 一次
             self._dirty = False
         except Exception as e:
@@ -470,6 +474,59 @@ class ProbeRuntime:
             self._notify("preview", self.preview_file)
         except Exception as e:
             self.log(f"preview render error: {e!r}")
+
+    def handle_thumbnail(self, out_path: str) -> None:
+        """抓一张主窗口截图当工程缩略图（工程库首页卡片用）。
+
+        与 _render_preview 的区别：那个只渲染被选中的控件本身，这里要整个窗口。
+        取「面积最大的可见顶层窗口」，避免抓到菜单/下拉弹层这类小窗口。
+        结果写到调用方指定的路径（宿主决定放哪），并写进日志供宿主确认。
+        """
+        try:
+            from PyQt6.QtCore import Qt
+            from PyQt6.QtWidgets import QApplication
+
+            # 排除浮层类窗口。用 getattr 逐个取而不是直接写死：Qt6 里
+            # Qt.WindowType.Menu 已经不存在（Qt5 有），写死会抛 AttributeError
+            # 让整条 THUMB 命令静默失败；取不到的常量直接跳过即可。
+            skip_names = ("Popup", "ToolTip", "Menu", "Tool", "SplashScreen", "Desktop")
+            skip_types = set()
+            for nm in skip_names:
+                v = getattr(Qt.WindowType, nm, None)
+                if v is not None:
+                    skip_types.add(v)
+            best = None
+            best_area = 0
+            for w in QApplication.topLevelWidgets():
+                try:
+                    if not w.isVisible():
+                        continue
+                    if w.windowType() in skip_types:
+                        continue
+                    area = int(w.width()) * int(w.height())
+                    if area > best_area:
+                        best, best_area = w, area
+                except Exception:
+                    continue
+            if best is None or best_area <= 0:
+                self.log("thumb: no visible top-level window")
+                return
+            pm = best.grab()
+            if pm.isNull() or pm.width() < 1 or pm.height() < 1:
+                self.log("thumb: grab failed")
+                return
+            max_dim = 640
+            if pm.width() > max_dim or pm.height() > max_dim:
+                pm = pm.scaled(max_dim, max_dim, Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            tmp = out_path + ".tmp"
+            if not pm.save(tmp, "PNG"):
+                self.log("thumb: save failed")
+                return
+            os.replace(tmp, out_path)
+            self.log(f"thumb saved: {out_path} ({pm.width()}x{pm.height()})")
+        except Exception as e:
+            self.log(f"thumb error: {e!r}")
 
     def emit_click(self, w) -> None:
         try:
@@ -1261,6 +1318,8 @@ class ProbeRuntime:
                     self.handle_apply_patch()
                 elif line == "CLEAR":
                     self.clear_highlights()
+                elif line.startswith("THUMB:"):
+                    self.handle_thumbnail(line[6:].strip())
                 elif line == "QUIT":
                     self.log("quit requested")
                     self.request_quit()

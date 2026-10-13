@@ -37,6 +37,20 @@ public partial class MainWindow : Window
     private string _mode = "pyqt";
     private readonly Web.WebModeController _web;
 
+    // ---- 工程库（首页）----
+    /// <summary>首页卡片数据源。</summary>
+    private readonly ObservableCollection<ProjectCard> _cards = new();
+    /// <summary>当前打开的工程记录；停在首页时保留引用，方便切回。</summary>
+    private ProjectRecord? _current;
+    /// <summary>是否停在首页（首页时窗口尺寸用 settings.Home*，工程布局不动）。</summary>
+    private bool _inLibrary = true;
+    /// <summary>本次打开工程是否还需要抓一张缩略图（抓一次就够）。</summary>
+    private bool _thumbPending;
+    /// <summary>目标程序里未回写到源码的控件数（探针每次收树上报）。</summary>
+    private int _changedCount;
+    /// <summary>最近一次 PyQt 收树的规模，写进工程记录供首页卡片显示。</summary>
+    private int _lastTreeWindows, _lastTreeWidgets;
+
     /// <summary>
     /// 内嵌浏览器（网页模式专属）。HwndHost 子窗口常驻可视树会在模式切换时
     /// 留下黑色残影盖住 WPF 内容，因此按需挂载/移除，PyQt 模式彻底不在树中。
@@ -58,6 +72,7 @@ public partial class MainWindow : Window
         Title = $"QScope · UI 探测器  v{AppVersion()}";
         _agentDir = ProbeSession.LocateAgentDir();
         Tree.ItemsSource = _rootList;
+        ProjectCards.ItemsSource = _cards;
 
         _progressTimer.Tick += (_, _) =>
         {
@@ -85,6 +100,18 @@ public partial class MainWindow : Window
         }));
         _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
         _session.OnPreview += path => Dispatcher.Invoke(() => UpdatePreview(path));
+        // 未保存改动的控件数（探针每次收树上报）：回首页前用它判断要不要拦一下
+        _session.OnChangedCount += n => Dispatcher.Invoke(() =>
+        {
+            _changedCount = n;
+            if (!_inLibrary && _current != null)
+            {
+                // 顺手在标题上提示，用户随时知道"还有多少没存"
+                TxtProjectName.Text = n > 0
+                    ? $"{_current.DisplayName}（{n} 处未保存）"
+                    : _current.DisplayName;
+            }
+        });
 
         // ---- 网页模式控制器（复用同一棵树、同一属性面板，仅浏览器列专属） ----
         _web = new Web.WebModeController(this, Tree, PropsScroll, PropsPanel, _browser);
@@ -163,8 +190,13 @@ public partial class MainWindow : Window
         else
             AppendLog($"探针目录就绪：{_agentDir}");
 
-        RestoreSettings();
+        // 旧版本的 settings.json 只存了一个 PyQt 目录 + 一个网页目录，
+        // 首次启动时把它们迁成工程库里的两条记录（只在库为空时做一次）。
+        ProjectStore.MigrateFrom(_settings);
 
+        // 启动落在工程库首页，不自动打开上次的工程。
+        RestoreHomeLayout();
+        ShowLibrary();
     }
 
     /// <summary>程序版本号（取自 csproj 的 &lt;Version&gt;；失败时退回 1.0.0）。</summary>
@@ -185,118 +217,423 @@ public partial class MainWindow : Window
         catch { return "1.0.0"; }
     }
 
-    /// <summary>启动时还原上次的工程 / Python / 窗口布局。</summary>
-    private void RestoreSettings()
+    /// <summary>
+    /// 启动时只摆放首页窗口：不再自动打开上次的工程（工程由用户在首页里选）。
+    /// 每个工程自己的窗口布局存在工程记录里，打开该工程时再套用。
+    /// </summary>
+    private void RestoreHomeLayout()
     {
-        if (_settings.WindowWidth is { } w && _settings.WindowHeight is { } h)
+        MinWidth = HomeMinWidth;
+        MinHeight = HomeMinHeight;
+        Width = Math.Max(HomeMinWidth, _settings.HomeWidth ?? 1100);
+        Height = Math.Max(HomeMinHeight, _settings.HomeHeight ?? 760);
+        if (_settings.HomeLeft is { } l && _settings.HomeTop is { } t && IsOnScreen(l, t))
         {
-            // 启动时固定是 PyQt 布局（浏览器列收起），上次保存的宽窗口直接还原会出现
-            // 大片空白——宽度夹在 [MinWidth, 820] 的紧凑范围；网页模式打开时再拉宽
-            Width = Math.Clamp(w, MinWidth, 820);
-            Height = Math.Max(h, MinHeight);
-            if (_settings.WindowLeft is { } l && _settings.WindowTop is { } t)
-            {
-                // 仅当保存的位置仍在虚拟屏幕内才恢复：外接显示器移除后旧坐标
-                // 可能落在屏幕外，导致窗口"打开但看不见"。至少标题栏区域
-                // （横向 100px、纵向 40px）要落在可见范围内。
-                bool onScreen =
-                    l + 100 > SystemParameters.VirtualScreenLeft &&
-                    l < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth &&
-                    t + 40 > SystemParameters.VirtualScreenTop &&
-                    t < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
-                if (onScreen) { Left = l; Top = t; }
-            }
-        }
-
-        if (!string.IsNullOrEmpty(_settings.Workdir) && Directory.Exists(_settings.Workdir))
-        {
-            _showInternal = _settings.ShowInternal;
-            ChkInternal.IsChecked = _showInternal;
-            ChkHidden.IsChecked = _showHidden;
-            _workdir = _settings.Workdir;
-            TxtWorkdir.Text = _workdir;
-            if (File.Exists(Path.Combine(_workdir, "main.py")))
-                _entry = "main.py";
-            _pythonExe = File.Exists(_settings.PythonExe) ? _settings.PythonExe : null;
-            if (_pythonExe == null)
-                _pythonExe = FindVenvPython(_workdir) ?? FindGlobalPython();
-            TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
-            AppendLog($"已还原上次工程：{_workdir}");
+            Left = l;
+            Top = t;
         }
     }
 
+    private const double HomeMinWidth = 900;
+    private const double HomeMinHeight = 620;
+
+    /// <summary>
+    /// 保存的窗口位置是否还落在可见屏幕内：外接显示器移除后旧坐标可能跑到屏幕外，
+    /// 导致窗口"打开了但看不见"。至少标题栏区域（横向 100px、纵向 40px）要在屏内。
+    /// </summary>
+    private static bool IsOnScreen(double left, double top)
+        => left + 100 > SystemParameters.VirtualScreenLeft
+        && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth
+        && top + 40 > SystemParameters.VirtualScreenTop
+        && top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+
     private void SaveSettings()
     {
-        _settings.ShowInternal = _showInternal;
-        _settings.Workdir = _workdir;
-        _settings.PythonExe = _pythonExe;
-        _settings.WindowLeft = Left;
-        _settings.WindowTop = Top;
-        _settings.WindowWidth = Width;
-        _settings.WindowHeight = Height;
+        // 首页尺寸只在停在首页时记：工作区的尺寸属于工程，不该覆盖首页的。
+        if (_inLibrary)
+        {
+            _settings.HomeLeft = Left;
+            _settings.HomeTop = Top;
+            _settings.HomeWidth = Width;
+            _settings.HomeHeight = Height;
+        }
+        _settings.LastProject = _current?.Path;
         _settings.Save();
     }
 
     // ---------------- 工程选择 / Python 探测 ----------------
 
-    private void BtnBrowse_Click(object sender, RoutedEventArgs e)
+    private void BtnBrowse_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
+
+    /// <summary>
+    /// 「添加工程」：选一个**已存在**的文件夹 → 自动分型 → 记进工程库 → 打开。
+    /// QScope 不创建工程、不生成代码，只记住并打开别人的目录。
+    /// </summary>
+    private void AddProjectInteractive()
     {
-        var dlg = new OpenFolderDialog { Title = "选择工程文件夹（自动识别 PyQt / 网页工程）" };
-        // 初始目录停在对应模式上次打开的工程，减少翻找
-        var last = _mode == "web" ? _settings.WebWorkdir : _settings.Workdir;
-        if (!string.IsNullOrEmpty(last) && Directory.Exists(last))
-            dlg.InitialDirectory = last;
+        var dlg = new OpenFolderDialog { Title = "添加工程（选一个已有的 PyQt 或网页工程文件夹）" };
+        var last = _settings.LastProject;
+        if (!string.IsNullOrEmpty(last) && Directory.Exists(last)) dlg.InitialDirectory = last;
         if (dlg.ShowDialog(this) != true) return;
-        DetectAndOpenProject(dlg.FolderName);
+
+        var kind = DetectKind(dlg.FolderName, out var entry);
+        if (kind == null)
+        {
+            MessageBox.Show(this,
+                "这个文件夹既没有 PyQt 入口 main.py，也没有网页入口"
+                + "（index.html / default.html / home.html / main.html）。\n\n"
+                + "QScope 只探测已存在的工程，不会替你创建工程。",
+                "QScope · 添加工程", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        AddAndOpenProject(dlg.FolderName, kind, entry);
+    }
+
+    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口。</summary>
+    private static string? DetectKind(string folder, out string? entry)
+    {
+        if (File.Exists(Path.Combine(folder, "main.py"))) { entry = "main.py"; return "pyqt"; }
+        var e = Web.WebBridge.FindEntryName(folder);
+        if (e != null) { entry = e; return "web"; }
+        entry = null;
+        return null;
+    }
+
+    /// <summary>写进工程库（已存在则更新分型/入口）并打开。</summary>
+    private void AddAndOpenProject(string folder, string kind, string? entry)
+    {
+        var rec = ProjectStore.Load(folder) ?? new ProjectRecord
+        {
+            Path = folder,
+            Name = Path.GetFileName(folder.TrimEnd('\\', '/')),
+            LastOpened = DateTime.Now,
+        };
+        rec.Kind = kind;
+        if (!string.IsNullOrEmpty(entry)) rec.Entry = entry;
+        ProjectStore.Save(rec);
+        OpenProjectRecord(ProjectStore.Load(folder)!);
     }
 
     /// <summary>
-    /// 选择工程后自动分型：含 main.py → PyQt 注入模式；含 index.html 等网页入口 →
-    /// 网页模式（内嵌浏览器自动显示在最右侧）。同一窗口承载，无需用户手动切换。
+    /// 按文件夹自动分型后走工程库流程（保留旧入口的行为：
+    /// 含 main.py → PyQt 注入模式；含网页入口 → 网页模式）。
     /// </summary>
     private void DetectAndOpenProject(string folder)
     {
-        if (File.Exists(Path.Combine(folder, "main.py")))
+        var kind = DetectKind(folder, out var entry);
+        if (kind == null)
         {
-            // 从网页模式切到 PyQt 工程：有未保存改动时先确认，避免静默丢弃
-            if (_mode == "web" && !_web.ConfirmDetach()) return;
-            SetMode("pyqt");
-            _workdir = folder;
-            TxtWorkdir.Text = _workdir;
-
-            // 入口探测：根目录 main.py
-            if (File.Exists(Path.Combine(_workdir, "main.py")))
-                _entry = "main.py";
-
-            // Python 探测：优先工程虚拟环境（.venv / venv / env），再全局
-            _pythonExe = FindVenvPython(_workdir) ?? FindGlobalPython();
-            TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
-
-            AppendLog($"已选择工程：{_workdir}");
-            AppendLog(_pythonExe != null ? $"PyQt 工程 · Python：{_pythonExe}" : "未自动找到 Python，请手动选择");
+            MessageBox.Show(this,
+                "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html）。\n" +
+                "请确认选择了正确的工程文件夹。",
+                "QScope");
             return;
         }
+        AddAndOpenProject(folder, kind, entry);
+    }
 
-        if (Web.WebBridge.FindEntry(folder) != null)
+    // ---------------- 工程库（首页） ----------------
+
+    /// <summary>刷新首页卡片。卡片会重新读盘缩略图，所以切离工程后这里就更新了。</summary>
+    private void RefreshLibrary()
+    {
+        _cards.Clear();
+        foreach (var r in ProjectStore.LoadAll()) _cards.Add(new ProjectCard(r));
+
+        bool empty = _cards.Count == 0;
+        LibraryEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        TxtLibraryHint.Text = empty
+            ? "还没有工程，先添加一个"
+            : $"{_cards.Count} 个工程 · 点卡片打开，右键可置顶或移除";
+    }
+
+    /// <summary>
+    /// 回首页，等价于「关闭当前工程」：先存工程状态与缩略图，再停会话、卸网页、清空工作区。
+    /// 抓缩略图要 await（等探针/浏览器出图），期间界面仍在工作区上，
+    /// 用 _leavingToLibrary 挡住重复触发。
+    /// </summary>
+    private bool _leavingToLibrary;
+
+    private async void ShowLibrary()
+    {
+        if (_leavingToLibrary) return;
+        _leavingToLibrary = true;
+        try
         {
-            SetMode("web");
-            AppendLog($"已选择工程：{folder}");
-            AppendLog("网页工程 · 正在内嵌浏览器中打开…");
-            _ = _web.OpenProjectAsync(folder);
-            // 记住网页工程目录（下次「选择工程」对话框可从上次位置开始）
-            try
+            await LeaveCurrentProjectAsync();
+            _inLibrary = true;
+
+            LibraryRoot.Visibility = Visibility.Visible;
+            MinWidth = HomeMinWidth;
+            MinHeight = HomeMinHeight;
+            Width = Math.Max(HomeMinWidth, _settings.HomeWidth ?? 1100);
+            Height = Math.Max(HomeMinHeight, _settings.HomeHeight ?? 760);
+            if (_settings.HomeLeft is { } l && _settings.HomeTop is { } t && IsOnScreen(l, t))
             {
-                _settings.WebWorkdir = folder;
-                _settings.Save();
+                Left = l;
+                Top = t;
             }
-            catch { /* 设置保存失败不影响使用 */ }
+            RefreshLibrary();
+        }
+        finally { _leavingToLibrary = false; }
+    }
+
+    /// <summary>
+    /// 离开当前工程。顺序有讲究：缩略图必须在目标进程还活着的时候抓，
+    /// 状态要在清空工作区之前存。
+    /// </summary>
+    private async Task LeaveCurrentProjectAsync()
+    {
+        if (_current != null && _thumbPending)
+            await TryCaptureThumbnailAsync();
+
+        CaptureProjectState();
+
+        try { if (_session.IsRunning) _session.Stop(); } catch { /* ignore */ }
+        try { _web.Detach(); } catch { /* ignore */ }
+
+        // 浏览器是原生子窗口（HwndHost），不摘出可视树会盖住首页
+        BrowserHost.Children.Remove(_browser);
+        _browser.Visibility = Visibility.Collapsed;
+        BrowserColDef.Width = new GridLength(0);
+        BrowserColDef.MinWidth = 0;
+        SplitterColDef.Width = new GridLength(0);
+        BrowserSplitter.Visibility = Visibility.Collapsed;
+        BrowserBorder.Visibility = Visibility.Collapsed;
+
+        _rootList.Clear();
+        _expandedIds.Clear();
+        _selected = null;
+        _pendingPickId = null;
+        PropsPanel.Children.Clear();
+        PropsPanel.Children.Add(new TextBlock
+        {
+            Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
+        });
+        PreviewBorder.Visibility = Visibility.Collapsed;
+        PreviewImage.Source = null;
+        BtnPick.IsChecked = false;
+        TxtState.Text = "未连接";
+        TxtStats.Text = "";
+        TxtModeLabel.Text = "";
+        TxtProjectName.Text = "未打开工程";
+        _changedCount = 0;
+        SetBusy(false);
+    }
+
+    /// <summary>把当前工作区状态写回当前工程的记录（缩略图单独抓）。</summary>
+    private void CaptureProjectState()
+    {
+        if (_current == null) return;
+        if (!_inLibrary)
+        {
+            var ui = _current.Ui;
+            ui.WindowLeft = Left;
+            ui.WindowTop = Top;
+            ui.WindowWidth = Width;
+            ui.WindowHeight = Height;
+            ui.ShowInternal = _showInternal;
+            ui.FilterKeyword = TxtSearch.Text;
+            ui.TreeExpanded = _expandedIds.ToList();
+            if (_mode == "pyqt")
+            {
+                _current.Stats.Windows = _lastTreeWindows;
+                _current.Stats.Widgets = _lastTreeWidgets;
+            }
+            else
+            {
+                _current.Stats.Nodes = CountWebNodes();
+            }
+        }
+        _current.PythonExe = _pythonExe;
+        _current.LastOpened = DateTime.Now;
+        ProjectStore.Save(_current);
+    }
+
+    private int CountWebNodes()
+    {
+        int n = 0;
+        void Walk(Web.WebNode node)
+        {
+            n++;
+            foreach (var k in node.Kids) Walk(k);
+        }
+        foreach (var r in _web.RootList) Walk(r);
+        return n;
+    }
+
+    /// <summary>打开工程库里的一个工程。</summary>
+    private void OpenProjectRecord(ProjectRecord rec)
+    {
+        if (!Directory.Exists(rec.Path))
+        {
+            MessageBox.Show(this,
+                $"工程目录不存在：\n{rec.Path}\n\n"
+                + "可能已被移动或删除。可以在卡片上右键「从库中移除（不删文件）」。",
+                "QScope · 工程库", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        // 已经打开着的就是它，不重复处理
+        if (!_inLibrary && _current != null && _current.SameAs(rec.Path)) return;
 
-        MessageBox.Show(this,
-            "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html）。\n" +
-            "请确认选择了正确的工程文件夹。",
-            "QScope");
+        _current = rec;
+        _current.LastOpened = DateTime.Now;
+        _current.OpenCount++;
+        _inLibrary = false;
+        _thumbPending = true;
+        _changedCount = 0;
+
+        // ---- 还原该工程自己的界面状态 ----
+        _showInternal = rec.Ui.ShowInternal;
+        ChkInternal.IsChecked = _showInternal;
+        TxtSearch.Text = rec.Ui.FilterKeyword ?? "";
+        _expandedIds.Clear();
+        if (rec.Ui.TreeExpanded != null)
+            foreach (var id in rec.Ui.TreeExpanded) _expandedIds.Add(id);
+        _pythonExe = rec.Kind == "pyqt"
+            ? (File.Exists(rec.PythonExe) ? rec.PythonExe
+               : FindVenvPython(rec.Path) ?? FindGlobalPython())
+            : null;
+
+        LibraryRoot.Visibility = Visibility.Collapsed;
+        TxtProjectName.Text = rec.DisplayName;
+
+        if (rec.Ui.WindowWidth is { } w && rec.Ui.WindowHeight is { } h && w > 200 && h > 200)
+        {
+            Width = Math.Max(760, w);
+            Height = Math.Max(650, h);
+            if (rec.Ui.WindowLeft is { } l && rec.Ui.WindowTop is { } t && IsOnScreen(l, t))
+            {
+                Left = l;
+                Top = t;
+            }
+        }
+
+        // force：回首页时已经把浏览器摘出可视树、清空了工作区，
+        // 即使 _mode 没变也必须重跑一次挂载与模板切换。
+        if (rec.Kind == "web")
+        {
+            SetMode("web", force: true);
+            AppendLog($"打开网页工程：{rec.Path}");
+            _ = _web.OpenProjectAsync(rec.Path);
+        }
+        else
+        {
+            SetMode("pyqt", force: true);
+            _workdir = rec.Path;
+            TxtWorkdir.Text = _workdir;
+            _entry = string.IsNullOrEmpty(rec.Entry) ? "main.py" : rec.Entry;
+            if (!File.Exists(Path.Combine(_workdir, _entry))) _entry = "main.py";
+            TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
+            AppendLog($"打开 PyQt 工程：{rec.Path}");
+            AppendLog(_pythonExe != null
+                ? $"PyQt 工程 · Python：{_pythonExe}"
+                : "未自动找到 Python，请手动选择");
+        }
+        SyncModeButtons();
+        ProjectStore.Save(_current);
+    }
+
+    /// <summary>抓一张工程缩略图（每个工程每次打开只抓一次，成为首页卡片封面）。</summary>
+    private async Task TryCaptureThumbnailAsync()
+    {
+        if (_current == null) return;
+        _thumbPending = false;
+        try
+        {
+            var path = ProjectStore.ThumbnailPath(_current.Path);
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            bool ok = _mode == "web"
+                ? await _web.CaptureThumbnailAsync(path)
+                : await _session.CaptureThumbnailAsync(path);
+            if (ok) AppendLog("已更新工程缩略图");
+        }
+        catch { /* 缩略图失败不影响使用 */ }
+    }
+
+    /// <summary>
+    /// 回首页前的确认。改动只活在目标进程的内存里，停掉进程就没了 ——
+    /// 所以有未保存改动时必须让用户明确决定，不能静默丢弃。
+    /// </summary>
+    private bool ConfirmLeaveProject()
+    {
+        if (_inLibrary || _current == null) return true;
+
+        if (_mode == "web")
+            return _web.ChangesCount <= 0 || _web.ConfirmDetach();
+
+        if (_changedCount > 0)
+        {
+            var r = MessageBox.Show(this,
+                $"目标程序里有 {_changedCount} 个控件还没保存到源码。\n\n"
+                + "返回工程库会停止目标程序，这些改动会丢失（源码不受影响）。\n\n"
+                + "建议先点【保存修改到源码】再返回。确定要放弃这些改动吗？",
+                "QScope · 返回工程库", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+            return r == MessageBoxResult.OK;
+        }
+        return true;
+    }
+
+    private void BtnHome_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmLeaveProject()) return;
+        ShowLibrary();
+    }
+
+    private void BtnAddProject_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
+
+    // ---- 卡片交互（DataContext 就是 ProjectCard） ----
+
+    private void ProjectCard_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is ProjectCard card)
+            OpenProjectRecord(card.Record);
+    }
+
+    private static ProjectCard? CardOf(object sender)
+        => (sender as FrameworkElement)?.DataContext as ProjectCard;
+
+    private void CardMenu_Open(object sender, RoutedEventArgs e)
+    {
+        if (CardOf(sender) is { } c) OpenProjectRecord(c.Record);
+    }
+
+    private void CardMenu_Pin(object sender, RoutedEventArgs e)
+    {
+        if (CardOf(sender) is not { } c) return;
+        c.Record.Pinned = !c.Record.Pinned;
+        ProjectStore.Save(c.Record);
+        RefreshLibrary();
+    }
+
+    private void CardMenu_Reveal(object sender, RoutedEventArgs e)
+    {
+        if (CardOf(sender) is not { } c) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = '"' + c.Record.Path + '"',
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) { AppendLog("打开资源管理器失败：" + ex.Message); }
+    }
+
+    private void CardMenu_Remove(object sender, RoutedEventArgs e)
+    {
+        if (CardOf(sender) is not { } c) return;
+        var r = MessageBox.Show(this,
+            $"从工程库移除「{c.Name}」？\n\n"
+            + "只删除 QScope 里的这条记录（含缩略图）。\n"
+            + "你的工程文件、源码、以及 QScope 的备份目录都不会被改动。",
+            "QScope · 工程库", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (r != MessageBoxResult.OK) return;
+        ProjectStore.Delete(c.Record.Path);
+        if (_inLibrary && _current != null && _current.SameAs(c.Record.Path)) _current = null;
+        RefreshLibrary();
     }
 
     // ---------------- 模式切换 ----------------
@@ -307,9 +644,13 @@ public partial class MainWindow : Window
     /// 浏览器是 HwndHost（Win32 子窗口）：PyQt 模式必须整体移出可视树，
     /// 只靠 Visibility/列宽收起会留下黑色残影盖住 WPF 内容。
     /// </summary>
-    private void SetMode(string mode)
+    private void SetMode(string mode) => SetMode(mode, force: false);
+
+    private void SetMode(string mode, bool force)
     {
-        if (_mode == mode) return;
+        // force：从首页进工程时要强制重跑一次。回首页会把浏览器摘出可视树、
+        // 清空树与选中，此时 _mode 可能仍是上次的值，不能因为"模式没变"就跳过。
+        if (_mode == mode && !force) return;
         _mode = mode;
         bool web = mode == "web";
 
@@ -340,9 +681,11 @@ public partial class MainWindow : Window
             SplitterColDef.Width = new GridLength(0);
             BrowserSplitter.Visibility = Visibility.Collapsed;
             BrowserBorder.Visibility = Visibility.Collapsed;
-            // 切回 PyQt 工程窗口同步收窄（浏览器列已收起，宽窗只剩空白）
+            // 切回 PyQt 工程：浏览器列已收起，三栏变两栏
             MinWidth = 760;
-            if (Width > 820) Width = 820;
+            // 注意：这里不再强行把宽度夹到 820。窗口宽度现在是「每个工程自己的布局」，
+            // 由 OpenProjectRecord 从工程记录里套用；以前全局只存一份时才需要在
+            // 切回 PyQt 时把网页模式的宽窗收窄，否则会出现大片空白。
         }
 
         // ---- 同一棵树：切数据源与模板（ItemContainerStyle 两边字段同名，共用） ----
@@ -1027,6 +1370,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 记下规模，写进工程记录后首页卡片上会显示"204 控件 · 6 窗口"
+        _lastTreeWindows = snap.Windows.Count;
+        _lastTreeWidgets = snap.Count;
+
+        // 第一次收到树就抓一张缩略图当工程封面（每个工程每次打开只抓一次）
+        if (_thumbPending && _current != null) _ = TryCaptureThumbnailAsync();
+
         // 保存滚动位置，增量更新后恢复，避免树跳动把用户正在查看的内容挤走
         double savedScroll = 0;
         var treeScroll = FindTreeScrollViewer();
@@ -1426,7 +1776,13 @@ public partial class MainWindow : Window
     private void InternalFilter_Changed(object sender, RoutedEventArgs e)
     {
         _showInternal = ChkInternal.IsChecked == true;
-        _settings.ShowInternal = _showInternal;
+        // 「显示内部控件」现在是每个工程自己的状态，写进当前工程的记录
+        // （以前是全局一份，切工程会互相干扰）
+        if (_current != null)
+        {
+            _current.Ui.ShowInternal = _showInternal;
+            ProjectStore.Save(_current);
+        }
         ApplyFilter();
     }
     private void HiddenFilter_Changed(object sender, RoutedEventArgs e)
@@ -2848,6 +3204,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        // 顺序：先存工程状态（此时会话还在，能记下规模），再收尾进程。
+        try { CaptureProjectState(); } catch { /* ignore */ }
         try { _session.Stop(); } catch { /* ignore */ }
         try { _web.Shutdown(); } catch { /* ignore */ }
         try { SaveSettings(); } catch { /* ignore */ }
