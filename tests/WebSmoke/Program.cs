@@ -130,6 +130,88 @@ public static class Program
             "changed=" + changed.Count);
     }
 
+    // 0b) 属性面板「停顿即提交」回归（DebouncedCommit）
+    // 历史 bug：四个编辑器拷贝全都漏订 Timer.Tick —— 定时器到点没人听，
+    // 「输入停顿即实时生效」是死代码，用户输完什么都不会发生，只能按回车。
+    {
+        var grid = (System.Windows.Controls.Grid)window.Content;
+        var testBoxes = new List<System.Windows.Controls.TextBox>();
+        System.Windows.Controls.TextBox NewBox(string text, Action commit,
+            Func<bool>? shouldArm = null)
+        {
+            var t = new System.Windows.Controls.TextBox { Text = text, Width = 200 };
+            grid.Children.Add(t);
+            testBoxes.Add(t);
+            t.Tag = QScope.Host.DebouncedCommit.Bind(t, shouldArm ?? (() => true), commit);
+            return t;
+        }
+        System.Windows.Input.KeyEventArgs EnterArgs(System.Windows.UIElement target)
+        {
+            var src = System.Windows.PresentationSource.FromVisual(target)
+                ?? System.Windows.PresentationSource.FromVisual(window);
+            return new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, src!, 0,
+                System.Windows.Input.Key.Enter)
+            { RoutedEvent = System.Windows.UIElement.KeyDownEvent };
+        }
+
+        // ① 核心回归：输入停顿 300ms 自动提交，无需回车/失焦
+        int c1 = 0;
+        var tb1 = NewBox("old", () => c1++);
+        tb1.Text = "new";                       // TextChanged → 排定 300ms 提交
+        Check("停顿提交：排定后（同步段内）尚未提交", c1 == 0, $"commits={c1}");
+        await Task.Delay(450);                  // 调度器继续泵消息，定时器到点
+        Check("停顿提交：停顿 300ms 自动提交（无需回车/失焦）", c1 == 1, $"commits={c1}");
+
+        // ② 回车：同步立即提交，且已停表不会补第二刀
+        int c2 = 0;
+        var tb2 = NewBox("a", () => c2++);
+        tb2.Text = "b";
+        tb2.RaiseEvent(EnterArgs(tb2));
+        Check("回车立即提交（同步生效，不等定时器）", c2 == 1, $"commits={c2}");
+        await Task.Delay(450);
+        Check("回车提交后定时器不会补第二刀", c2 == 1, $"commits={c2}");
+
+        // ③ 半成品输入（"1."）不排定自动提交
+        System.Windows.Controls.TextBox? tb3 = null;
+        int c3 = 0;
+        tb3 = NewBox("", () => c3++, () => double.TryParse(tb3?.Text?.Trim(), out _));
+        tb3!.Text = "-";
+        await Task.Delay(450);
+        Check("半成品输入（「-」）不会自动提交", c3 == 0, $"commits={c3}");
+
+        // ④ 失焦兜底提交
+        int c4 = 0;
+        var tb4 = NewBox("x", () => c4++);
+        tb4.Text = "y";
+        tb4.RaiseEvent(new System.Windows.RoutedEventArgs(
+            System.Windows.UIElement.LostFocusEvent, tb4));
+        Check("失焦兜底提交", c4 == 1, $"commits={c4}");
+        await Task.Delay(450);
+        Check("失焦提交后定时器不会补刀", c4 == 1, $"commits={c4}");
+
+        // ⑤ 面板重建（卸载）后，旧编辑器的待执行提交必须撤掉
+        int c5 = 0;
+        var tb5 = NewBox("p", () => c5++);
+        tb5.Text = "q";
+        tb5.RaiseEvent(new System.Windows.RoutedEventArgs(
+            System.Windows.FrameworkElement.UnloadedEvent, tb5));
+        await Task.Delay(450);
+        Check("面板重建（卸载）后旧编辑器不会补刀", c5 == 0, $"commits={c5}");
+
+        // ⑥ 返回的强制提交动作：先停表再提交（面板重建前 Flush 用）
+        int c6 = 0;
+        var tb6 = NewBox("m", () => c6++);
+        tb6.Text = "n";
+        (tb6.Tag as Action)!.Invoke();
+        Check("强制提交（面板重建前 Flush）", c6 == 1, $"commits={c6}");
+        await Task.Delay(450);
+        Check("强制提交后定时器不会补刀", c6 == 1, $"commits={c6}");
+
+        foreach (var t in testBoxes) grid.Children.Remove(t);
+    }
+
+
     var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
     ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 

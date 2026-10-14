@@ -25,6 +25,9 @@
     <!-- DOM 树过滤纯逻辑：网页模式「隐藏」勾选框 + 搜索框曾整段失效（只接了 PyQt
          过滤），必须由测试钉住 -->
     <Compile Include="..\..\host\QScope.Host\Web\WebTreeFilter.cs" Link="WebTreeFilter.cs" />
+    <!-- 属性面板「停顿即提交」绑定：四份拷贝全都漏订 Timer.Tick，实时提交整段失效，
+         用户只能按回车。由测试钉住 Tick / 回车 / 失焦 / 半成品 / 卸载 / 重复提交。 -->
+    <Compile Include="..\..\host\QScope.Host\DebouncedCommit.cs" Link="DebouncedCommit.cs" />
     <!-- 浏览器故障日志节流（纯逻辑） -->
     <Compile Include="..\..\host\QScope.Host\Web\BrowserFailureThrottle.cs" Link="BrowserFailureThrottle.cs" />
     <!-- 浏览器通信桥：元素预览的坐标脚本与解析逻辑。曾因「脚本返回 JSON 字符串」

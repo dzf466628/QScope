@@ -616,31 +616,23 @@ public class WebModeController
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
         var identityPath = n.IdentityPath.ToList();
         string original = tb.Text ?? "";
-        var debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
-            debounce.Stop();
             if (_rendering) return;
             string v = tb.Text ?? "";
             if (v == original) return;
             original = v;
             _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, v);
         }
-        tb.TextChanged += (_, _) =>
-        {
-            if (_rendering) return;
-            debounce.Stop();
-            debounce.Start();   // 输入停顿 300ms 自动提交 = 实时显示
-        };
-        tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
-        tb.LostFocus += (_, _) => Commit();
-        tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
+        // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
+        tb.Tag = DebouncedCommit.Bind(tb, () => !_rendering, Commit);
         return tb;
     }
 
     /// <summary>
     /// 数值编辑器：校验数字、夹取范围、并补 CSS 单位（px）。
-    /// 输入停顿即实时提交（合法数值才提交，半成品如 "1." 不打断输入）；
+    /// 输入停顿即实时提交（合法数值才提交，半成品如 "-" / 空串不打断输入；
+    /// 注意 .NET Core 3.0+ 的 TryParse 接受 "1." 这类尾随小数点，会规整为 1）；
     /// 回车立即提交；失焦时非法值才还原并提示。
     /// CSS 对 font-size/width/margin 等纯数字是无效值（浏览器静默忽略），
     /// 必须带单位；回写记录同样使用带单位的值，保证源码有效。
@@ -653,10 +645,8 @@ public class WebModeController
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
         var identityPath = n.IdentityPath.ToList();
         string original = tb.Text ?? "";
-        var debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
-            debounce.Stop();
             if (_rendering) return;
             string raw = tb.Text?.Trim() ?? "";
             if (raw == original) return;
@@ -673,24 +663,10 @@ public class WebModeController
             original = shown;
             _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + "px");
         }
-        tb.TextChanged += (_, _) =>
-        {
-            if (_rendering) return;
-            // 实时路径：能解析出数值就排定提交（clamp/规范化在 Commit 里做）；
-            // 半成品（"1." / "-" / 空串）不排定也不打断输入
-            if (double.TryParse(tb.Text?.Trim(), out _))
-            {
-                debounce.Stop();
-                debounce.Start();
-            }
-            else
-            {
-                debounce.Stop();
-            }
-        };
-        tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
-        tb.LostFocus += (_, _) => Commit();
-        tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
+        // 停顿 300ms 自动提交（能解析出数值才排定；半成品不打断输入）；
+        // 回车立即提交；失焦时非法值还原并提示。见 DebouncedCommit
+        tb.Tag = DebouncedCommit.Bind(
+            tb, () => !_rendering && double.TryParse(tb.Text?.Trim(), out _), Commit);
         return tb;
     }
 

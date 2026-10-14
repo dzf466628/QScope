@@ -2600,29 +2600,17 @@ public partial class MainWindow : Window
             AcceptsReturn = false,
         };
         string _original = tb.Text ?? "";
-        var _debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
-            _debounce.Stop();
             if (_rendering) return;
             string v = tb.Text ?? "";
             if (v == _original) return;
             _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{v}");
             _original = v;
         }
-        _propertyCommitters.Add(Commit);
-        tb.TextChanged += (_, _) =>
-        {
-            if (_rendering) return;
-            _debounce.Stop();
-            _debounce.Start();   // 输入停顿即实时生效（无需回车/失焦）
-        };
-        tb.KeyDown += (_, e) =>
-        {
-            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
-        };
-        tb.LostFocus += (_, _) => Commit();
-        tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
+        // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
+        _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
+        tb.Tag = _propertyCommitters[^1];
         return tb;
     }
 
@@ -2639,29 +2627,17 @@ public partial class MainWindow : Window
             AcceptsReturn = false,
         };
         string original = tb.Text ?? "";
-        var _debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
         {
-            _debounce.Stop();
             if (_rendering) return;
             string v = tb.Text ?? "";
             if (v == original) return;
             _session.SendCommand($"SETSEG:{nodeId[1..]}:{segmentIndex}:{prop}:{v}");
             original = v;
         }
-        _propertyCommitters.Add(Commit);
-        tb.TextChanged += (_, _) =>
-        {
-            if (_rendering) return;
-            _debounce.Stop();
-            _debounce.Start();   // 输入停顿即实时生效
-        };
-        tb.KeyDown += (_, e) =>
-        {
-            if (e.Key == System.Windows.Input.Key.Enter) { Commit(); e.Handled = true; }
-        };
-        tb.LostFocus += (_, _) => Commit();
-        tb.Tag = (Action)Commit;
+        // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
+        _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
+        tb.Tag = _propertyCommitters[^1];
         return tb;
     }
 
