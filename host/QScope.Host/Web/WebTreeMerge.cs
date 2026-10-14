@@ -9,8 +9,13 @@ namespace QScope.Host.Web;
 /// </summary>
 public static class WebTreeMerge
 {
-    /// <summary>把新快照的顶层节点（body 的直接子元素）合并进现有集合。</summary>
-    public static void Merge(ObservableCollection<WebNode> existing, List<WebNode> incoming)
+    /// <summary>
+    /// 把新快照的顶层节点（body 的直接子元素）合并进现有集合。
+    /// parent 由递归传入：新增的**嵌套**节点必须挂到真实父节点上，否则 Parent 恒为 null，
+    /// 之后「展开祖先 → 定位/滚动到该节点」的链路会断掉。
+    /// </summary>
+    public static void Merge(ObservableCollection<WebNode> existing, List<WebNode> incoming,
+        WebNode? parent = null)
     {
         var oldMap = new Dictionary<string, WebNode>();
         foreach (var n in existing) oldMap[n.Path] = n;
@@ -30,7 +35,7 @@ public static class WebTreeMerge
                     oldNode.RaiseChanged();
                 }
                 // 递归合并子级
-                Merge(oldNode.Kids, newNode.Children);
+                Merge(oldNode.Kids, SafeChildren(newNode), oldNode);
                 // 位置调整（Move 不重建容器）
                 int cur = existing.IndexOf(oldNode);
                 if (cur >= 0 && cur != target) existing.Move(cur, target);
@@ -39,7 +44,7 @@ public static class WebTreeMerge
             {
                 // 全新节点：Link 后插入（必须同样登记进 kept，
                 // 否则会被下方的孤儿清理循环误删——曾导致树面板全空）
-                Link(newNode, null);
+                Link(newNode, parent);
                 existing.Insert(target, newNode);
                 oldMap[newNode.Path] = newNode;
                 kept.Add(newNode.Path);
@@ -55,11 +60,15 @@ public static class WebTreeMerge
         }
     }
 
+    /// <summary>反序列化出 "k": null 时 Children 可能为 null，避免遍历时空引用。</summary>
+    private static List<WebNode> SafeChildren(WebNode node)
+        => node.Children ?? new List<WebNode>();
+
     private static void Link(WebNode node, WebNode? parent)
     {
         node.Parent = parent;
         node.Kids = new ObservableCollection<WebNode>();
-        foreach (var c in node.Children)
+        foreach (var c in SafeChildren(node))
         {
             Link(c, node);
             node.Kids.Add(c);
@@ -69,6 +78,7 @@ public static class WebTreeMerge
     private static bool NodeChanged(WebNode a, WebNode b)
     {
         return a.Tag != b.Tag || a.IdAttr != b.IdAttr || a.ClassAttr != b.ClassAttr
+            || !a.IdentityPath.SequenceEqual(b.IdentityPath)
             || a.Text != b.Text || a.Visible != b.Visible
             || !a.Rect.SequenceEqual(b.Rect)
             || !StyleEquals(a.Style, b.Style)
@@ -98,6 +108,7 @@ public static class WebTreeMerge
         dst.Tag = src.Tag;
         dst.IdAttr = src.IdAttr;
         dst.ClassAttr = src.ClassAttr;
+        dst.IdentityPath = src.IdentityPath;
         dst.Text = src.Text;
         dst.Rect = src.Rect;
         dst.Visible = src.Visible;

@@ -26,7 +26,8 @@ public class WebBridge
     public event Action<string>? OnLog;
     public event Action<string>? OnPicked;          // 拾取到元素的 CSS 路径
     public event Action<bool>? OnPickStateChanged;  // 页面侧拾取开关确认（含 ESC 退出）
-    public event Action? OnPageReady;               // 页面导航完成，可拉树
+    public event Action? OnPageReady;               // 页面导航成功，可拉树
+    public event Action<string>? OnPageFailed;
     public event Action<string, bool>? OnBrowserFailed; // 浏览器进程故障（描述, 是否致命）
 
     public bool IsInitialized => _initialized;
@@ -360,7 +361,12 @@ public class WebBridge
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         if (!e.IsSuccess)
-            OnLog?.Invoke($"页面加载失败：{e.WebErrorStatus}");
+        {
+            string message = e.WebErrorStatus.ToString();
+            OnLog?.Invoke($"页面加载失败：{message}");
+            OnPageFailed?.Invoke(message);
+            return;
+        }
         OnPageReady?.Invoke();
     }
 

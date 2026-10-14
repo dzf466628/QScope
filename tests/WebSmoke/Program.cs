@@ -169,6 +169,26 @@ public static class Program
         $"document.querySelector({JsonEncode(h1Path)}).textContent");
     Check("SET text 已生效", setText.Contains("true") && textNow.Contains("改过的标题"), textNow);
 
+    var invalidCss = await cv.ExecuteScriptAsync(
+        $"__qscope.set({JsonEncode(h1Path)}, 'width', 'not-a-css-width')");
+    Check("非法 CSS 值被拒绝", invalidCss.Contains("\"ok\":false") && invalidCss.Contains("invalid CSS value"), invalidCss);
+
+    var nestedText = await cv.ExecuteScriptAsync(
+        "(function(){var p=document.createElement('div');p.innerHTML='<span>child</span>';document.body.appendChild(p);" +
+        "var r=__qscope.set(__qscope.path(p),'text','removed');var child=p.querySelector('span').textContent;p.remove();" +
+        "return {ok:r.ok,child:child};})()");
+    Check("无直接文本时拒绝修改且保留子元素", nestedText.Contains("\"ok\":false") && nestedText.Contains("\"child\":\"child\""), nestedText);
+
+    var pickGuard = await cv.ExecuteScriptAsync(
+        "(function(){var b=document.createElement('button');b.style.cssText='position:fixed;left:20px;top:20px;width:60px;height:30px';" +
+        "document.body.appendChild(b);var hits=0;window.addEventListener('click',function(){hits++},true);" +
+        "b.addEventListener('pointerdown',function(){hits++});b.addEventListener('mousedown',function(){hits++});b.addEventListener('click',function(){hits++});" +
+        "__qscope.pick(true);var r=b.getBoundingClientRect();var opts={bubbles:true,cancelable:true,clientX:r.x+2,clientY:r.y+2};" +
+        "var p=new PointerEvent('pointerdown',opts),m=new MouseEvent('mousedown',opts),c=new MouseEvent('click',Object.assign({detail:1},opts));" +
+        "b.dispatchEvent(p);b.dispatchEvent(m);b.dispatchEvent(c);__qscope.pick(false);b.remove();" +
+        "return {hits:hits,prevented:p.defaultPrevented&&m.defaultPrevented&&c.defaultPrevented};})()");
+    Check("拾取捕获阶段阻止页面 pointer/mouse/click 业务处理", pickGuard.Contains("\"hits\":0") && pickGuard.Contains("\"prevented\":true"), pickGuard);
+
     // 4) 定位 + 拾取开关
     var loc = await cv.ExecuteScriptAsync($"__qscope.locate({JsonEncode(h1Path)}).ok");
     Check("定位（scrollIntoView + 描边）", loc.Contains("true"));
@@ -237,6 +257,143 @@ public static class Program
     var reparse = QScope.Host.Web.HtmlLocator.FindByPath(
         QScope.Host.Web.HtmlLocator.Parse(after), "body > header > h1");
     Check("修改后 HTML 仍可解析定位", reparse != null);
+
+    // 5a) 安全回写回归（身份漂移、CSS 引用范围、属性引号、无直接文本、编码、事务回滚）
+    Console.WriteLine("---- WebPatcher 安全回归 ----");
+    string regressionRoot = Path.Combine(Path.GetTempPath(), "qscope_webpatch_reg_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(regressionRoot);
+    try
+    {
+        string identityHtml = "<html><body><div><span id=\"first\"></span><span id=\"actual\"></span></div></body></html>";
+        File.WriteAllText(Path.Combine(regressionRoot, "identity.html"), identityHtml, System.Text.Encoding.UTF8);
+        var drift = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "identity.html", ElementPath = "body > div > span:nth-of-type(2)",
+                Prop = "color", Value = "red", TagAttr = "SPAN", IdAttr = "", ClassAttr = "",
+                HasIdentitySnapshot = true,
+                IdentityPath = new()
+                {
+                    new("BODY", "", ""), new("DIV", "", ""), new("SPAN", "", ""),
+                },
+            },
+        });
+        Check("nth-of-type 命中位置身份不符（含空 id）时拒绝回写",
+            drift.TotalEdits == 0 && drift.Skipped.Any(s => s.Contains("身份") || s.Contains("id")),
+            $"edits={drift.TotalEdits} skipped={string.Join(" | ", drift.Skipped)}");
+
+        Directory.CreateDirectory(Path.Combine(regressionRoot, "styles"));
+        File.WriteAllText(Path.Combine(regressionRoot, "linked.html"),
+            "<html><head><link rel=\"stylesheet\" href=\"styles/main.css\"></head><body>" +
+            "<div id=\"target\">T</div><div id=\"other\">O</div></body></html>");
+        File.WriteAllText(Path.Combine(regressionRoot, "styles", "main.css"),
+            "/* @import \"orphan.css\"; */ @import \"theme.css\"; .x { content: \"@import 'orphan.css'\"; } @import \"orphan.css\";");
+        File.WriteAllText(Path.Combine(regressionRoot, "styles", "theme.css"), "#target { color: black; }");
+        File.WriteAllText(Path.Combine(regressionRoot, "orphan.css"), "#other { color: black; }");
+        var linkedPatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "linked.html", ElementPath = "body > div:nth-of-type(1)",
+                Prop = "color", Value = "#00AA33", IdAttr = "target", TagAttr = "div",
+            },
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "linked.html", ElementPath = "body > div:nth-of-type(2)",
+                Prop = "color", Value = "#123456", IdAttr = "other", TagAttr = "div",
+            },
+        });
+        var (linkedOk, linkedMessage) = QScope.Host.Web.WebPatcher.Apply(linkedPatch);
+        Check("只修改页面 link/@import 可达的 CSS，孤立 CSS 回退内联",
+            linkedOk && File.ReadAllText(Path.Combine(regressionRoot, "styles", "theme.css")).Contains("#00AA33") &&
+            File.ReadAllText(Path.Combine(regressionRoot, "orphan.css")).Contains("color: black") &&
+            File.ReadAllText(Path.Combine(regressionRoot, "linked.html")).Contains("style=\"color: #123456;\""),
+            linkedMessage);
+
+        File.WriteAllText(Path.Combine(regressionRoot, "quote.html"),
+            "<html><body><p style='color: red'>Q</p></body></html>");
+        var quotePatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "quote.html", ElementPath = "body > p", Prop = "font-family",
+                Value = "'QScope Font'", TagAttr = "p",
+            },
+        });
+        var (quoteOk, quoteMessage) = QScope.Host.Web.WebPatcher.Apply(quotePatch);
+        string quoteAfter = File.ReadAllText(Path.Combine(regressionRoot, "quote.html"));
+        Check("合并 style 时保留单引号并转义属性内容",
+            quoteOk && quoteAfter.Contains("style='color: red; font-family: &#39;QScope Font&#39;;'") &&
+            QScope.Host.Web.HtmlLocator.FindByPath(QScope.Host.Web.HtmlLocator.Parse(quoteAfter), "body > p") != null,
+            quoteMessage + " " + quoteAfter);
+
+        File.WriteAllText(Path.Combine(regressionRoot, "nested.html"),
+            "<html><body><div id=\"wrap\"><span>child</span></div></body></html>");
+        var nestedPatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "nested.html", ElementPath = "body > div", Prop = "text", Value = "replaced", IdAttr = "wrap",
+            },
+        });
+        Check("无直接文本的父元素不删除子元素",
+            nestedPatch.TotalEdits == 0 && nestedPatch.Skipped.Any(s => s.Contains("直接文本")));
+
+        var traversal = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "%2e%2e/escape.html", ElementPath = "body > p", Prop = "color", Value = "red",
+            },
+        });
+        Check("URL 编码路径穿越被拒绝", traversal.TotalEdits == 0 && traversal.Skipped.Count > 0);
+
+        string utf16File = Path.Combine(regressionRoot, "utf16.html");
+        var utf16 = new System.Text.UnicodeEncoding(false, true, true);
+        File.WriteAllBytes(utf16File, utf16.GetPreamble().Concat(utf16.GetBytes("<p>雪</p>")).ToArray());
+        var utf16Read = QScope.Host.Web.WebPatcher.ReadText(utf16File);
+        Check("保留 UTF-16 LE BOM 编码", utf16Read.text == "<p>雪</p>" && utf16Read.encoding == "utf-16le" && utf16Read.hasBom);
+
+        string metaFile = Path.Combine(regressionRoot, "meta.html");
+        byte[] metaBytes = System.Text.Encoding.ASCII.GetBytes("<meta charset=\"windows-1252\"><p>caf").Concat(new byte[] { 0xE9 }).ToArray();
+        File.WriteAllBytes(metaFile, metaBytes);
+        Check("按 HTML meta charset 读取非 UTF-8", QScope.Host.Web.WebPatcher.ReadText(metaFile).text.EndsWith("café"));
+
+        string firstFile = Path.Combine(regressionRoot, "first.txt");
+        string lockedFile = Path.Combine(regressionRoot, "locked.txt");
+        byte[] firstBytes = System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes("first")).ToArray();
+        byte[] lockedBytes = System.Text.Encoding.UTF8.GetBytes("locked");
+        File.WriteAllBytes(firstFile, firstBytes);
+        File.WriteAllBytes(lockedFile, lockedBytes);
+        var rollbackPatch = new QScope.Host.Web.WebPatcher.PatchResult
+        {
+            Root = regressionRoot,
+            Files = new()
+            {
+                new() { File = firstFile, Encoding = "utf-8", HasBom = true, Original = "first",
+                    Edits = new() { new() { Start = 0, End = 5, NewText = "changed" } } },
+                new() { File = lockedFile, Encoding = "utf-8", Original = "locked",
+                    Edits = new() { new() { Start = 0, End = 6, NewText = "updated" } } },
+            },
+        };
+        using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var (rollbackOk, rollbackMessage) = QScope.Host.Web.WebPatcher.Apply(rollbackPatch);
+            Check("多文件后续替换失败时还原先前文件原始 bytes 并清理临时文件",
+                !rollbackOk && File.ReadAllBytes(firstFile).SequenceEqual(firstBytes) &&
+                File.ReadAllBytes(lockedFile).SequenceEqual(lockedBytes) &&
+                !Directory.GetFiles(regressionRoot, "*.qscope_tmp_*").Any(), rollbackMessage);
+        }
+    }
+    catch (Exception ex)
+    {
+        Check("WebPatcher 安全回归执行", false, ex.Message);
+    }
+    finally
+    {
+        try { Directory.Delete(regressionRoot, recursive: true); } catch { }
+    }
 
     try { Directory.Delete(demoCopy, recursive: true); } catch { }
 

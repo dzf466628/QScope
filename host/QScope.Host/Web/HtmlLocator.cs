@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace QScope.Host.Web;
 
@@ -26,11 +27,21 @@ public static class HtmlLocator
         public bool SelfClosed;
         public string Id = "";
         public string ClassAttr = "";
+        public string RelAttr = "";
+        public string HrefAttr = "";
+        public string CharsetAttr = "";
+        public string HttpEquivAttr = "";
+        public string ContentAttr = "";
         public List<Element> Children = new();
 
         public int OpenStart => TagNameStart - 1;                    // '<' 的下标
         public bool HasContent => ContentEnd > ContentStart;
     }
+
+    public sealed record ElementIdentity(
+        [property: JsonPropertyName("t")] string Tag,
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("c")] string Class);
 
     // void 元素（HTML5 定义，写不写 '/' 都一样，无内容无闭标签）
     private static readonly HashSet<string> VoidTags = new(StringComparer.OrdinalIgnoreCase)
@@ -42,7 +53,7 @@ public static class HtmlLocator
     // 内容按原文处理、不解析内部标签的原始文本元素
     private static readonly HashSet<string> RawTextTags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "script", "style",
+        "script", "style", "title", "textarea",
     };
 
     /// <summary>解析 HTML，返回文档中的顶层元素（通常含 html/head/body 与注释外的根元素）。</summary>
@@ -104,7 +115,14 @@ public static class HtmlLocator
                 OpenEnd = openGt,
                 SelfClosed = selfClosed || isVoid,
             };
-            (el.Id, el.ClassAttr) = ReadIdClass(html, tNameEnd, openGt);
+            var attrs = ReadAttributes(html, tNameEnd, openGt);
+            el.Id = attrs.GetValueOrDefault("id", "");
+            el.ClassAttr = attrs.GetValueOrDefault("class", "");
+            el.RelAttr = attrs.GetValueOrDefault("rel", "");
+            el.HrefAttr = attrs.GetValueOrDefault("href", "");
+            el.CharsetAttr = attrs.GetValueOrDefault("charset", "");
+            el.HttpEquivAttr = attrs.GetValueOrDefault("http-equiv", "");
+            el.ContentAttr = attrs.GetValueOrDefault("content", "");
 
             if (stack.Count > 0) stack.Peek().Children.Add(el);
             else roots.Add(el);
@@ -154,47 +172,79 @@ public static class HtmlLocator
 
     /// <summary>按 CSS 路径定位（与 probe.js cssPath 生成的路径同构）。</summary>
     public static Element? FindByPath(List<Element> roots, string cssPath)
+        => FindByPath(roots, cssPath, null);
+
+    public static Element? FindByPath(List<Element> roots, string cssPath,
+        IReadOnlyList<ElementIdentity>? identityPath)
     {
         if (string.IsNullOrWhiteSpace(cssPath)) return null;
         var segments = cssPath.Split('>', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (segments.Length == 0) return null;
         if (!segments[0].Equals("body", StringComparison.OrdinalIgnoreCase) &&
             !segments[0].Equals("html", StringComparison.OrdinalIgnoreCase))
-        {
-            return null; // 只支持从 body/html 起步的路径
-        }
+            return null;
 
-        Element? current = null;
-        int startSeg = 0;
-        if (segments[0].Equals("html", StringComparison.OrdinalIgnoreCase))
-        {
-            current = FindDescendant(roots, "html", 1);
-            startSeg = 1;
-        }
-        else if (segments[0].Equals("body", StringComparison.OrdinalIgnoreCase))
-        {
-            // body 可能在 html 下，也可能是顶层
-            current = FindDescendant(roots, "body", 1)
-                      ?? FindDescendant(roots, "body", -1);
-            startSeg = 1;
-        }
-        if (current == null && segments.Length == 1) return null;
+        Element? current = segments[0].Equals("html", StringComparison.OrdinalIgnoreCase)
+            ? FindDescendant(roots, "html", 1)
+            : FindDescendant(roots, "body", 1) ?? FindDescendant(roots, "body", -1);
+        if (current == null) return null;
+        var route = new List<Element> { current };
 
-        for (int i = startSeg; i < segments.Length; i++)
+        for (int i = 1; i < segments.Length; i++)
         {
-            if (current == null) return null;
             var (tag, nth) = ParseSegment(segments[i]);
             current = SelectChild(current, tag, nth);
             if (current == null) return null;
+            route.Add(current);
+        }
+
+        if (identityPath != null)
+        {
+            if (identityPath.Count != route.Count) return null;
+            for (int i = 0; i < route.Count; i++)
+            {
+                var actual = route[i];
+                var expected = identityPath[i];
+                if (!string.Equals(actual.Tag, expected.Tag, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(actual.Id, expected.Id, StringComparison.Ordinal) ||
+                    !string.Equals(actual.ClassAttr, expected.Class, StringComparison.Ordinal))
+                    return null;
+            }
         }
         return current;
     }
 
+    public static List<string> FindStylesheetLinks(List<Element> roots)
+    {
+        var links = new List<string>();
+        void Walk(IEnumerable<Element> elements)
+        {
+            foreach (var el in elements)
+            {
+                var relTokens = el.RelAttr.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (el.Tag.Equals("link", StringComparison.OrdinalIgnoreCase) &&
+                    relTokens.Contains("stylesheet", StringComparer.OrdinalIgnoreCase) &&
+                    !relTokens.Contains("alternate", StringComparer.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(el.HrefAttr))
+                    links.Add(el.HrefAttr);
+                Walk(el.Children);
+            }
+        }
+        Walk(roots);
+        return links;
+    }
+
+
     /// <summary>返回元素 style 属性「值」的范围（不含引号）。找不到返回 null。</summary>
     public static (int start, int end)? FindStyleValueRange(string html, Element el)
+        => FindAttrValueRange(html, el, "style");
+
+    public static char FindAttrQuote(string html, Element el, string attrName)
     {
-        var range = FindAttrValueRange(html, el, "style");
-        return range;
+        var range = FindAttrValueRange(html, el, attrName);
+        if (range == null || range.Value.start == 0) return '\0';
+        char before = html[range.Value.start - 1];
+        return before is '"' or '\'' ? before : '\0';
     }
 
     /// <summary>在元素的直接内容里找第一个非空白纯文本片段（跳过子元素标签）。</summary>
@@ -284,41 +334,39 @@ public static class HtmlLocator
         return -1;
     }
 
-    private static (string id, string cls) ReadIdClass(string html, int attrStart, int openEnd)
+    private static Dictionary<string, string> ReadAttributes(string html, int attrStart, int openEnd)
     {
-        string id = "", cls = "";
+        var attrs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int i = attrStart;
         while (i < openEnd)
         {
             while (i < openEnd && char.IsWhiteSpace(html[i])) i++;
             int nameStart = i;
-            while (i < openEnd && html[i] != '=' && !char.IsWhiteSpace(html[i])) i++;
+            while (i < openEnd && html[i] != '=' && !char.IsWhiteSpace(html[i]) && html[i] != '/') i++;
+            if (i == nameStart) { i++; continue; }
             string name = html.Substring(nameStart, i - nameStart);
-            if (i >= openEnd || html[i] != '=')
-            {
-                continue; // 裸属性
-            }
-            i++; // '='
+            while (i < openEnd && char.IsWhiteSpace(html[i])) i++;
+            if (i >= openEnd || html[i] != '=') continue;
+            i++;
             while (i < openEnd && char.IsWhiteSpace(html[i])) i++;
             string value;
             if (i < openEnd && (html[i] == '"' || html[i] == '\''))
             {
-                char q = html[i];
-                int vs = ++i;
+                char q = html[i++];
+                int vs = i;
                 while (i < openEnd && html[i] != q) i++;
-                value = html.Substring(vs, Math.Max(0, i - vs));
-                if (i < openEnd) i++; // 闭合引号
+                value = html.Substring(vs, i - vs);
+                if (i < openEnd) i++;
             }
             else
             {
                 int vs = i;
-                while (i < openEnd && !char.IsWhiteSpace(html[i])) i++;
+                while (i < openEnd && !char.IsWhiteSpace(html[i]) && html[i] != '>') i++;
                 value = html.Substring(vs, i - vs);
             }
-            if (name.Equals("id", StringComparison.OrdinalIgnoreCase)) id = value;
-            else if (name.Equals("class", StringComparison.OrdinalIgnoreCase)) cls = value;
+            attrs.TryAdd(name, System.Net.WebUtility.HtmlDecode(value));
         }
-        return (id, cls);
+        return attrs;
     }
 
     /// <summary>返回属性值的范围（不含引号；无引号时为裸值范围）。</summary>
@@ -420,6 +468,7 @@ public static class HtmlLocator
 
     private static Element? SelectChild(Element parent, string tag, int nth)
     {
+        if (nth < 1) return null;
         var matches = parent.Children
             .Where(c => c.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase))
             .ToList();

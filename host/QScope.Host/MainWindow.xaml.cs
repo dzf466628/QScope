@@ -33,10 +33,17 @@ public partial class MainWindow : Window
     private bool _syncingFromProbe;
     private bool _rendering;
     private bool _starting;   // 启动流程在途（跨 await 的重复点击保护）
+    // 每次进入/离开工程递增。跨 await 的旧任务只能使用它启动时的快照，不能回写新工程 UI。
+    private long _projectGeneration;
+    // ProbeSession 是单例；切工程后先撤销其 UI 归属，旧进程迟到的事件不会串到新工程。
+    private long _sessionProjectGeneration = -1;
     private string? _pendingPickId;  // 拾取后待树刷新完成再选中
     // 当前模式："pyqt"（桌面工程注入）| "web"（网页工程，同一棵树/属性面板 + 最右内嵌浏览器）
     private string _mode = "pyqt";
     private readonly Web.WebModeController _web;
+    // WebView2 打开无法取消；用完成序号确保旧打开在新打开之后返回时，会重新确认当前工程。
+    private long _webOpenOperation;
+    private long _webSettledOperation;
 
     // ---- 工程库（首页）----
     /// <summary>首页卡片数据源。</summary>
@@ -84,12 +91,22 @@ public partial class MainWindow : Window
             ProgressBar.Value = _progressValue;
             TxtProgressPct.Text = _progressValue + "%";
         };
-        _session.OnLog += msg => Dispatcher.Invoke(() => AppendLog(msg));
-        _session.OnTree += snap => Dispatcher.BeginInvoke(() => RenderTree(snap));
-        _session.OnClick += node => Dispatcher.Invoke(() => SelectFromProbe(node));
+        _session.OnLog += msg => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) AppendLog(msg);
+        });
+        _session.OnTree += snap => Dispatcher.BeginInvoke(() =>
+        {
+            if (CanApplySessionCallbacks()) RenderTree(snap);
+        });
+        _session.OnClick += node => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) SelectFromProbe(node);
+        });
         // 补丁生成后始终显示预览窗口；实际写入由预览窗口中的“保存修改”执行。
         _session.OnPatch += patch => Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (!CanApplySessionCallbacks()) return;
             try
             {
                 AppendLog("补丁已生成，打开源码回写预览…");
@@ -102,11 +119,18 @@ public partial class MainWindow : Window
                 SetBusy(false);
             }
         }));
-        _session.OnStateChanged += running => Dispatcher.Invoke(() => SetRunning(running));
-        _session.OnPreview += path => Dispatcher.Invoke(() => UpdatePreview(path));
+        _session.OnStateChanged += running => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) SetRunning(running);
+        });
+        _session.OnPreview += path => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) UpdatePreview(path);
+        });
         // 未保存改动的控件数（探针每次收树上报）：回首页前用它判断要不要拦一下
         _session.OnChangedCount += n => Dispatcher.Invoke(() =>
         {
+            if (!CanApplySessionCallbacks()) return;
             _changedCount = n;
             if (!_inLibrary && _current != null)
             {
@@ -137,23 +161,38 @@ public partial class MainWindow : Window
         _web.PageReady += () => Dispatcher.Invoke(ApplyViewport); // 导航完成重算视口缩放
         _web.ElementPreview += (bytes, path) => Dispatcher.Invoke(() =>
         {
-            // 与 PyQt 模式对称的「元素预览」：显示选中元素的当前渲染截图
-            if (bytes is { Length: > 0 })
+            // 与 PyQt 模式对称的「元素预览」：显示选中元素的当前渲染截图。
+            // 注意 bytes 为 null 表示这次没截到图（元素太小/隐藏/浏览器未就绪）——
+            // 此时必须清空，否则预览区会继续显示**上一个元素**的图和路径，
+            // 而树与属性面板已经是新元素，用户看到的就是自相矛盾的界面。
+            if (bytes is not { Length: > 0 })
             {
-                try
-                {
-                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
-                    using var ms = new MemoryStream(bytes);
-                    bmp.BeginInit();
-                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                    bmp.StreamSource = ms;
-                    bmp.EndInit();
-                    bmp.Freeze();
-                    PreviewImage.Source = bmp;
-                    PreviewLabel.Text = "元素预览 · " + path;
-                    PreviewBorder.Visibility = Visibility.Visible;
-                }
-                catch { /* 截图解码失败保持上一张 */ }
+                PreviewImage.Source = null;
+                PreviewLabel.Text = string.IsNullOrEmpty(path)
+                    ? "选中元素后此处显示其预览"
+                    : "该元素暂无预览（过小 / 隐藏 / 浏览器未就绪）";
+                PreviewBorder.Visibility = Visibility.Visible;
+                return;
+            }
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                using var ms = new MemoryStream(bytes);
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                PreviewImage.Source = bmp;
+                PreviewLabel.Text = "元素预览 · " + path;
+                PreviewBorder.Visibility = Visibility.Visible;
+            }
+            catch
+            {
+                // 截图解码失败：同样清掉，别留着上一张造成误读
+                PreviewImage.Source = null;
+                PreviewLabel.Text = "元素预览解码失败";
+                PreviewBorder.Visibility = Visibility.Visible;
             }
         });
         _web.ChangesChanged += () => Dispatcher.Invoke(UpdateSaveLabel);
@@ -269,6 +308,27 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
+    /// <summary>当前工程上下文仍等于异步操作捕获的上下文。</summary>
+    private bool IsCurrentProject(long generation, ProjectRecord? project)
+        => generation == _projectGeneration
+        && !_inLibrary
+        && project != null
+        && ReferenceEquals(_current, project);
+
+    private bool CanApplySessionCallbacks()
+        => !_inLibrary
+        && _mode == "pyqt"
+        && _sessionProjectGeneration == _projectGeneration;
+
+    private bool CanContinueStart(long generation, ProjectRecord project)
+        => IsCurrentProject(generation, project) && _mode == "pyqt";
+
+    private long InvalidateProjectOperations()
+    {
+        _sessionProjectGeneration = -1;
+        return ++_projectGeneration;
+    }
+
     // ---------------- 工程选择 / Python 探测 ----------------
 
     private void BtnBrowse_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
@@ -378,12 +438,14 @@ public partial class MainWindow : Window
     {
         if (_leavingToLibrary) return;
         _leavingToLibrary = true;
+        var leavingProject = _current;
+        var generation = InvalidateProjectOperations();
         try
         {
             // 保险丝：离开工程里有若干异步收尾（抓缩略图、停目标程序、卸浏览器），
             // 任何一步万一不返回（第三方 API 卡住），用户就会被永久锁在工作区里 ——
             // 窗口还在、点什么都没反应。这里设个上限，到点无论如何先把首页显示出来。
-            var leaving = LeaveCurrentProjectAsync();
+            var leaving = LeaveCurrentProjectAsync(generation, leavingProject);
             var finished = await Task.WhenAny(leaving, Task.Delay(LeaveFuseMs));
             if (finished != leaving)
             {
@@ -392,6 +454,8 @@ public partial class MainWindow : Window
                 ObserveFault(leaving);
             }
 
+            // 保险丝放行后，旧收尾可能仍在后台；若期间已打开新工程，不得再把它切回首页。
+            if (generation != _projectGeneration) return;
             _inLibrary = true;
 
             LibraryRoot.Visibility = Visibility.Visible;
@@ -413,12 +477,14 @@ public partial class MainWindow : Window
     /// 离开当前工程。顺序有讲究：缩略图必须在目标进程还活着的时候抓，
     /// 状态要在清空工作区之前存，而耗时的停止动作必须挪出 UI 线程。
     /// </summary>
-    private async Task LeaveCurrentProjectAsync()
+    private async Task LeaveCurrentProjectAsync(long generation, ProjectRecord? leavingProject)
     {
-        if (_current != null && _thumbPending)
-            await TryCaptureThumbnailAsync();
+        if (!IsCurrentProject(generation, leavingProject)) return;
+        if (_thumbPending)
+            await TryCaptureThumbnailAsync(leavingProject!, generation);
+        if (!IsCurrentProject(generation, leavingProject)) return;
 
-        CaptureProjectState();
+        CaptureProjectState(leavingProject);
 
         // 停目标程序：以前这里是同步 Stop()，UI 线程要干等目标退出（实测至少 ~0.45s，
         // 目标自带退出逻辑时更久），点的瞬间就像卡住了。现在改成异步 + 状态提示。
@@ -426,13 +492,16 @@ public partial class MainWindow : Window
         {
             TxtStatusLog.Text = "正在停止目标程序…";
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+            if (!IsCurrentProject(generation, leavingProject)) return;
             try { await _session.StopAsync(); } catch { /* ignore */ }
+            if (!IsCurrentProject(generation, leavingProject)) return;
         }
         // 网页模式：先卸载页面再摘出可视树，卸载本身也要时间，给个提示
         if (_mode == "web")
         {
             TxtStatusLog.Text = "正在卸载内嵌浏览器…";
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+            if (!IsCurrentProject(generation, leavingProject)) return;
         }
         try { _web.Detach(); } catch { /* ignore */ }
 
@@ -457,7 +526,7 @@ public partial class MainWindow : Window
         PreviewBorder.Visibility = Visibility.Collapsed;
         PreviewImage.Source = null;
         BtnPick.IsChecked = false;
-        TxtState.Text = "未连接";
+        ResetConnectionVisuals();
         TxtStats.Text = "";
         TxtModeLabel.Text = "";
         TxtProjectName.Text = "未打开工程";
@@ -466,12 +535,13 @@ public partial class MainWindow : Window
     }
 
     /// <summary>把当前工作区状态写回当前工程的记录（缩略图单独抓）。</summary>
-    private void CaptureProjectState()
+    private void CaptureProjectState(ProjectRecord? project = null)
     {
-        if (_current == null) return;
+        var record = project ?? _current;
+        if (record == null) return;
         if (!_inLibrary)
         {
-            var ui = _current.Ui;
+            var ui = record.Ui;
             ui.WindowLeft = Left;
             ui.WindowTop = Top;
             ui.WindowWidth = Width;
@@ -482,17 +552,17 @@ public partial class MainWindow : Window
             ui.TreeExpandedKeys = _expansion.SnapshotKeys.ToList();
             if (_mode == "pyqt")
             {
-                _current.Stats.Windows = _lastTreeWindows;
-                _current.Stats.Widgets = _lastTreeWidgets;
+                record.Stats.Windows = _lastTreeWindows;
+                record.Stats.Widgets = _lastTreeWidgets;
             }
             else
             {
-                _current.Stats.Nodes = CountWebNodes();
+                record.Stats.Nodes = CountWebNodes();
             }
         }
-        _current.PythonExe = _pythonExe;
-        _current.LastOpened = DateTime.Now;
-        ProjectStore.Save(_current);
+        record.PythonExe = _pythonExe;
+        record.LastOpened = DateTime.Now;
+        ProjectStore.Save(record);
     }
 
     private int CountWebNodes()
@@ -508,7 +578,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>打开工程库里的一个工程。</summary>
-    private void OpenProjectRecord(ProjectRecord rec)
+    private async void OpenProjectRecord(ProjectRecord rec)
     {
         if (!Directory.Exists(rec.Path))
         {
@@ -520,7 +590,18 @@ public partial class MainWindow : Window
         }
         // 已经打开着的就是它，不重复处理
         if (!_inLibrary && _current != null && _current.SameAs(rec.Path)) return;
+        // 卡片入口通常只在工程库可见，但这里仍做统一保护：任何工程切换都不能静默丢网页/PyQt 改动。
+        if (!_inLibrary && _current != null)
+        {
+            if (!ConfirmLeaveProject()) return;
+            var previous = _current;
+            var leaveGeneration = InvalidateProjectOperations();
+            var leaving = LeaveCurrentProjectAsync(leaveGeneration, previous);
+            if (await Task.WhenAny(leaving, Task.Delay(LeaveFuseMs)) != leaving)
+                ObserveFault(leaving);
+        }
 
+        var generation = InvalidateProjectOperations();
         _current = rec;
         _current.LastOpened = DateTime.Now;
         _current.OpenCount++;
@@ -558,7 +639,7 @@ public partial class MainWindow : Window
         {
             SetMode("web", force: true);
             AppendLog($"打开网页工程：{rec.Path}");
-            _ = _web.OpenProjectAsync(rec.Path);
+            _ = OpenWebProjectAsync(rec, generation);
         }
         else
         {
@@ -577,20 +658,54 @@ public partial class MainWindow : Window
         ProjectStore.Save(_current);
     }
 
-    /// <summary>抓一张工程缩略图（每个工程每次打开只抓一次，成为首页卡片封面）。</summary>
-    private async Task TryCaptureThumbnailAsync()
+    /// <summary>
+    /// WebView2 的打开过程不可取消。若旧打开晚于新工程完成，重新打开已经确认完成的当前工程，
+    /// 防止旧页面把控制器状态恢复到过期工程；切到库/PyQt 时只做安全 Detach。
+    /// </summary>
+    private async Task OpenWebProjectAsync(ProjectRecord project, long generation)
     {
-        if (_current == null) return;
+        long operation = ++_webOpenOperation;
+        try
+        {
+            if (!IsCurrentProject(generation, project)) return;
+            await _web.OpenProjectAsync(project.Path);
+            if (IsCurrentProject(generation, project))
+            {
+                _webSettledOperation = Math.Max(_webSettledOperation, operation);
+                return;
+            }
+
+            if (_inLibrary || _mode != "web")
+            {
+                try { _web.Detach(); } catch { /* ignore */ }
+                return;
+            }
+
+            // 只有较新的打开已经完成时才重放；若它还在进行，最终会自行覆盖旧结果。
+            if (_webSettledOperation > operation && _current is { Kind: "web" } current)
+                _ = OpenWebProjectAsync(current, _projectGeneration);
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrentProject(generation, project))
+                AppendLog("打开网页工程失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>抓一张工程缩略图（每个工程每次打开只抓一次，成为首页卡片封面）。</summary>
+    private async Task TryCaptureThumbnailAsync(ProjectRecord project, long generation)
+    {
+        if (!IsCurrentProject(generation, project)) return;
         _thumbPending = false;
         try
         {
-            var path = ProjectStore.ThumbnailPath(_current.Path);
+            var path = ProjectStore.ThumbnailPath(project.Path);
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             bool ok = _mode == "web"
                 ? await _web.CaptureThumbnailAsync(path)
                 : await _session.CaptureThumbnailAsync(path, timeoutMs: 3000);
-            if (ok) AppendLog("已更新工程缩略图");
+            if (ok && IsCurrentProject(generation, project)) AppendLog("已更新工程缩略图");
         }
         catch { /* 缩略图失败不影响使用 */ }
     }
@@ -1155,6 +1270,7 @@ public partial class MainWindow : Window
         // 启动流程现在跨 await（后台线程跑语法检查 / 清理 / 注入），
         // 必须挡住在途期间的重复点击，否则会并发走两次 Start。
         if (_starting) return;
+        if (_mode != "pyqt" || _current == null) return;
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
         {
             MessageBox.Show(this, "请先选择工程文件夹", "QScope");
@@ -1170,7 +1286,15 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "agent 探针目录缺失", "QScope");
             return;
         }
-        string entryPath = Path.Combine(_workdir, _entry);
+        // 跨 await 的启动流必须只使用此刻的工程快照，不能在恢复后重新读取全局字段。
+        var startProject = _current;
+        long startGeneration = _projectGeneration;
+        string workdir = _workdir!;
+        string pythonExe = _pythonExe!;
+        string agentDir = _agentDir!;
+        string entry = _entry;
+        string entryPath = Path.Combine(workdir, entry);
+        string dataDir = ProjectStore.DataDirFor(workdir);
         if (!File.Exists(entryPath))
         {
             if (MessageBox.Show(this, $"未找到入口 {_entry}，是否仍要启动？", "QScope",
@@ -1179,6 +1303,7 @@ public partial class MainWindow : Window
         }
         SetBusy(true);
         _starting = true;
+        _sessionProjectGeneration = -1;
         BtnStart.IsEnabled = false;
         _rootList.Clear();
         _expansion.Load(null, null);
@@ -1203,7 +1328,8 @@ public partial class MainWindow : Window
         try
         {
             var (syntaxOk, syntaxErr) = await Task.Run(
-                () => SyntaxCheck(_pythonExe!, _workdir!, entryPath));
+                () => SyntaxCheck(pythonExe, workdir, entryPath));
+            if (!CanContinueStart(startGeneration, startProject)) return;
             if (!syntaxOk)
             {
                 MessageBox.Show(this,
@@ -1214,9 +1340,12 @@ public partial class MainWindow : Window
 
             AppendLog($"启动前清理完成：树/选中/临时文件已重置"
                       + (syntaxOk ? "" : "（语法检查未通过，仍尝试启动）"));
+            if (!CanContinueStart(startGeneration, startProject)) return;
+            // 紧邻真正启动处再校验一次，且只传入上面捕获的工程/解释器/入口/dataDir。
+            _sessionProjectGeneration = startGeneration;
             bool started = await Task.Run(
-                () => _session.Start(_agentDir!, _pythonExe!, _workdir!, entryPath,
-                                     ProjectStore.DataDirFor(_workdir!)));
+                () => _session.Start(agentDir, pythonExe, workdir, entryPath, dataDir));
+            if (!CanContinueStart(startGeneration, startProject)) return;
             if (!started)
             {
                 // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动
@@ -1226,7 +1355,8 @@ public partial class MainWindow : Window
         finally
         {
             _starting = false;
-            SyncModeButtons();   // 成功时按 running 收起启动按钮，失败时恢复可点
+            if (CanContinueStart(startGeneration, startProject))
+                SyncModeButtons();   // 成功时按 running 收起启动按钮，失败时恢复可点
         }
     }
 
@@ -1405,6 +1535,27 @@ public partial class MainWindow : Window
 
     private System.Windows.Media.Animation.Storyboard? _pulse;
 
+    /// <summary>
+    /// 回到「没有工程」的状态：状态点复位、停止呼吸脉冲、状态文字置为未连接。
+    ///
+    /// 不能只改 TxtState.Text：离开工程时 <see cref="CanApplySessionCallbacks"/> 已经
+    /// 把会话事件挡掉了，探针的 OnStateChanged(false) 不会再走到 SetRunning(false)，
+    /// 于是状态点会一直是绿色、脉冲动画永远转下去。
+    /// </summary>
+    private void ResetConnectionVisuals()
+    {
+        if (_pulse != null)
+        {
+            try { _pulse.Stop(); } catch { /* 动画停止失败不影响状态复位 */ }
+            _pulse = null;
+            DotState.Opacity = 1;
+            DotScale.ScaleX = 1;
+            DotScale.ScaleY = 1;
+        }
+        DotState.Fill = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x70));
+        TxtState.Text = "未连接";
+    }
+
     private void SetRunning(bool running)
     {
         // 网页模式下按钮可用性由 SyncModeButtons 按网页就绪状态决定，
@@ -1478,7 +1629,7 @@ public partial class MainWindow : Window
         _lastTreeWidgets = snap.Count;
 
         // 第一次收到树就抓一张缩略图当工程封面（每个工程每次打开只抓一次）
-        if (_thumbPending && _current != null) _ = TryCaptureThumbnailAsync();
+        if (_thumbPending && _current != null) _ = TryCaptureThumbnailAsync(_current, _projectGeneration);
 
         // 保存滚动位置，增量更新后恢复，避免树跳动把用户正在查看的内容挤走
         double savedScroll = 0;
@@ -1822,27 +1973,31 @@ public partial class MainWindow : Window
         var p = node.Parent;
         while (p != null) { p.IsExpanded = true; p = p.Parent; }
         Tree.UpdateLayout();
+        if (TrySelectInView(node)) return;
 
+        // 树开了虚拟化：滚出视口的项没有容器，一次查找常落空。强制布局后多试几次。
+        // 用 Loaded 而不是 Background —— Background 优先级低于 Input，回调会拖到用户
+        // 下一次点击之后才执行，把选中「抢」回旧节点（网页模式那边同理）。
+        int attempt = 0;
+        void Retry()
+        {
+            if (Tree.SelectedItem is UiNode current && !ReferenceEquals(current, node)) return;
+            Tree.UpdateLayout();
+            if (TrySelectInView(node)) return;
+            if (++attempt < 4)
+                Dispatcher.BeginInvoke(new Action(Retry), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        Dispatcher.BeginInvoke(new Action(Retry), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private bool TrySelectInView(UiNode node)
+    {
         var tvi = GetTreeViewItem(Tree, node);
-        if (tvi != null)
-        {
-            tvi.IsSelected = true;
-            tvi.BringIntoView();
-        }
-        else
-        {
-            // 容器仍未生成，延迟再试（视觉完全由控件模板的 IsSelected 触发器处理）
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                Tree.UpdateLayout();
-                var tvi2 = GetTreeViewItem(Tree, node);
-                if (tvi2 != null)
-                {
-                    tvi2.IsSelected = true;
-                    tvi2.BringIntoView();
-                }
-            }), System.Windows.Threading.DispatcherPriority.Background);
-        }
+        if (tvi == null) return false;
+        // 视觉完全由控件模板的 IsSelected 触发器处理
+        tvi.IsSelected = true;
+        tvi.BringIntoView();
+        return true;
     }
 
     private static TreeViewItem? GetTreeViewItem(ItemsControl ic, UiNode target)
@@ -1869,6 +2024,10 @@ public partial class MainWindow : Window
         {
             if (Tree.SelectedItem is Web.WebNode wnode)
                 _web.SelectNode(wnode);
+            else
+                // 选中被清空（例如重抓后该元素已从 DOM 消失）：属性面板与预览必须一起清掉，
+                // 否则面板会一直显示一个已经不存在元素的内容，和「树里没有选中」自相矛盾。
+                _web.ClearSelection();
             return;
         }
         if (Tree.SelectedItem is not UiNode node)
@@ -2098,7 +2257,7 @@ public partial class MainWindow : Window
         var look = NewGroup($"外观（{wCategory}·回车实时改）");
         // 有文字的控件显示前景色；所有控件显示背景色
         if (hasText && n.RichSegments is not { Count: > 0 })
-            AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null);
+            AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null, n.Name);
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
         // 文字对齐（有 alignment 的控件，如 QLabel/QPushButton）
@@ -2561,9 +2720,13 @@ public partial class MainWindow : Window
 
         // ---- 工具栏 ----
         var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        // 面板打开时的原始 HTML：保存提交时只有它真的变了才发 SET:text。
+        // 否则「保存修改」会无条件把面板里这份旧 HTML 发出去，覆盖用户刚用
+        // 片段样式勾选框（SETSEG）做出来的改动。
+        string initialHtml = html ?? "";
         var tb = new TextBox
         {
-            Text = html,
+            Text = initialHtml,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = new FontFamily("Cascadia Mono,Consolas"),
@@ -2630,6 +2793,7 @@ public partial class MainWindow : Window
 
         var clearBtn = MakeBtn("清除格式", "去掉所有HTML标签转纯文本", () =>
         {
+            // tb 就是 HTML 编辑器，发送的正是要转纯文本的 HTML，语义正确。
             _session.SendCommand($"SET:{nodeId[1..]}:plainText:{tb.Text}");
             AppendLog($"已清除富文本格式：{nodeId}");
         });
@@ -2637,7 +2801,12 @@ public partial class MainWindow : Window
 
         void CommitRichText()
         {
-            if (!_rendering) _session.SendCommand($"SET:{nodeId[1..]}:text:{tb.Text}");
+            if (_rendering) return;
+            // 用户没改过 HTML 编辑器内容时不提交：避免保存时用旧 HTML 覆盖
+            // 片段样式（SETSEG）刚生效的结果。
+            if (string.Equals(tb.Text ?? "", initialHtml, StringComparison.Ordinal)) return;
+            _session.SendCommand($"SET:{nodeId[1..]}:text:{tb.Text}");
+            initialHtml = tb.Text ?? "";
         }
         _propertyCommitters.Add(CommitRichText);
         // 失焦自动应用
@@ -2904,7 +3073,7 @@ public partial class MainWindow : Window
         return cb;
     }
 
-    private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId, string? note = null)
+    private void AddColorEditable(GroupBox gb, string label, string hex, string prop, string nodeId, string? note = null, string? plainText = null)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal };
         var tb = MakeEditor(hex.ToUpperInvariant(), prop, nodeId);
@@ -2960,8 +3129,10 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "清除富文本格式（HTML标签），转为纯文本后文字颜色设置才能生效", };
             clearBtn.Click += (_, _) =>
             {
-                // 用当前节点的纯文本（Name）发送 plainText 命令
-                _session.SendCommand($"SET:{nodeId[1..]}:plainText:{tb.Text}");
+                // 注意：这里的 tb 是「颜色」输入框，绝不能把它的值当文本发出去
+                //（否则控件文字会变成 #RRGGBB）。发送的是该控件当前的纯文本，
+                // 探针去掉 HTML 标签后设回纯文本，从而清除富文本格式。
+                _session.SendCommand($"SET:{nodeId[1..]}:plainText:{plainText ?? ""}");
                 AppendLog($"已清除富文本格式：{nodeId}");
             };
             panel.Children.Add(clearBtn);

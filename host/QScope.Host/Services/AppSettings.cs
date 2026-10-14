@@ -66,10 +66,14 @@ public class AppSettings
     {
         try
         {
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, new JsonSerializerOptions
+            var path = SettingsPath;
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions
             {
                 WriteIndented = true,
             }));
+            // 同一目录内替换，进程中断时旧 settings.json 仍完整可读。
+            File.Move(temp, path, overwrite: true);
         }
         catch { /* 写失败不影响使用 */ }
     }

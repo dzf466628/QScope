@@ -20,6 +20,15 @@
     <Compile Include="..\..\host\QScope.Host\Services\TaskTimeout.cs" Link="TaskTimeout.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\UiTreeExpansion.cs" Link="UiTreeExpansion.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\AppSettings.cs" Link="AppSettings.cs" />
+    <!-- 网页回写器的纯逻辑部分（不依赖 WebView2/WPF），可在无浏览器环境下真测：
+         CSS 规则解析、样式追加缩进、路径解析与编码识别都在这一侧。 -->
+    <Compile Include="..\..\host\QScope.Host\Web\CssPatcher.cs" Link="CssPatcher.cs" />
+    <Compile Include="..\..\host\QScope.Host\Web\HtmlLocator.cs" Link="HtmlLocator.cs" />
+    <Compile Include="..\..\host\QScope.Host\Web\WebPatcher.cs" Link="WebPatcher.cs" />
+    <!-- 网页 DOM 树模型与增量合并：新增节点的 Parent 链决定「展开祖先 + 定位」是否可用，
+         纯逻辑，可脱离浏览器验证。 -->
+    <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
+    <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
   </ItemGroup>
 
 </Project>

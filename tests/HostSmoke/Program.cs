@@ -159,6 +159,7 @@ Console.WriteLine($"---- 结果：共收树 {treeCount} 次，click 回传 {clic
 Console.WriteLine("---- 测试改动历史（解析 + 回退）----");
 bool historyOk = RunHistoryRoundTrip();
 bool treeOk2 = RunTreeExpansion();
+bool cssOk = RunWebCssChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -171,9 +172,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -388,6 +389,27 @@ static bool RunHistoryRoundTrip()
             });
         Check("ApplyWithHistory 报告成功", ok2, msg2);
 
+        // 历史文件必须是「无 BOM」UTF-8：探针侧用 open(..., encoding="utf-8") 读取，
+        // 而 Python 的 str.strip() 不会去掉 U+FEFF —— 带 BOM 时首行解析失败被跳过，
+        // 那条历史引用的备份就会被当成没人引用而清掉，回退按钮失效。
+        var histFile = ProjectStore.HistoryFileFor(proj);
+        var histBytes = File.ReadAllBytes(histFile);
+        Check("history.jsonl 不带 UTF-8 BOM",
+              !(histBytes.Length >= 3 && histBytes[0] == 0xEF && histBytes[1] == 0xBB && histBytes[2] == 0xBF),
+              $"前 3 字节={string.Join(",", histBytes.Take(3))}");
+        int firstNl = Array.IndexOf(histBytes, (byte)'\n');
+        int firstLen = firstNl < 0 ? histBytes.Length : firstNl;
+        bool firstLineOk = false;
+        try
+        {
+            firstLineOk = System.Text.Json.JsonDocument.Parse(
+                new ReadOnlyMemory<byte>(histBytes, 0, firstLen)).RootElement.ValueKind
+                == System.Text.Json.JsonValueKind.Object;
+        }
+        catch { firstLineOk = false; }
+        Check("history.jsonl 首行可被严格 UTF-8 解析出 JSON 对象", firstLineOk,
+              "首行不是合法 JSON（可能被 BOM 污染）");
+
         var h2 = ProjectStore.LoadHistory(proj);
         Check("写入后历史多了 1 条", h2.Count == histCountBefore + 1,
               $"{histCountBefore} -> {h2.Count}");
@@ -460,4 +482,149 @@ static bool RunHistoryRoundTrip()
         }
         catch { }
     }
+}
+
+// ---- 网页回写器的纯逻辑部分（不需要 WebView2 / WPF）----
+// CSS 规则解析、样式追加缩进、路径与编码判定都是「写用户源码」的前置判断，
+// 出错会静默改错文件，因此放在不需要浏览器、能稳定跑的环境里真测。
+static bool RunWebCssChecks()
+{
+    bool ok = true;
+    void Check(string name, bool pass, string detail = "")
+    {
+        Console.WriteLine($"  [{(pass ? "+OK" : "FAIL")}] {name}" + (pass ? "" : $"：{detail}"));
+        if (!pass) ok = false;
+    }
+
+    Console.WriteLine("---- 网页 CSS 解析 / 追加（纯逻辑）----");
+
+    // @charset / @import / @layer 这类**没有花括号**的 at-rule 只到 ';' 为止，
+    // 不能把紧随其后的第一条规则整块吃掉（CSS 文件以 @charset 开头是常见写法）。
+    var withCharset = QScope.Host.Web.CssPatcher.Parse(
+        "@charset \"utf-8\";\n.hero h1 { color: red; }\n.other { color: blue; }\n", "t.css");
+    Check("带 @charset 的 CSS 仍能解析出紧随其后的第一条规则",
+        withCharset.Any(r => r.SelectorText == ".hero h1") &&
+        withCharset.Any(r => r.SelectorText == ".other"),
+        $"规则={string.Join(" | ", withCharset.Select(r => r.SelectorText))}");
+
+    var withImport = QScope.Host.Web.CssPatcher.Parse(
+        "@import url(\"a;b.css\");\n.card { padding: 1px; }\n", "t.css");
+    Check("含分号的 @import 字符串不会截断后续规则解析",
+        withImport.Any(r => r.SelectorText == ".card"),
+        $"规则={string.Join(" | ", withImport.Select(r => r.SelectorText))}");
+
+    var withLayer = QScope.Host.Web.CssPatcher.Parse(
+        "@layer base;\n.x { color: red; }\n", "t.css");
+    Check("无花括号的 @layer 不会吞掉下一条规则",
+        withLayer.Any(r => r.SelectorText == ".x"),
+        $"规则={string.Join(" | ", withLayer.Select(r => r.SelectorText))}");
+
+    var withMedia = QScope.Host.Web.CssPatcher.Parse(
+        "@charset \"utf-8\";\n@media screen { .m { color: green; } }\n", "t.css");
+    Check("@charset 后的 @media 块内规则仍被解析",
+        withMedia.Any(r => r.SelectorText == ".m"),
+        $"规则={string.Join(" | ", withMedia.Select(r => r.SelectorText))}");
+
+    // @import 按 CSS 规范必须写在所有规则之前（写在规则之后浏览器也会忽略），
+    // 所以这里把两条 import 放在最前，专门验证「跳过注释、跳过字符串、大小写不敏感」。
+    var imports = QScope.Host.Web.CssPatcher.FindImports(
+        "/* @import \"commented.css\"; */\n@import \"real.css\";\n@IMPORT url(plain.css);\n" +
+        ".x { content: \"@import 'str.css'\"; }\n");
+    Check("FindImports 只取真实 @import（跳过注释与字符串，大小写不敏感）",
+        imports.Count == 2 && imports.Contains("real.css") && imports.Contains("plain.css"),
+        $"imports={string.Join(",", imports)}");
+
+    // 规则之后的 @import 属无效 CSS（浏览器同样忽略），不能当成可回写的样式来源。
+    var lateImport = QScope.Host.Web.CssPatcher.FindImports(
+        ".x { color: red; }\n@import \"late.css\";\n");
+    Check("规则之后的 @import 不被采信（与浏览器行为一致）",
+        lateImport.Count == 0, $"imports={string.Join(",", lateImport)}");
+
+    // CSS 追加：新声明必须与原有声明同缩进，不能顶格写。
+    string cssDir = Path.Combine(Path.GetTempPath(), "qscope_css_indent_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(cssDir);
+    try
+    {
+        File.WriteAllText(Path.Combine(cssDir, "p.html"),
+            "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head>" +
+            "<body><div id=\"only\">x</div></body></html>");
+        File.WriteAllText(Path.Combine(cssDir, "s.css"), "#only {\n  color: red;\n}\n");
+        var cssPatch = QScope.Host.Web.WebPatcher.Build(cssDir, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "p.html", ElementPath = "body > div", Prop = "padding-top",
+                Value = "8px", IdAttr = "only", TagAttr = "div",
+            },
+        });
+        var (cssApplied, cssMsg) = QScope.Host.Web.WebPatcher.Apply(cssPatch);
+        string indentCss = File.ReadAllText(Path.Combine(cssDir, "s.css"));
+        Check("新增 CSS 声明与原有声明同缩进（不顶格）",
+            cssApplied && indentCss.Contains("\n  padding-top: 8px;\n"),
+            cssMsg + " => " + indentCss.Replace("\n", "\\n"));
+        Check("CSS 大括号仍配平",
+            indentCss.Count(c => c == '{') == indentCss.Count(c => c == '}'), indentCss);
+        Check("原有声明未被破坏", indentCss.Contains("color: red;"), indentCss);
+    }
+    finally { try { Directory.Delete(cssDir, true); } catch { } }
+
+    // ---- 网页 DOM 树增量合并：新增节点的 Parent 链 ----
+    // 新增的**嵌套**节点必须挂到真实父节点上。以前递归里写死 Link(newNode, null)，
+    // 新节点 Parent 恒为 null →「展开祖先 → 定位/滚动到该节点」直接断掉。
+    {
+        Console.WriteLine("---- 网页 DOM 树合并（Parent 链）----");
+        var roots = new System.Collections.ObjectModel.ObservableCollection<QScope.Host.Web.WebNode>();
+        QScope.Host.Web.WebNode Node(string path, string tag, params QScope.Host.Web.WebNode[] kids)
+        {
+            var n = new QScope.Host.Web.WebNode { Path = path, Tag = tag };
+            n.Children = kids.ToList();
+            return n;
+        }
+
+        QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode>
+        {
+            Node("body > div", "DIV",
+                Node("body > div > span", "SPAN",
+                    Node("body > div > span > b", "B"))),
+        });
+        var div = roots[0];
+        var span = div.Kids[0];
+        var bold = span.Kids[0];
+        Check("顶层节点 Parent 为 null（正确）", div.Parent == null);
+        Check("新增嵌套子节点的 Parent 指向真实父节点", ReferenceEquals(span.Parent, div),
+            $"span.Parent={(span.Parent == null ? "null" : span.Parent.Path)}");
+        Check("新增更深层节点的 Parent 链完整", ReferenceEquals(bold.Parent, span),
+            $"b.Parent={(bold.Parent == null ? "null" : bold.Parent.Path)}");
+        Check("沿 Parent 能一路走到根（定位/展开依赖它）",
+            span.Parent == div && bold.Parent == span && div.Parent == null);
+
+        // 二次合并（增量更新）后 Parent 链不能被破坏
+        QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode>
+        {
+            Node("body > div", "DIV",
+                Node("body > div > span", "SPAN",
+                    Node("body > div > span > b", "B"),
+                    Node("body > div > span > i", "I"))),
+        });
+        Check("增量合并后原有节点仍是同一对象（容器不重建）", ReferenceEquals(roots[0], div));
+        Check("增量合并后新增的二级子节点 Parent 正确",
+            ReferenceEquals(roots[0].Kids[0].Kids[1].Parent, roots[0].Kids[0]),
+            $"i.Parent={(roots[0].Kids[0].Kids[1].Parent == null ? "null" : "ok")}");
+
+        // "k": null 不能把合并打崩
+        var nullKids = new QScope.Host.Web.WebNode { Path = "body > p", Tag = "P" };
+        nullKids.Children = null!;
+        Check("Children 反序列化为 null 时归一为空列表", nullKids.Children.Count == 0);
+        try
+        {
+            QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode> { nullKids });
+            Check("Children 为 null 的节点参与合并不抛异常", true);
+        }
+        catch (Exception ex)
+        {
+            Check("Children 为 null 的节点参与合并不抛异常", false, ex.Message);
+        }
+    }
+
+    return ok;
 }

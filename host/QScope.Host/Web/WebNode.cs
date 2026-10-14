@@ -21,11 +21,20 @@ public class WebNode : INotifyPropertyChanged
     [JsonPropertyName("t")] public string Tag { get; set; } = "";        // 标签名（DIV/H1/...）
     [JsonPropertyName("id")] public string IdAttr { get; set; } = "";    // 元素 id 属性
     [JsonPropertyName("c")] public string ClassAttr { get; set; } = "";  // 元素 class 属性
+    [JsonPropertyName("a")] public List<HtmlLocator.ElementIdentity> IdentityPath { get; set; } = new();
     [JsonPropertyName("x")] public string Text { get; set; } = "";       // 直接文本内容（截断）
     [JsonPropertyName("r")] public List<int> Rect { get; set; } = new() { 0, 0, 0, 0 }; // x,y,w,h
     [JsonPropertyName("v")] public bool Visible { get; set; }
     [JsonPropertyName("s")] public WebStyleInfo Style { get; set; } = new();
-    [JsonPropertyName("k")] public List<WebNode> Children { get; set; } = new();
+    /// <summary>子节点（JSON 里的 "k"）。反序列化出 null 时归一为空列表，
+    /// 避免合并/渲染路径到处判空。</summary>
+    [JsonPropertyName("k")]
+    public List<WebNode> Children
+    {
+        get => _children;
+        set => _children = value ?? new List<WebNode>();
+    }
+    private List<WebNode> _children = new();
 
     // ---- UI 绑定用（不参与 JSON） ----
     [JsonIgnore] public ObservableCollection<WebNode> Kids { get; set; } = new();

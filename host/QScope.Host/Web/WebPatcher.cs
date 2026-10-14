@@ -15,13 +15,15 @@ public static class WebPatcher
     /// <summary>一条用户改动（由 WebModeController 在实时修改成功后记录）。</summary>
     public sealed class Change
     {
-        public string PagePath { get; set; } = "";     // 页面相对路径（如 index.html）
-        public string ElementPath { get; set; } = "";  // 元素 CSS 路径（probe.js 同构）
-        public string Prop { get; set; } = "";         // "text" 或 CSS 属性名
+        public string PagePath { get; set; } = "";
+        public string ElementPath { get; set; } = "";
+        public string Prop { get; set; } = "";
         public string Value { get; set; } = "";
-        public string IdAttr { get; set; } = "";       // 定位后校验用（运行时值）
+        public string IdAttr { get; set; } = "";
         public string ClassAttr { get; set; } = "";
-        public string TagAttr { get; set; } = "";      // 元素标签（快照）：无 id/class 的元素靠它拦截结构漂移
+        public string TagAttr { get; set; } = "";
+        public bool HasIdentitySnapshot { get; set; }
+        public List<HtmlLocator.ElementIdentity> IdentityPath { get; set; } = new();
     }
 
     public sealed class Edit
@@ -45,6 +47,7 @@ public static class WebPatcher
 
     public sealed class PatchResult
     {
+        public string Root { get; set; } = "";
         public List<FilePatch> Files { get; set; } = new();
         public List<string> Skipped { get; set; } = new();
         public int TotalEdits => Files.Sum(f => f.Edits.Count);
@@ -61,60 +64,120 @@ public static class WebPatcher
         _encProviderRegistered = true;
     }
 
-    /// <summary>读文件并检测编码（UTF-8 含 BOM / UTF-8 / GB18030），返回文本与编码信息。</summary>
+    /// <summary>读网页文件并严格检测编码；不确定时拒绝回写，避免替换字符破坏源码。</summary>
     public static (string text, string encoding, bool hasBom) ReadText(string path)
+        => DecodeText(path, File.ReadAllBytes(path));
+
+    private static (string text, string encoding, bool hasBom) DecodeText(string path, byte[] bytes)
     {
         EnsureEncodings();
-        var bytes = File.ReadAllBytes(path);
+        if (bytes.Length >= 4 && ((bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0 && bytes[3] == 0) ||
+                                  (bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0xFE && bytes[3] == 0xFF)))
+            throw new InvalidDataException("不支持 UTF-32 编码");
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-            return (Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), "utf-8", true);
+            return (new UTF8Encoding(false, true).GetString(bytes, 3, bytes.Length - 3), "utf-8", true);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return (new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2), "utf-16le", true);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return (new UnicodeEncoding(true, false, true).GetString(bytes, 2, bytes.Length - 2), "utf-16be", true);
+        if (Array.IndexOf(bytes, (byte)0) >= 0)
+            throw new InvalidDataException("无 BOM 的文本包含 NUL 字节，编码不安全；已拒绝回写");
+
+        // HTML 看 <meta charset>；CSS 看开头的 @charset "..."。两者都是文件自己声明的编码，
+        // 声明了就按其读取（而不是猜 GB18030），否则中文 GBK 样式表会被整份拒绝回写。
+        string? declared = IsHtmlFile(path)
+            ? DetectHtmlCharset(bytes)
+            : IsCssFile(path) ? DetectCssCharset(bytes) : null;
+        if (declared != null)
+        {
+            try
+            {
+                var enc = Encoding.GetEncoding(declared, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                return (enc.GetString(bytes), enc.WebName, false);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException($"文件声明了无法安全读取的编码 {declared}", ex);
+            }
+        }
+
         try
         {
-            var strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
-            return (strict.GetString(bytes), "utf-8", false);
+            return (new UTF8Encoding(false, true).GetString(bytes), "utf-8", false);
         }
-        catch (DecoderFallbackException) { }
-        try
+        catch (DecoderFallbackException ex)
         {
-            var gbk = Encoding.GetEncoding("GB18030");
-            return (gbk.GetString(bytes), "gb18030", false);
+            throw new InvalidDataException("文件不是有效 UTF-8，且未声明可识别的 charset；为避免损坏源码已拒绝回写", ex);
         }
-        catch { }
-        return (Encoding.UTF8.GetString(bytes), "utf-8", false); // 最后兜底（可能有替换符）
     }
+
+    private static bool IsHtmlFile(string path)
+        => Path.GetExtension(path).Equals(".html", StringComparison.OrdinalIgnoreCase) ||
+           Path.GetExtension(path).Equals(".htm", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCssFile(string path)
+        => Path.GetExtension(path).Equals(".css", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>取 CSS 开头的 @charset "xxx"; 声明（必须位于文件最前，规范如此）。</summary>
+    private static string? DetectCssCharset(byte[] bytes)
+    {
+        string head = Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 256));
+        var m = System.Text.RegularExpressions.Regex.Match(head,
+            "^\\s*@charset\\s+[\"']([A-Za-z0-9._:-]+)[\"']\\s*;",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    private static string? DetectHtmlCharset(byte[] bytes)
+    {
+        string header = Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 1024));
+        var roots = HtmlLocator.Parse(header);
+        string? found = null;
+        void Walk(IEnumerable<HtmlLocator.Element> elements)
+        {
+            foreach (var el in elements)
+            {
+                if (found == null && el.Tag.Equals("meta", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrWhiteSpace(el.CharsetAttr)) found = el.CharsetAttr.Trim();
+                    else if (el.HttpEquivAttr.Equals("content-type", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var match = System.Text.RegularExpressions.Regex.Match(el.ContentAttr,
+                            @"(?:^|[;\s])charset\s*=\s*['""]?\s*([A-Za-z0-9._:-]+)",
+                            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+                        if (match.Success) found = match.Groups[1].Value;
+                    }
+                }
+                Walk(el.Children);
+            }
+        }
+        Walk(roots);
+        return found;
+    }
+
+    private static Encoding GetEncoding(string name) => name switch
+    {
+        "utf-8" => new UTF8Encoding(false, true),
+        "utf-16le" => new UnicodeEncoding(false, false, true),
+        "utf-16be" => new UnicodeEncoding(true, false, true),
+        _ => Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+    };
 
     // ---------------- 补丁构建 ----------------
 
     /// <summary>为一批改动生成补丁（含差异预览信息）。</summary>
     public static PatchResult Build(string workdir, IEnumerable<Change> changes)
     {
-        var result = new PatchResult();
-        string rootFull = Path.GetFullPath(workdir);
-
-        // ---- CSS 回写支撑：惰性扫描工程内 .css 并解析规则，供样式属性分流判定 ----
-        var cssCache = new Dictionary<string, List<CssPatcher.CssRule>>(StringComparer.OrdinalIgnoreCase);
-        bool cssScanned = false;
+        var rootFull = Path.GetFullPath(workdir);
+        var result = new PatchResult { Root = rootFull };
         var cssPatchMap = new Dictionary<string, FilePatch>(StringComparer.OrdinalIgnoreCase);
 
-        CssPatcher.CssRule? FindUniqueCssRule(List<HtmlLocator.Element> docRoots, HtmlLocator.Element el, string prop)
+        CssPatcher.CssRule? FindUniqueCssRule(List<HtmlLocator.Element> docRoots, HtmlLocator.Element el,
+            string prop, List<CssPatcher.CssRule> rules)
         {
-            if (!cssScanned)
-            {
-                cssScanned = true;
-                foreach (var cssPath in EnumerateCssFiles(rootFull))
-                {
-                    try
-                    {
-                        var (cssText, _, _) = ReadText(cssPath);
-                        cssCache[cssPath] = CssPatcher.Parse(cssText, cssPath);
-                    }
-                    catch { /* 单个 CSS 读取失败不阻塞其余文件 */ }
-                }
-            }
-            if (cssCache.Count == 0) return null;
-            var engine = new CssPatcher.CssSelectorEngine();
-            return CssPatcher.FindUniqueRule(
-                cssCache.Values.SelectMany(r => r), engine, docRoots, el, prop);
+            if (rules.Count == 0) return null;
+            return CssPatcher.FindUniqueRule(rules, new CssPatcher.CssSelectorEngine(), docRoots, el, prop);
         }
 
         FilePatch? GetOrCreateCssFilePatch(string file)
@@ -122,6 +185,7 @@ public static class WebPatcher
             if (cssPatchMap.TryGetValue(file, out var fp)) return fp;
             try
             {
+                if (!IsSafePath(rootFull, file)) return null;
                 var (cssText, enc2, bom2) = ReadText(file);
                 fp = new FilePatch { File = file, Encoding = enc2, HasBom = bom2, Original = cssText };
                 cssPatchMap[file] = fp;
@@ -152,20 +216,9 @@ public static class WebPatcher
 
         foreach (var (pagePath, byElement) in byFile)
         {
-            string full;
-            try
+            if (!TryResolveProjectPath(rootFull, rootFull, pagePath, out string full) || !IsSafePath(rootFull, full))
             {
-                full = Path.GetFullPath(Path.Combine(rootFull, pagePath.Replace('/', Path.DirectorySeparatorChar)));
-            }
-            catch { result.Skipped.Add($"{pagePath}：路径无效"); continue; }
-            // 路径穿越防护：必须落在工程目录内（补目录分隔符，
-            // 避免 C:\proj2 被当成 C:\proj 的子路径误放行）
-            string rootPrefix = rootFull.EndsWith(Path.DirectorySeparatorChar.ToString())
-                ? rootFull
-                : rootFull + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                result.Skipped.Add($"{pagePath}：越出工程目录，已跳过");
+                result.Skipped.Add($"{pagePath}：路径越界或包含链接，已跳过");
                 continue;
             }
             if (!File.Exists(full))
@@ -174,9 +227,18 @@ public static class WebPatcher
                 continue;
             }
 
-            var (text, enc, bom) = ReadText(full);
+            string text;
+            string enc;
+            bool bom;
+            try { (text, enc, bom) = ReadText(full); }
+            catch (Exception ex)
+            {
+                result.Skipped.Add($"{pagePath}：编码或读取不安全，已跳过（{ex.Message}）");
+                continue;
+            }
             var filePatch = new FilePatch { File = full, Encoding = enc, HasBom = bom, Original = text };
             var docRoots = HtmlLocator.Parse(text);
+            var cssRules = LoadLinkedCssRules(rootFull, full, docRoots);
 
             foreach (var (elementPath, elementChanges) in byElement)
             {
@@ -186,27 +248,29 @@ public static class WebPatcher
                     result.Skipped.Add($"{pagePath} · {elementPath}：源码中未找到该元素（可能是脚本生成的结构）");
                     continue;
                 }
-                // 定位校验：对同元素的每条改动逐条校验（不能只看第一条——
-                // 同元素多条改动可能来自不同时刻的快照，混入一条漂移的就会错写该属性）。
-                // tag 校验对无 id/class 的元素尤其关键——nth-of-type 路径在兄弟增删后
-                // 会指向别的元素，tag 一致才基本可信，不一致绝不落笔。
                 var validChanges = new List<Change>();
                 foreach (var c in elementChanges)
                 {
-                    if (!string.IsNullOrEmpty(c.TagAttr) &&
+                    if (c.HasIdentitySnapshot &&
+                        !ReferenceEquals(HtmlLocator.FindByPath(docRoots, elementPath, c.IdentityPath), element))
+                    {
+                        result.Skipped.Add($"{pagePath} · {elementPath} · {c.Prop}：CSS 路径位置上的元素身份与运行时快照不一致（结构漂移），已跳过");
+                        continue;
+                    }
+                    if ((c.HasIdentitySnapshot || !string.IsNullOrEmpty(c.TagAttr)) &&
                         !string.Equals(element.Tag, c.TagAttr, StringComparison.OrdinalIgnoreCase))
                     {
                         result.Skipped.Add($"{pagePath} · {elementPath} · {c.Prop}：源码元素标签 <{element.Tag}> 与页面 <{c.TagAttr}> 不一致（结构漂移），已跳过");
                         continue;
                     }
-                    if (!string.IsNullOrEmpty(c.IdAttr) &&
+                    if ((c.HasIdentitySnapshot || !string.IsNullOrEmpty(c.IdAttr)) &&
                         !string.Equals(element.Id, c.IdAttr, StringComparison.Ordinal))
                     {
                         result.Skipped.Add($"{pagePath} · {elementPath} · {c.Prop}：源码元素 id 与页面不一致（结构漂移），已跳过");
                         continue;
                     }
-                    if (!string.IsNullOrEmpty(c.ClassAttr) &&
-                        !string.Equals(element.ClassAttr.Trim(), c.ClassAttr.Trim(), StringComparison.Ordinal))
+                    if ((c.HasIdentitySnapshot || !string.IsNullOrEmpty(c.ClassAttr)) &&
+                        !string.Equals(element.ClassAttr, c.ClassAttr, StringComparison.Ordinal))
                     {
                         result.Skipped.Add($"{pagePath} · {elementPath} · {c.Prop}：源码元素 class 与页面不一致（结构漂移），已跳过");
                         continue;
@@ -225,7 +289,7 @@ public static class WebPatcher
                 {
                     var styleRange = HtmlLocator.FindStyleValueRange(text, element);
                     string? inlineStyle = styleRange is { } sr0
-                        ? text.Substring(sr0.start, sr0.end - sr0.start)
+                        ? System.Net.WebUtility.HtmlDecode(text.Substring(sr0.start, sr0.end - sr0.start))
                         : null;
                     var inlineProps = ParseInlinePropNames(inlineStyle);
 
@@ -238,7 +302,7 @@ public static class WebPatcher
                             inlineMerge[sp.Prop] = sp.Value;
                             continue;
                         }
-                        var rule = FindUniqueCssRule(docRoots, element, sp.Prop);
+                        var rule = FindUniqueCssRule(docRoots, element, sp.Prop, cssRules);
                         if (rule != null) cssWrites.Add((rule, sp.Prop, sp.Value));
                         else inlineMerge[sp.Prop] = sp.Value;
                     }
@@ -247,10 +311,14 @@ public static class WebPatcher
                     {
                         if (styleRange is { } sr)
                         {
-                            var merged = MergeStyle(text.Substring(sr.start, sr.end - sr.start), inlineMerge);
-                            if (!string.Equals(merged, text.Substring(sr.start, sr.end - sr.start), StringComparison.Ordinal))
+                            var merged = MergeStyle(inlineStyle ?? "", inlineMerge);
+                            if (!string.Equals(merged, inlineStyle, StringComparison.Ordinal))
                             {
-                                filePatch.Edits.Add(MakeEdit(text, sr.start, sr.end, merged,
+                                char quote = HtmlLocator.FindAttrQuote(text, element, "style");
+                                string escaped = quote == '\0'
+                                    ? "\"" + EscapeAttr(merged) + "\""
+                                    : EscapeAttr(merged, quote);
+                                filePatch.Edits.Add(MakeEdit(text, sr.start, sr.end, escaped,
                                     $"样式（{string.Join(", ", inlineMerge.Keys)}）"));
                             }
                         }
@@ -321,31 +389,104 @@ public static class WebPatcher
 
     // ---------------- CSS 文件回写辅助 ----------------
 
-    /// <summary>枚举工程内全部 .css（排除第三方/构建目录），供 CSS 回写判定。</summary>
-    private static IEnumerable<string> EnumerateCssFiles(string workdir)
+    private static List<CssPatcher.CssRule> LoadLinkedCssRules(string root, string pageFile,
+        List<HtmlLocator.Element> docRoots)
     {
-        string[] excluded =
+        var rules = new List<CssPatcher.CssRule>();
+        var pending = new Queue<(string BaseDirectory, string Reference)>();
+        foreach (var href in HtmlLocator.FindStylesheetLinks(docRoots))
+            pending.Enqueue((Path.GetDirectoryName(pageFile)!, href));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.Count > 0)
         {
-            $"{Path.DirectorySeparatorChar}node_modules{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}dist{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}build{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}out{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}",
-            $"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
-        };
-        var files = new List<string>();
+            var (baseDirectory, reference) = pending.Dequeue();
+            if (!TryResolveProjectPath(root, baseDirectory, reference, out var cssFile, rejectTraversal: false) ||
+                !IsSafePath(root, cssFile) || !Path.GetExtension(cssFile).Equals(".css", StringComparison.OrdinalIgnoreCase) ||
+                !seen.Add(cssFile)) continue;
+            try
+            {
+                var (cssText, _, _) = ReadText(cssFile);
+                rules.AddRange(CssPatcher.Parse(cssText, cssFile));
+                foreach (var import in CssPatcher.FindImports(cssText))
+                    pending.Enqueue((Path.GetDirectoryName(cssFile)!, import));
+            }
+            catch { /* 无法安全读取的样式表不作为回写目标 */ }
+        }
+        return rules;
+    }
+
+    private static bool TryResolveProjectPath(string root, string baseDirectory, string reference, out string full,
+        bool rejectTraversal = true)
+    {
+        full = "";
+        if (string.IsNullOrWhiteSpace(reference) || reference.Contains('\\') || reference.Contains('\0')) return false;
+        int suffix = reference.IndexOfAny(new[] { '?', '#' });
+        if (suffix >= 0) reference = reference[..suffix];
+        if (reference.Length == 0) return false;
+        string decoded = reference;
         try
         {
-            foreach (var f in Directory.EnumerateFiles(workdir, "*.css", SearchOption.AllDirectories))
+            for (int i = 0; i < 5; i++)
             {
-                string norm = f.Replace('/', Path.DirectorySeparatorChar);
-                if (excluded.Any(e => norm.Contains(e, StringComparison.OrdinalIgnoreCase))) continue;
-                files.Add(f);
+                var next = Uri.UnescapeDataString(decoded);
+                if (next == decoded) break;
+                decoded = next;
             }
         }
-        catch { /* 目录不可读时按无 CSS 处理 */ }
-        return files;
+        catch { return false; }
+        if (decoded.Contains('%') || decoded.Contains('\\') || decoded.Contains('\0') || decoded.Contains(':')) return false;
+        bool siteRooted = decoded.StartsWith('/');
+        if (decoded.StartsWith("//", StringComparison.Ordinal)) return false;
+        if (siteRooted) decoded = decoded[1..];
+        if (Path.IsPathRooted(decoded)) return false;
+        var parts = decoded.Split('/');
+        if (parts.Any(p => p.Length == 0) ||
+            (rejectTraversal && parts.Any(p => p == "." || p == ".."))) return false;
+        try
+        {
+            string rootFull = Path.GetFullPath(root);
+            string baseFull = siteRooted ? rootFull : Path.GetFullPath(baseDirectory);
+            if (!IsWithinRoot(rootFull, baseFull)) return false;
+            full = Path.GetFullPath(Path.Combine(baseFull, decoded.Replace('/', Path.DirectorySeparatorChar)));
+            return IsWithinRoot(rootFull, full);
+        }
+        catch { return false; }
+    }
+
+    private static bool IsWithinRoot(string root, string full)
+    {
+        string rootFull = Path.GetFullPath(root)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string fullPath = Path.GetFullPath(full)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // 允许「就是根目录本身」：TryResolveProjectPath 会以工程根作为基准目录来解析
+        // 页面相对路径（如 index.html），此时 base 与 root 相等。若只认严格子路径，
+        // 所有页面级回写都会被误判为「越界」而整体跳过。
+        if (string.Equals(rootFull, fullPath, StringComparison.OrdinalIgnoreCase)) return true;
+        return fullPath.StartsWith(rootFull + Path.DirectorySeparatorChar,
+                                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSafePath(string root, string full)
+    {
+        if (!IsWithinRoot(root, full)) return false;
+        // 只检查**工程目录内部**的每一段是否为链接/联接点 —— 那才是「绕过根目录跑到外面」的
+        // 真实风险。工程根自身是 junction / 符号链接（部分 OneDrive、重定向的用户目录）
+        // 属于用户主动选择的工程位置，拒掉会让整个网页模式静默失效。
+        string current = Path.GetFullPath(root);
+        string relative = Path.GetRelativePath(current, Path.GetFullPath(full));
+        foreach (var part in relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            if (!File.Exists(current) && !Directory.Exists(current)) return false;
+            try
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            catch { return false; }
+        }
+        return true;
     }
 
     /// <summary>解析内联 style 值中已声明的属性名（字面级；不展开 padding 等简写）。</summary>
@@ -399,8 +540,11 @@ public static class WebPatcher
             {
                 string indent = InferIndent(css, rule.BlockStart, rule.BlockEnd);
                 bool needSemi = !tail.EndsWith(";");
-                // 原文 '}' 前的换行+缩进已在插入点之前，首行直接贴上去
+                // 插入点是 '}' 的位置。原文若写成「声明;\n}」则最后一个换行后**没有**缩进，
+                // 新声明的首行必须自己补上 indent，否则会顶格写（其余行靠 Join 的 "\n"+indent 缩进）。
+                string lead = HasTrailingIndent(css, rule.BlockStart, rule.BlockEnd) ? "" : indent;
                 insert = (needSemi ? ";" : "")
+                         + lead
                          + string.Join(";\n" + indent, parts)
                          + ";\n";
             }
@@ -415,6 +559,16 @@ public static class WebPatcher
         }
     }
 
+    /// <summary>插入点（'}' 位置）之前的最后一个换行之后是否已有缩进空白。</summary>
+    private static bool HasTrailingIndent(string css, int blockStart, int blockEnd)
+    {
+        int nl = css.LastIndexOf('\n', Math.Max(blockStart, blockEnd - 1));
+        if (nl < 0 || nl + 1 >= blockEnd) return false;
+        for (int i = nl + 1; i < blockEnd; i++)
+            if (css[i] != ' ' && css[i] != '\t') return false;
+        return true;
+    }
+
     /// <summary>推断 CSS 声明块内使用的缩进（取块内最后一个换行后的前导空白）。</summary>
     private static string InferIndent(string css, int blockStart, int blockEnd)
     {
@@ -425,57 +579,103 @@ public static class WebPatcher
         return i > nl + 1 ? css.Substring(nl + 1, i - nl - 1) : "  ";
     }
 
-    /// <summary>写前逐文件校验并原子落盘。返回 (是否成功, 消息)。</summary>
+    /// <summary>写前逐文件校验并以多文件事务方式落盘。返回 (是否成功, 消息)。</summary>
     public static (bool ok, string message) Apply(PatchResult patch)
     {
-        if (patch.Files.Count == 0)
-            return (false, "没有可写入的改动");
+        if (patch.Files.Count == 0) return (false, "没有可写入的改动");
+        if (string.IsNullOrWhiteSpace(patch.Root)) return (false, "缺少工程根目录，拒绝回写");
 
-        // 1) 全量校验：任一文件被外部改动则整体放弃（与 PyQt 版事务语义一致）
-        foreach (var fp in patch.Files)
+        var originals = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var outputs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            string current;
-            try
+            foreach (var fp in patch.Files)
             {
-                var (text, _, _) = ReadText(fp.File);
-                current = text;
-            }
-            catch (Exception e)
-            {
-                return (false, $"读取失败：{fp.File}：{e.Message}");
-            }
-            if (!string.Equals(current, fp.Original, StringComparison.Ordinal))
-                return (false, $"文件已被外部修改，放弃回写：{Path.GetFileName(fp.File)}（请刷新后重试）");
-        }
+                if (!IsSafePath(patch.Root, fp.File))
+                    return (false, $"目标路径包含符号链接/越界路径，拒绝回写：{fp.File}");
+                var bytes = File.ReadAllBytes(fp.File);
+                originals.Add(fp.File, bytes);
+                var (current, _, _) = DecodeText(fp.File, bytes);
+                if (!string.Equals(current, fp.Original, StringComparison.Ordinal))
+                    return (false, $"文件已被外部修改，放弃回写：{Path.GetFileName(fp.File)}（请刷新后重试）");
 
-        // 2) 应用（同一文件内按位置倒序替换）
-        var written = new List<string>();
-        foreach (var fp in patch.Files)
-        {
-            string text = fp.Original;
-            foreach (var ed in fp.Edits.OrderByDescending(e => e.Start))
-            {
-                text = text.Substring(0, ed.Start) + ed.NewText + text.Substring(ed.End);
-            }
-            try
-            {
-                EnsureEncodings();
-                var enc = fp.Encoding == "gb18030" ? Encoding.GetEncoding("GB18030") : new UTF8Encoding(false);
-                var bytes = fp.HasBom && fp.Encoding == "utf-8"
-                    ? new UTF8Encoding(true).GetPreamble().Concat(enc.GetBytes(text)).ToArray()
-                    : enc.GetBytes(text);
-                string tmp = fp.File + ".qscope_tmp";
-                File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, fp.File, overwrite: true);
-                written.Add(Path.GetFileName(fp.File));
-            }
-            catch (Exception e)
-            {
-                return (false, $"写入失败：{fp.File}：{e.Message}（此处已完成的部分文件不回滚，请检查后重试）");
+                string text = fp.Original;
+                foreach (var ed in fp.Edits.OrderByDescending(e => e.Start))
+                {
+                    if (ed.Start < 0 || ed.End < ed.Start || ed.End > text.Length)
+                        return (false, $"补丁位置无效，拒绝回写：{Path.GetFileName(fp.File)}");
+                    text = text.Substring(0, ed.Start) + ed.NewText + text.Substring(ed.End);
+                }
+                outputs.Add(fp.File, EncodeText(text, fp.Encoding, fp.HasBom));
             }
         }
+        catch (Exception e)
+        {
+            return (false, $"写入前校验失败：{e.Message}");
+        }
+
+        var replaced = new List<string>();
+        try
+        {
+            foreach (var fp in patch.Files)
+            {
+                if (!IsSafePath(patch.Root, fp.File))
+                    throw new IOException($"目标路径在写入期间变成链接或越界：{fp.File}");
+                AtomicWrite(fp.File, outputs[fp.File]);
+                replaced.Add(fp.File);
+            }
+        }
+        catch (Exception writeError)
+        {
+            var rollbackErrors = new List<string>();
+            foreach (var file in replaced.AsEnumerable().Reverse())
+            {
+                try
+                {
+                    if (!IsSafePath(patch.Root, file)) throw new IOException("目标路径变成链接或越界");
+                    AtomicWrite(file, originals[file]);
+                }
+                catch (Exception rollbackError) { rollbackErrors.Add($"{Path.GetFileName(file)}：{rollbackError.Message}"); }
+            }
+            string rollback = rollbackErrors.Count == 0
+                ? "已还原所有已替换文件"
+                : "部分还原失败：" + string.Join("；", rollbackErrors);
+            return (false, $"写入失败：{writeError.Message}；{rollback}");
+        }
+
         int total = patch.TotalEdits;
-        return (true, $"已写入 {total} 处改动（{string.Join("、", written)}）");
+        return (true, $"已写入 {total} 处改动（{string.Join("、", patch.Files.Select(f => Path.GetFileName(f.File)))}）");
+    }
+
+    private static byte[] EncodeText(string text, string encodingName, bool hasBom)
+    {
+        EnsureEncodings();
+        var enc = GetEncoding(encodingName);
+        var content = enc.GetBytes(text);
+        if (!hasBom) return content;
+        byte[] preamble = encodingName switch
+        {
+            "utf-8" => new UTF8Encoding(true).GetPreamble(),
+            "utf-16le" => new UnicodeEncoding(false, true, true).GetPreamble(),
+            "utf-16be" => new UnicodeEncoding(true, true, true).GetPreamble(),
+            _ => enc.GetPreamble(),
+        };
+        return preamble.Concat(content).ToArray();
+    }
+
+    private static void AtomicWrite(string file, byte[] bytes)
+    {
+        string tmp = file + ".qscope_tmp_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                stream.Write(bytes, 0, bytes.Length);
+            File.Move(tmp, file, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 
     // ---------------- 内部工具 ----------------
@@ -545,8 +745,13 @@ public static class WebPatcher
         return string.Join("; ", order.Select(k => $"{k}: {map[k]}")) + ";";
     }
 
-    private static string EscapeAttr(string s)
-        => s.Replace("&", "&amp;").Replace("\"", "&quot;").Replace("<", "&lt;").Replace(">", "&gt;");
+    private static string EscapeAttr(string s) => EscapeAttr(s, '"');
+
+    private static string EscapeAttr(string s, char quote)
+    {
+        var escaped = s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+        return quote == '\'' ? escaped.Replace("'", "&#39;") : escaped.Replace("\"", "&quot;");
+    }
 
     private static string EscapeText(string s)
         => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");

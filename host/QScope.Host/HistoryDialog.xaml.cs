@@ -47,23 +47,29 @@ public partial class HistoryDialog : Window
             "QScope · 回退改动", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
         if (r != MessageBoxResult.OK) return;
 
-        var (ok, errors) = ProjectStore.RevertTo(_entry);
-        if (errors.Count > 0)
+        var result = ProjectStore.RevertToDetailed(_entry);
+        var recordText = result.HistoryRecorded
+            ? "回退前的当前内容已备份，并已记入改动历史，可从最新历史继续恢复。"
+            : result.Reverted > 0
+                ? "回退前的当前内容已备份；但回退历史未能完整记录，请查看下方提示。"
+                : "没有文件被覆盖，源码保持不变。";
+        if (result.Errors.Count > 0)
         {
             MessageBox.Show(this,
-                $"已回退 {ok} 个文件，{errors.Count} 个未能回退：\n\n"
-                + string.Join("\n", errors.Take(10)),
+                $"已回退 {result.Reverted} 个文件（均已先备份当前内容），{result.Errors.Count} 项未完成：\n\n"
+                + string.Join("\n", result.Errors.Take(10)) + "\n\n" + recordText,
                 "QScope · 回退改动", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         else
         {
             MessageBox.Show(this,
-                $"已把 {ok} 个文件回退到这次改动之前的状态。\n\n"
+                $"已把 {result.Reverted} 个文件回退到这次改动之前的状态。\n\n"
+                + recordText + "\n\n"
                 + "如果目标程序正在运行，它内存里还是改动后的状态 —— "
                 + "需要重新点【启动注入】才能看到回退后的效果。",
                 "QScope · 回退改动", MessageBoxButton.OK, MessageBoxImage.Information);
         }
-        DialogResult = ok > 0;
+        DialogResult = result.Reverted > 0;
         Close();
     }
 }

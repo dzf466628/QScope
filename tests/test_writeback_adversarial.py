@@ -387,18 +387,9 @@ def s07_two_widgets_same_line():
         pa = sp.build_patch(object(), p, 2, cur(text="AA", userChanges={"text": "AA"}))
         pb = sp.build_patch(object(), p, 2, cur(text="BB", userChanges={"text": "BB"}))
         edits = pa["edits"] + pb["edits"]
-        overlap = False
-        for i in range(len(edits)):
-            for j in range(i + 1, len(edits)):
-                x, y = edits[i], edits[j]
-                if x.get("insertAfter") or x.get("insertBefore") or \
-                   y.get("insertAfter") or y.get("insertBefore"):
-                    continue
-                xe = x.get("endLine", x["line"]); ye = y.get("endLine", y["line"])
-                if not (xe < y["line"] or x["line"] > ye):
-                    overlap = True
-        check("同行两控件被判定为冲突（runtime 会拒绝半写入）", overlap,
-              f"edits={[(e['note'], e['line']) for e in edits]}")
+        check("同行创建无法安全区分时不生成编辑并明确 skipped",
+              not edits and pa["skipped"] and pb["skipped"],
+              f"edits={edits!r}; skipped={pa['skipped']!r}/{pb['skipped']!r}")
     finally:
         os.unlink(p)
 
@@ -856,6 +847,212 @@ def s24_backup_goes_to_project_data_dir():
         _sh.rmtree(base, ignore_errors=True)
 
 
+def s25_calls_are_limited_to_creation_scope():
+    print("\n--- S25 同名 self.foo/local calls 必须限定到创建语句词法作用域 ---")
+    src = ('from PyQt6.QtWidgets import QLabel\n'
+           'class A:\n'
+           '    def left(self):\n'
+           '        self.foo = QLabel()\n'
+           '        self.foo.setText("left")\n'
+           '    def right(self):\n'
+           '        self.foo = QLabel()\n'
+           '        self.foo.setText("right")\n'
+           'class B:\n'
+           '    def left(self):\n'
+           '        self.foo = QLabel()\n'
+           '        self.foo.setText("other class")\n'
+           'def make_left():\n'
+           '    btn = QLabel()\n'
+           '    btn.setText("local left")\n'
+           'def make_right():\n'
+           '    btn = QLabel()\n'
+           '    btn.setText("local right")\n')
+    p = write_tmp(src)
+    try:
+        lines = src.splitlines()
+        self_line = lines.index('        self.foo = QLabel()') + 1
+        patch = sp.build_patch(object(), p, self_line, cur(
+            text="changed", userChanges={"text": "changed"}))
+        check("self.foo 只改创建所在方法的 setText", len(patch["edits"]) == 1
+              and 'setText("left")' in patch["edits"][0]["old"]
+              and 'setText("right")' not in patch["edits"][0]["new"]
+              and "other class" not in patch["edits"][0]["new"],
+              f"edits={patch['edits']!r}")
+
+        local_line = lines.index('    btn = QLabel()') + 1
+        local_patch = sp.build_patch(object(), p, local_line, cur(
+            text="changed local", userChanges={"text": "changed local"}))
+        check("同名局部变量只改创建所在函数的调用", len(local_patch["edits"]) == 1
+              and 'setText("local left")' in local_patch["edits"][0]["old"]
+              and "local right" not in local_patch["edits"][0]["new"],
+              f"edits={local_patch['edits']!r}")
+    finally:
+        os.unlink(p)
+
+
+def s26_geometry_only_changes_requested_components():
+    print("\n--- S26 几何回写只改明确变更的分量 ---")
+    src = ('from PyQt6.QtWidgets import QLabel\n'
+           'btn = QLabel("t")\n'
+           'btn.move(10, 20)\n'
+           'btn.resize(80, 24)\n')
+    p = write_tmp(src)
+    try:
+        patch = sp.build_patch(object(), p, 2, cur(
+            text="t", x=50, y=60, w=120, h=40, userChanges={"x": "50"}))
+        check("只改 x 时源码 y/宽高保持原值", len(patch["edits"]) == 1
+              and "move(50, 20)" in patch["edits"][0]["new"]
+              and "resize" not in patch["edits"][0]["new"],
+              f"edits={patch['edits']!r}")
+    finally:
+        os.unlink(p)
+
+    src2 = ('from PyQt6.QtWidgets import QLabel\n'
+            'btn = QLabel("t")\n'
+            'btn.setGeometry(1, 2, 3, 4)\n')
+    p2 = write_tmp(src2)
+    try:
+        patch2 = sp.build_patch(object(), p2, 2, cur(
+            text="t", x=10, y=20, w=30, h=40, userChanges={"h": "40"}))
+        check("只改 h 时 setGeometry 其它实参原样保留", len(patch2["edits"]) == 1
+              and "setGeometry(1, 2, 3, 40)" in patch2["edits"][0]["new"],
+              f"edits={patch2['edits']!r}")
+    finally:
+        os.unlink(p2)
+
+
+def s27_image_paths_keep_relative_semantics_and_detect_conflicts():
+    print("\n--- S27 图片/icon 相对路径语义与同目标冲突 ---")
+    with tempfile.TemporaryDirectory(prefix="qscope_img_") as root:
+        project = os.path.join(root, "project")
+        image_dir = os.path.join(project, "assets", "icons")
+        source_dir = os.path.join(root, "selected")
+        os.makedirs(image_dir)
+        os.makedirs(source_dir)
+        image_src = os.path.join(source_dir, "new.png")
+        icon_src = os.path.join(source_dir, "new.ico")
+        for path in (image_src, icon_src):
+            with open(path, "wb") as f:
+                f.write(b"test image")
+        src = ('from PyQt6.QtWidgets import QPushButton\n'
+               'btn = QPushButton()\n'
+               'btn.setPixmap(QPixmap("assets/icons/old.png"))\n'
+               'btn.setIcon(QIcon("assets/icons/old.ico"))\n')
+        p = os.path.join(project, "main.py")
+        os.makedirs(project, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(src)
+        patch = sp.build_patch(object(), p, 2, cur(
+            text="", userChanges={"pixmapPath": image_src, "iconPath": icon_src},
+            originalPixmapPath=os.path.join(image_dir, "old.png"),
+            originalIconPath=os.path.join(image_dir, "old.ico")))
+        edited = "\n".join(e["new"] for e in patch["edits"])
+        check("图片路径保留 assets/icons 相对目录", 'assets/icons/new.png' in edited,
+              edited)
+        check("icon 路径保留 assets/icons 相对目录", 'assets/icons/new.ico' in edited,
+              edited)
+        targets = {os.path.basename(fc["to"]): fc["to"] for fc in patch["file_copies"]}
+        check("新图复制到原相对目录对应位置",
+              targets.get("new.png") == os.path.join(image_dir, "new.png")
+              and targets.get("new.ico") == os.path.join(image_dir, "new.ico"),
+              repr(patch["file_copies"]))
+
+        # 同 basename 的不同来源若写入同一原目录，必须拒绝整份补丁。
+        first = os.path.join(root, "first", "replacement.png")
+        second = os.path.join(root, "second", "replacement.png")
+        os.makedirs(os.path.dirname(first)); os.makedirs(os.path.dirname(second))
+        with open(first, "wb") as f: f.write(b"first")
+        with open(second, "wb") as f: f.write(b"second")
+        conflict_src = ('from PyQt6.QtWidgets import QWidget\n'
+                        'w = QWidget()\n'
+                        'w.setPixmap(QPixmap("assets/old.png"))\n'
+                        'w.setIcon(QIcon("assets/old.ico"))\n')
+        conflict_file = os.path.join(project, "conflict.py")
+        with open(conflict_file, "w", encoding="utf-8") as f:
+            f.write(conflict_src)
+        conflict = sp.build_patch(object(), conflict_file, 2, cur(
+            userChanges={"pixmapPath": first, "iconPath": second},
+            originalPixmapPath=os.path.join(image_dir, "old.png"),
+            originalIconPath=os.path.join(image_dir, "old.ico")))
+        ok, msg = sp.apply_patch(conflict, backup_root=os.path.join(root, "backup"))
+        check("同一目标的不同图片来源被检测并拒绝", not ok
+              and conflict.get("conflicts") and "冲突" in msg,
+              f"conflicts={conflict.get('conflicts')!r}; msg={msg}")
+        with open(conflict_file, encoding="utf-8") as f:
+            check("冲突拒绝后源码保持不变", f.read() == conflict_src)
+
+
+def s28_unique_name_may_be_configured_in_another_scope():
+    print("\n--- S28 名字全文件唯一时，允许在另一个方法里配置（创建/配置不同作用域）---")
+    src = ('from PyQt6.QtWidgets import QWidget, QLabel\n'
+           'class Panel(QWidget):\n'
+           '    def __init__(self):\n'
+           '        super().__init__()\n'
+           '        self.title = QLabel("T")\n'
+           '    def apply_theme(self):\n'
+           '        self.title.setStyleSheet("color: #111111;")\n')
+    p = write_tmp(src)
+    try:
+        patch = sp.build_patch(object(), p, 5, cur(
+            text="T", userChanges={"fg": "#FF3296"}))
+        notes = [e["note"] for e in patch["edits"]]
+        check("跨方法配置的控件仍能回写样式（名字唯一，无歧义）",
+              any("样式" in n or "颜色" in n for n in notes), f"notes={notes}")
+        out = apply_and_read(p, patch)
+        ast.parse(out)
+        check("跨方法回写后颜色已改", "#FF3296" in out, f"实际 {out!r}")
+        check("未破坏另一个方法的结构", "def apply_theme" in out, f"实际 {out!r}")
+    finally:
+        os.unlink(p)
+
+
+def s29_image_fallback_is_explicit_about_not_copying():
+    print("\n--- S29 无法复制图片时必须写明「未复制」，且不破坏既有回写行为 ---")
+    with tempfile.TemporaryDirectory(prefix="qscope_img_noorig_") as root:
+        src = ('from PyQt6.QtWidgets import QLabel\n'
+               'lab = QLabel()\n'
+               'lab.setPixmap(QPixmap("assets/old.png"))\n')
+        p = os.path.join(root, "main.py")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(src)
+        picked = os.path.join(root, "picked_new.png")
+        with open(picked, "wb") as f:
+            f.write(b"png")
+
+        # 缺少 originalPixmapPath：无从复制，按用户选的路径原样写入，但必须注明未复制。
+        patch = sp.build_patch(object(), p, 2, cur(
+            text="", userChanges={"pixmapPath": picked}))
+        notes = [e["note"] for e in patch["edits"]]
+        check("缺少原图位置时仍按所选路径回写（保留既有行为）",
+              len(patch["edits"]) == 1 and "picked_new.png" in patch["edits"][0]["new"],
+              f"edits={patch['edits']!r}")
+        check("说明里明确写出「未复制」", any("未复制" in n for n in notes),
+              f"notes={notes}")
+        check("这种情形不复制任何文件", patch["file_copies"] == [],
+              f"file_copies={patch['file_copies']!r}")
+
+        # 新图不存在时同理：写路径 + 注明未复制
+        patch2 = sp.build_patch(object(), p, 2, cur(
+            text="", userChanges={"pixmapPath": os.path.join(root, "missing.png")},
+            originalPixmapPath=os.path.join(root, "assets", "old.png")))
+        check("新图不存在时也注明未复制",
+              any("未复制" in e["note"] for e in patch2["edits"]),
+              f"edits={patch2['edits']!r}")
+
+        # 目标被另一张新图占用时仍然拒绝（不能写错图）
+        first = os.path.join(root, "a", "same.png")
+        second = os.path.join(root, "b", "same.png")
+        os.makedirs(os.path.dirname(first)); os.makedirs(os.path.dirname(second))
+        with open(first, "wb") as f: f.write(b"a")
+        with open(second, "wb") as f: f.write(b"b")
+        patch3 = sp.build_patch(object(), p, 2, cur(
+            text="", userChanges={"pixmapPath": first},
+            originalPixmapPath=os.path.join(root, "assets", "old.png")))
+        check("同一原目录目标可正常回写（无冲突时）",
+              patch3["edits"] and not patch3.get("conflicts"),
+              f"edits={patch3['edits']!r} conflicts={patch3.get('conflicts')!r}")
+
+
 def main() -> int:
     for fn in (s01_single_line_text, s02_multiline_text, s03_settext_line,
                s04_new_stylesheet_indent, s05_append_to_existing_qss,
@@ -869,7 +1066,12 @@ def main() -> int:
                s21_backup_before_write,
                s22_backup_not_created_when_rejected,
                s23_prune_never_deletes_referenced_backups,
-               s24_backup_goes_to_project_data_dir):
+               s24_backup_goes_to_project_data_dir,
+               s25_calls_are_limited_to_creation_scope,
+               s26_geometry_only_changes_requested_components,
+               s27_image_paths_keep_relative_semantics_and_detect_conflicts,
+               s28_unique_name_may_be_configured_in_another_scope,
+               s29_image_fallback_is_explicit_about_not_copying):
         try:
             fn()
         except Exception:

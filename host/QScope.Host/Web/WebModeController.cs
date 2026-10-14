@@ -96,6 +96,15 @@ public class WebModeController
             PageReady?.Invoke();
             _owner.Dispatcher.InvokeAsync(async () => await PullTreeAsync("page"));
         };
+        _bridge.OnPageFailed += reason => _owner.Dispatcher.Invoke(() =>
+        {
+            if (_workdir == null) return;
+            _pickWanted = false;
+            PickStateSync?.Invoke(false);
+            StateOk?.Invoke(false);
+            StateText?.Invoke("页面加载失败");
+            Log?.Invoke("导航失败，未将页面标记为就绪：" + reason);
+        });
         _bridge.OnBrowserFailed += (kind, fatal) => _owner.Dispatcher.Invoke(() =>
         {
             // 非致命故障（典型 UtilityProcessExited）在弱 GPU / 远程桌面环境会高频重复，
@@ -251,7 +260,7 @@ public class WebModeController
         var snap = await _bridge.GetTreeAsync();
         if (snap?.Tree == null) return;
         if (_workdir == null) return;   // await 期间被 Detach
-        if (!string.IsNullOrEmpty(snap.Page)) _currentPage = snap.Page;
+        _currentPage = snap.Page;
 
         // body 的直接子元素作为顶层（与 PyQt 模式的「顶层窗口列表」对称）
         var topLevel = snap.Tree.Children;
@@ -277,7 +286,14 @@ public class WebModeController
                     _syncingFromPick = false;
                     if (again.PropsDirty) RenderProps(again);
                 }
-                else _selected = null;
+                else
+                {
+                    // 该元素已从 DOM 消失：不能只清控制器里的引用，面板也要一起清，
+                    // 否则属性面板会一直显示一个不存在的元素（与树里「无选中」矛盾）。
+                    _selected = null;
+                    ClearProps("未选中元素");
+                    ElementPreview?.Invoke(null, "");
+                }
             }
             if (pickId != null)
             {
@@ -317,10 +333,18 @@ public class WebModeController
     public async void SelectNode(WebNode node)
     {
         _selected = node;
-        RenderProps(node);
-        if (!_syncingFromPick && _workdir != null)
-            await _bridge.LocateAsync(node.Path); // 点树 → 页面滚动定位 + 描边
-        await CaptureAndPublishPreviewAsync(node.Path);
+        try
+        {
+            RenderProps(node);
+            if (!_syncingFromPick && _workdir != null)
+                await _bridge.LocateAsync(node.Path); // 点树 → 页面滚动定位 + 描边
+            await CaptureAndPublishPreviewAsync(node.Path);
+        }
+        catch (Exception ex)
+        {
+            // async void：异常若逃出去会变成全局未处理异常（弹错误框），这里兜住。
+            Log?.Invoke("选中元素处理失败：" + ex.Message);
+        }
     }
 
     /// <summary>截取选中元素并发布预览（序号守卫防乱序）。</summary>
@@ -330,6 +354,20 @@ public class WebModeController
         var bytes = await _bridge.CaptureElementAsync(path);
         if (seq == _previewSeq)
             ElementPreview?.Invoke(bytes, path);
+    }
+
+    /// <summary>
+    /// 清空网页模式的选中状态：属性面板回到空态、元素预览清掉。
+    /// 树里选中被清空（元素已从 DOM 消失、重抓后失配）时必须走这里，
+    /// 否则面板会继续显示一个已经不存在的元素。
+    /// </summary>
+    public void ClearSelection()
+    {
+        _selected = null;
+        _pendingPickPath = null;
+        _previewSeq++;                 // 让在途的截图结果作废，避免它把预览又填回来
+        ClearProps("未选中元素");
+        ElementPreview?.Invoke(null, "");
     }
 
     /// <summary>改动生效后刷新当前选中元素的预览图。</summary>
@@ -371,21 +409,32 @@ public class WebModeController
         var p = node.Parent;
         while (p != null) { p.IsExpanded = true; p = p.Parent; }
         _tree.UpdateLayout();
+        if (TrySelectInView(node)) return;
+
+        // 树开了虚拟化（Recycling + CanContentScroll），滚出视口的项没有容器，
+        // 一次查找常常落空。这里强制布局后多试几次（每次布局都会多realize一层祖先）。
+        // 用 Loaded 优先级而不是 Background：Background 比 Input 低，回调会拖到用户
+        // 下一次点击之后才跑，反而把选中「抢」回旧节点。
+        int attempt = 0;
+        void Retry()
+        {
+            // 用户已经改选别的节点：放弃，不要抢回来
+            if (_tree.SelectedItem is WebNode current && !ReferenceEquals(current, node)) return;
+            _tree.UpdateLayout();
+            if (TrySelectInView(node)) return;
+            if (++attempt < 4)
+                _owner.Dispatcher.BeginInvoke(new Action(Retry), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        _owner.Dispatcher.BeginInvoke(new Action(Retry), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private bool TrySelectInView(WebNode node)
+    {
         var tvi = GetTreeViewItem(_tree, node);
-        if (tvi != null)
-        {
-            tvi.IsSelected = true;
-            tvi.BringIntoView();
-        }
-        else
-        {
-            _owner.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                _tree.UpdateLayout();
-                var tvi2 = GetTreeViewItem(_tree, node);
-                if (tvi2 != null) { tvi2.IsSelected = true; tvi2.BringIntoView(); }
-            }), System.Windows.Threading.DispatcherPriority.Background);
-        }
+        if (tvi == null) return false;
+        tvi.IsSelected = true;
+        tvi.BringIntoView();
+        return true;
     }
 
     private static TreeViewItem? GetTreeViewItem(ItemsControl ic, WebNode target)
@@ -573,6 +622,7 @@ public class WebModeController
     {
         var tb = MakeField(value);
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
         string original = tb.Text ?? "";
         var debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
@@ -582,7 +632,7 @@ public class WebModeController
             string v = tb.Text ?? "";
             if (v == original) return;
             original = v;
-            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, prop, v);
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, v);
         }
         tb.TextChanged += (_, _) =>
         {
@@ -609,6 +659,7 @@ public class WebModeController
         tb.Width = width;
         tb.ToolTip = $"数值范围 {min:0.##}–{max:0.##}（单位 px）";
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
         string original = tb.Text ?? "";
         var debounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         void Commit()
@@ -628,7 +679,7 @@ public class WebModeController
             string shown = num.ToString("0.##");
             if (tb.Text != shown) tb.Text = shown;  // 规范化回显（TextChanged 重触发后 original 已更新，无死循环）
             original = shown;
-            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, prop, shown + "px");
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + "px");
         }
         tb.TextChanged += (_, _) =>
         {
@@ -661,8 +712,9 @@ public class WebModeController
             Margin = new Thickness(0, 0, 8, 0),
         };
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
-        chk.Checked += (_, _) => { if (!_rendering) _ = ApplySet(elPath, idAttr, classAttr, tagAttr, prop, onValue); };
-        chk.Unchecked += (_, _) => { if (!_rendering) _ = ApplySet(elPath, idAttr, classAttr, tagAttr, prop, offValue); };
+        var identityPath = n.IdentityPath.ToList();
+        chk.Checked += (_, _) => { if (!_rendering) _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, onValue); };
+        chk.Unchecked += (_, _) => { if (!_rendering) _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, offValue); };
         return chk;
     }
 
@@ -702,10 +754,15 @@ public class WebModeController
         AddRow(gb, label, panel);
     }
 
-    private async Task ApplySet(string elPath, string idAttr, string classAttr, string tagAttr, string prop, string value)
+    private async Task ApplySet(string elPath, string idAttr, string classAttr, string tagAttr,
+        List<HtmlLocator.ElementIdentity> identityPath, string prop, string value)
     {
-        if (_workdir == null) return;   // 已切离网页模式，不再记录改动
-        // 元素身份由编辑器创建时快照传入：面板重建/选中切换都不会错落改动
+        if (_workdir == null) return;
+        if (string.IsNullOrWhiteSpace(_currentPage))
+        {
+            Log?.Invoke("当前页面 URL 路径无法安全解码，已拒绝记录源码改动");
+            return;
+        }
         string page = _currentPage;
         bool ok = await _bridge.SetPropAsync(elPath, prop, value);
         if (!ok) return;
@@ -720,6 +777,8 @@ public class WebModeController
             IdAttr = idAttr,
             ClassAttr = classAttr,
             TagAttr = tagAttr,
+            HasIdentitySnapshot = true,
+            IdentityPath = identityPath,
         });
         ChangesChanged?.Invoke();
         ScheduleTreeRefresh();

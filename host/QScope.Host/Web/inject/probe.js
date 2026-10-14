@@ -56,6 +56,21 @@
     return parts.join(" > ");
   }
 
+  function identityPath(el) {
+    var route = [];
+    if (el === document.documentElement) return [{ t: el.tagName, id: el.getAttribute("id") || "", c: el.getAttribute("class") || "" }];
+    var cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.body) {
+      route.push(cur);
+      cur = cur.parentElement;
+    }
+    if (document.body) route.push(document.body);
+    route.reverse();
+    return route.map(function (node) {
+      return { t: node.tagName, id: node.getAttribute("id") || "", c: node.getAttribute("class") || "" };
+    });
+  }
+
   function resolve(path) {
     if (path === "html") return document.documentElement;
     try {
@@ -67,16 +82,17 @@
   }
 
   function ownText(el) {
-    var out = "";
+    // 只取**第一个**非空直接文本节点：属性面板里显示什么，setText 就改什么。
+    // 之前把所有直接文本节点拼起来显示（"A B"），但 setText 只改第一个（得到 "C B"），
+    // 用户看到的和实际改掉的不是同一段文字。
     for (var i = 0; i < el.childNodes.length; i++) {
       var n = el.childNodes[i];
       if (n.nodeType === 3) {
         var t = n.data.replace(/\s+/g, " ").trim();
-        if (t) out += (out ? " " : "") + t;
-        if (out.length > MAX_TEXT) break;
+        if (t) return t.slice(0, MAX_TEXT);
       }
     }
-    return out.slice(0, MAX_TEXT);
+    return "";
   }
 
   // ---------------- DOM 枚举 ----------------
@@ -110,8 +126,9 @@
     return {
       p: cssPath(el),
       t: el.tagName,
-      id: el.id || "",
-      c: (typeof el.className === "string") ? el.className : "",
+      id: el.getAttribute("id") || "",
+      c: el.getAttribute("class") || "",
+      a: identityPath(el),
       x: ownText(el),
       r: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)],
       v: visible,
@@ -136,14 +153,35 @@
     };
   }
 
+  function safePagePath() {
+    var raw = location.pathname || "/";
+    var decoded = raw;
+    try {
+      for (var i = 0; i < 5; i++) {
+        var next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      }
+    } catch (_) { return ""; }
+    if (/%[0-9a-f]{2}/i.test(decoded) || decoded.indexOf("\\") >= 0 || decoded.indexOf("\0") >= 0) return "";
+    if (decoded === "/") return "index.html";
+    if (decoded.charAt(0) !== "/") return "";
+    // 目录式 URL（"/sub/"）在静态虚拟主机下就是该目录的 index.html；
+    // 不归一化的话 parts 里会出现空串，整页改动都会被当成「无法安全解码」而拒绝记录。
+    if (decoded.charAt(decoded.length - 1) === "/") decoded += "index.html";
+    var path = decoded.slice(1);
+    var parts = path.split("/");
+    if (!path || parts.some(function (part) { return !part || part === "." || part === ".."; })) return "";
+    return path;
+  }
+
   function enumAll() {
     var root = document.body || document.documentElement;
     if (!root) return null;
     nodeCount = 0;
     var tree = enumNode(root, 0, false);
-    var page = (location.pathname || "").replace(/^\//, "");
     return { title: document.title || "", count: countNodes(tree), tree: tree,
-             page: page || "index.html", truncated: nodeCount > MAX_NODES };
+             page: safePagePath(), truncated: nodeCount > MAX_NODES };
   }
 
   function countNodes(n) {
@@ -199,15 +237,24 @@
     if (el && el !== ov) showOverlay(el); else hideOverlay();
   }
 
-  function onClickCapture(e) {
-    if (!pickMode) return;
+  function stopPickEvent(e) {
+    if (!pickMode) return false;
     e.preventDefault();
     e.stopPropagation();
+    e.stopImmediatePropagation();
+    return true;
+  }
+
+  function onClickCapture(e) {
+    if (!stopPickEvent(e)) return;
+    if (e.detail === 0) return; // 键盘触发的 click 不对应页面坐标
     var el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || el === ov) return;
     hideOverlay();
     send({ t: "pick", p: cssPath(el) });
   }
+
+  function onPointerOrMouseDown(e) { stopPickEvent(e); }
 
   function onKeyEsc(e) {
     if (e.key === "Escape" && pickMode) setPick(false);
@@ -221,7 +268,13 @@
   }
 
   document.addEventListener("mousemove", onMouseMove, true);
+  window.addEventListener("pointerdown", onPointerOrMouseDown, true);
+  document.addEventListener("pointerdown", onPointerOrMouseDown, true);
+  window.addEventListener("mousedown", onPointerOrMouseDown, true);
+  document.addEventListener("mousedown", onPointerOrMouseDown, true);
+  window.addEventListener("click", onClickCapture, true);
   document.addEventListener("click", onClickCapture, true);
+  window.addEventListener("keydown", onKeyEsc, true);
   document.addEventListener("keydown", onKeyEsc, true);
 
   // ---------------- 滚动定位 / 高亮定位 ----------------
@@ -245,12 +298,11 @@
                   "border-radius", "opacity"];
 
   function setText(el, value) {
-    // 只替换第一个非空直接文本节点，保留子元素结构；没有则整体 textContent
     for (var i = 0; i < el.childNodes.length; i++) {
       var n = el.childNodes[i];
-      if (n.nodeType === 3 && n.data.trim()) { n.data = value; return; }
+      if (n.nodeType === 3 && n.data.trim()) { n.data = value; return true; }
     }
-    el.textContent = value;
+    return false;
   }
 
   function setProp(path, prop, value) {
@@ -258,8 +310,13 @@
     if (!el) return { ok: false, err: "element not found: " + path };
     try {
       if (prop === "text") {
-        setText(el, value);
+        if (!setText(el, value)) return { ok: false, err: "element has no direct text node" };
       } else if (SETTABLE.indexOf(prop) >= 0) {
+        var probeStyle = document.createElement("div").style;
+        if (!String(value).trim()) return { ok: false, err: "invalid CSS value for " + prop };
+        probeStyle.setProperty(prop, value);
+        if (!probeStyle.getPropertyValue(prop))
+          return { ok: false, err: "invalid CSS value for " + prop };
         el.style.setProperty(prop, value);
       } else {
         return { ok: false, err: "property not settable: " + prop };

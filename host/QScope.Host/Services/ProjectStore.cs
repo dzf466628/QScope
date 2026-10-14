@@ -154,6 +154,15 @@ public sealed class ChangeEntry
     public string RevertHint => CanRevert ? "回退到这次之前" : "这次改动没有备份，无法回退";
 }
 
+/// <summary>一次历史回退的结果，包含可向用户展示的备份与历史记录状态。</summary>
+public sealed class RevertResult
+{
+    public int Reverted { get; internal set; }
+    public int BackedUp { get; internal set; }
+    public bool HistoryRecorded { get; internal set; }
+    public List<string> Errors { get; } = new();
+}
+
 /// <summary>
 /// 工程库的持久化。
 ///
@@ -356,48 +365,141 @@ public static class ProjectStore
     }
 
     /// <summary>
-    /// 回退到某次改动**之前**：用它记录的备份覆盖回源码。
-    ///
-    /// 语义与 git 的 reset 类似 —— 同一文件在此之后的改动也会被一起覆盖，
-    /// 所以调用方必须先让用户确认。只回退有备份的文件，缺备份的逐个报出来，
-    /// 不静默跳过（用户得知道哪些没回退成功）。
+    /// 兼容旧调用方的回退入口；新界面应使用 <see cref="RevertToDetailed"/> 展示备份/留痕状态。
     /// </summary>
     public static (int ok, List<string> errors) RevertTo(ChangeEntry entry)
     {
-        int ok = 0;
-        var errors = new List<string>();
-        var backupRoot = BackupDirFor(entry.ProjectPath);
+        var result = RevertToDetailed(entry);
+        return (result.Reverted, result.Errors);
+    }
 
+    /// <summary>
+    /// 回退到某次改动之前。所有路径先做工程根/备份根校验；每个实际覆盖前都备份当前内容，
+    /// 并把回退操作本身记为历史，避免覆盖后再无恢复途径。
+    /// </summary>
+    public static RevertResult RevertToDetailed(ChangeEntry entry)
+    {
+        var result = new RevertResult();
+        if (string.IsNullOrWhiteSpace(entry.ProjectPath) || !Directory.Exists(entry.ProjectPath))
+        {
+            result.Errors.Add("工程目录不存在，已拒绝回退");
+            return result;
+        }
+
+        string projectRoot;
+        string backupRoot;
+        try
+        {
+            projectRoot = Path.GetFullPath(entry.ProjectPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            backupRoot = Path.GetFullPath(BackupDirFor(entry.ProjectPath)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex)
+        {
+            result.Errors.Add("无法解析工程或备份目录：" + ex.Message);
+            return result;
+        }
+
+        var revertFiles = new List<ChangeFile>();
         foreach (var f in entry.Files)
         {
             var name = f.FileName;
-            if (string.IsNullOrEmpty(f.BackupDir))
+            if (!TryPathInside(projectRoot, f.Path, out var target))
             {
-                errors.Add($"{name}：这次改动没有备份，无法回退");
+                result.Errors.Add($"{name}：目标路径不在工程根目录内，已拒绝回退");
                 continue;
             }
-            var src = System.IO.Path.Combine(backupRoot, f.BackupDir, name);
-            if (!File.Exists(src))
+            if (!IsSafeBackupDirName(f.BackupDir))
             {
-                errors.Add($"{name}：备份已被清理，无法回退");
+                result.Errors.Add($"{name}：历史备份目录不合法，已拒绝回退");
                 continue;
             }
-            if (!File.Exists(f.Path))
+
+            var backupDir = f.BackupDir!;
+            var sourceCandidate = Path.Combine(backupRoot, backupDir, Path.GetFileName(target));
+            if (!TryPathInside(backupRoot, sourceCandidate, out var source))
             {
-                errors.Add($"{name}：源码文件已不存在");
+                result.Errors.Add($"{name}：备份路径不在备份目录内，已拒绝回退");
                 continue;
             }
+            if (!File.Exists(source))
+            {
+                result.Errors.Add($"{name}：备份已被清理，无法回退");
+                continue;
+            }
+            if (!File.Exists(target))
+            {
+                result.Errors.Add($"{name}：源码文件已不存在");
+                continue;
+            }
+
+            // 覆盖前先为“当前版本”创建独立备份；备份失败宁可不回退，也绝不丢用户内容。
+            var currentBackup = ChangeHistory.BackupCurrentFile(entry.ProjectPath, target);
+            if (string.IsNullOrEmpty(currentBackup))
+            {
+                result.Errors.Add($"{name}：无法备份当前内容，已拒绝覆盖");
+                continue;
+            }
+
             try
             {
-                File.Copy(src, f.Path, overwrite: true);
-                ok++;
+                File.Copy(source, target, overwrite: true);
+                result.Reverted++;
+                result.BackedUp++;
+                revertFiles.Add(new ChangeFile
+                {
+                    Path = target,
+                    BackupDir = currentBackup,
+                    Edits = new List<ChangeEdit>
+                    {
+                        new() { Note = $"回退到 {entry.Time:yyyy-MM-dd HH:mm} 之前（回退前内容已备份）" },
+                    },
+                });
             }
             catch (Exception ex)
             {
-                errors.Add($"{name}：{ex.Message}");
+                result.Errors.Add($"{name}：回退失败（当前内容备份保留在 {currentBackup}）：{ex.Message}");
             }
         }
-        return (ok, errors);
+
+        if (revertFiles.Count > 0)
+        {
+            try
+            {
+                ChangeHistory.Record(entry.ProjectPath, new ChangeEntry
+                {
+                    Time = DateTime.Now,
+                    Source = "revert",
+                    TotalEdits = revertFiles.Count,
+                    Files = revertFiles,
+                    Skipped = result.Errors.ToList(),
+                });
+                result.HistoryRecorded = true;
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("回退已完成，但记录回退历史失败：" + ex.Message);
+            }
+        }
+        return result;
+    }
+
+    private static bool IsSafeBackupDirName(string? backupDir)
+        => !string.IsNullOrWhiteSpace(backupDir)
+        && backupDir == Path.GetFileName(backupDir)
+        && backupDir.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+        && backupDir is not "." and not "..";
+
+    private static bool TryPathInside(string root, string candidate, out string fullPath)
+    {
+        fullPath = "";
+        try
+        {
+            fullPath = Path.GetFullPath(candidate);
+            var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                         + Path.DirectorySeparatorChar;
+            return fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 
     /// <summary>

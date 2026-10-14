@@ -56,9 +56,13 @@ public static class ChangeHistory
                     BackupDir = backups.TryGetValue(f.File, out var b) ? b : null,
                 }).ToList(),
             };
-            AppendAndTrim(projectPath, entry);
-            PruneBackups(projectPath);
-            msg += $"；原文件已备份，并记入改动历史";
+            Record(projectPath, entry);
+            int backedUp = backups.Values.Count(b => !string.IsNullOrEmpty(b));
+            msg += backedUp == files.Count
+                ? "；原文件已备份，并记入改动历史"
+                : backedUp == 0
+                    ? "；已记入改动历史，但没有可用的原文件备份，无法从此历史回退"
+                    : $"；已备份 {backedUp}/{files.Count} 个原文件，并记入改动历史（其余文件无法从此历史回退）";
         }
         catch (Exception ex)
         {
@@ -74,18 +78,22 @@ public static class ChangeHistory
         try
         {
             if (!File.Exists(file)) return null;
-            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss")
-                        + "-" + (DateTime.Now.Millisecond % 1000).ToString("D3");
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
             var name = Path.GetFileName(file);
-            var dir = Path.Combine(backupRoot, $"{stamp}-{name}");
+            // 同一毫秒、同名文件的并发保存也不能共用目录，否则会相互覆盖。
+            var dir = Path.Combine(backupRoot, $"{stamp}-{Guid.NewGuid():N}-{name}");
             Directory.CreateDirectory(dir);
-            File.Copy(file, Path.Combine(dir, name), overwrite: true);
+            File.Copy(file, Path.Combine(dir, name), overwrite: false);
             File.WriteAllText(Path.Combine(dir, "manifest.txt"),
                 $"备份文件\t{name}\n原路径\t{file}\n", System.Text.Encoding.UTF8);
             return Path.GetFileName(dir);
         }
         catch { return null; }
     }
+
+    /// <summary>供历史回退在覆盖前备份当前内容；失败时调用方必须拒绝覆盖。</summary>
+    internal static string? BackupCurrentFile(string projectPath, string file)
+        => BackupOne(ProjectStore.BackupDirFor(projectPath), file);
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -94,17 +102,36 @@ public static class ChangeHistory
         WriteIndented = false,
     };
 
+    /// <summary>
+    /// 历史文件必须用「无 BOM」UTF-8 写入。
+    /// 探针侧用 <c>open(..., encoding="utf-8")</c> 读取 history.jsonl，
+    /// 而 Python 的 str.strip() 不会去掉 U+FEFF，带 BOM 时首行会解析失败被跳过，
+    /// 于是那条历史引用的备份会被当成「没人引用」清掉，回退按钮失效。
+    /// Encoding.UTF8 是会写 BOM 的（preamble 非空），这里必须显式关掉。
+    /// </summary>
+    private static readonly System.Text.UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>写入额外的历史操作（例如回退）；调用方已完成实际文件操作。</summary>
+    internal static void Record(string projectPath, ChangeEntry entry)
+    {
+        AppendAndTrim(projectPath, entry);
+        PruneBackups(projectPath);
+    }
+
     private static void AppendAndTrim(string projectPath, ChangeEntry entry)
     {
         var file = ProjectStore.HistoryFileFor(projectPath);
-        File.AppendAllText(file, JsonSerializer.Serialize(entry, JsonOpts) + "\n",
-                           System.Text.Encoding.UTF8);
+        File.AppendAllText(file, JsonSerializer.Serialize(entry, JsonOpts) + "\n", Utf8NoBom);
 
         // 只保留最近 N 条
         var lines = File.ReadAllLines(file).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
         if (lines.Count <= ProjectStore.HistoryKeep) return;
-        File.WriteAllLines(file, lines.Skip(lines.Count - ProjectStore.HistoryKeep),
-                           System.Text.Encoding.UTF8);
+        // 裁剪必须原子替换：直接覆写时若进程中断，history.jsonl 会只剩半截，
+        // 之后清理备份会把这些「消失的历史」引用的备份当无人引用删掉。
+        var kept = lines.Skip(lines.Count - ProjectStore.HistoryKeep).ToList();
+        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllLines(temp, kept, Utf8NoBom);
+        File.Move(temp, file, overwrite: true);
     }
 
     /// <summary>

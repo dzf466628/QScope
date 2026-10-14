@@ -599,6 +599,16 @@ class ProbeRuntime:
         return True
 
     # ---------------- 源码回写 ----------------
+    def _clear_committed_changes(self, patch: dict) -> None:
+        for widget, committed in patch.get("_change_refs", []):
+            changes = self._user_changes.get(widget)
+            if not changes:
+                continue
+            for prop in committed:
+                changes.pop(prop, None)
+            if not changes:
+                self._user_changes.pop(widget, None)
+
     @staticmethod
     def _ptr(obj):
         try:
@@ -688,6 +698,7 @@ class ProbeRuntime:
         try:
             current = self._build_current(w)
             patch = source_patch.build_patch(w, src[0], src[1], current)
+            patch["_change_refs"] = [(w, patch.get("_committed_changes", []))]
             self._pending_patch = patch
             # 内部字段不写给宿主
             payload = {k: v for k, v in patch.items() if not k.startswith("_")}
@@ -704,6 +715,8 @@ class ProbeRuntime:
         all_files: dict[str, dict] = {}
         all_skipped: list[str] = []
         all_file_copies: list[dict] = []
+        all_copy_conflicts: list[str] = []
+        all_change_refs: list[tuple[object, list[str]]] = []
         total_edits = 0
 
         for w in list(self._user_changes.keys()):
@@ -713,7 +726,9 @@ class ProbeRuntime:
                     continue
                 current = self._build_current(w)
                 patch = source_patch.build_patch(w, src[0], src[1], current)
-                if patch["edits"]:
+                all_change_refs.append((w, patch.get("_committed_changes", [])))
+                all_copy_conflicts.extend(patch.get("conflicts", []))
+                if patch["edits"] or patch.get("file_copies"):
                     fp = os.path.abspath(src[0])
                     if fp not in all_files:
                         all_files[fp] = {"file": fp, "edits": [], "lines": patch["_lines"],
@@ -725,7 +740,20 @@ class ProbeRuntime:
             except Exception as e:
                 self.log(f"PATCH_ALL widget error: {e!r}")
 
-        if total_edits == 0 and not all_skipped:
+        copy_targets: dict[str, str] = {}
+        unique_copies: list[dict] = []
+        for copy in all_file_copies:
+            target = os.path.normcase(os.path.realpath(os.path.abspath(copy["to"])))
+            source = os.path.normcase(os.path.realpath(os.path.abspath(copy["from"])))
+            previous = copy_targets.setdefault(target, source)
+            if previous != source:
+                all_copy_conflicts.append(f"图片目标冲突：多个新图片都要写入 {copy['to']}")
+            elif not any(os.path.normcase(os.path.realpath(os.path.abspath(old["to"]))) == target
+                         for old in unique_copies):
+                unique_copies.append(copy)
+        all_file_copies = unique_copies
+
+        if total_edits == 0 and not all_skipped and not all_copy_conflicts:
             all_skipped.append("没有检测到任何改动")
 
         payload = {
@@ -736,9 +764,10 @@ class ProbeRuntime:
             "skipped": all_skipped,
             "file_copies": all_file_copies,
             "multiFiles": list(all_files.values()),
+            "_change_refs": all_change_refs,
         }
         # 同一文件同一行的多个控件编辑无法安全叠加，显式标记冲突，禁止半写入。
-        conflicts = []
+        conflicts = list(all_copy_conflicts)
         for fp, file_patch in all_files.items():
             unique = []
             seen = set()
@@ -766,7 +795,7 @@ class ProbeRuntime:
         self._pending_patch = payload
         # 发给宿主的 JSON 裁剪掉内部字段（lines 是整文件行数组、encoding 仅供写回），
         # 否则大文件场景补丁文件会携带数倍体积的无用内容。
-        wire = dict(payload)
+        wire = {k: v for k, v in payload.items() if not k.startswith("_")}
         wire["multiFiles"] = [{"file": fp["file"], "edits": fp["edits"]}
                               for fp in all_files.values()]
         _atomic_write(self.patch_file, json.dumps(wire, ensure_ascii=False))
@@ -779,7 +808,7 @@ class ProbeRuntime:
             return
         from . import source_patch
         if self._pending_patch.get("conflicts"):
-            self.log("APPLY_FAIL: 补丁存在重叠冲突，请重新生成或分开保存")
+            self.log("APPLY_FAIL: 补丁存在编辑或图片目标冲突，请重新生成或分开保存")
             return
 
         # 多文件补丁
@@ -823,6 +852,7 @@ class ProbeRuntime:
                     shutil.copy2(fc["from"], fc["to"])
                 self._record_history("patch-all", patches)
                 self.log("APPLY_OK: " + "; ".join(msgs) + (f"，已复制 {len(copies)} 张图片" if copies else ""))
+                self._clear_committed_changes(self._pending_patch)
                 self._pending_patch = None
             except Exception as e:
                 for path, data in backups.items():
@@ -845,6 +875,7 @@ class ProbeRuntime:
             self._record_history("single", [self._pending_patch])
         self.log(("APPLY_OK: " if ok else "APPLY_FAIL: ") + msg)
         if ok:
+            self._clear_committed_changes(self._pending_patch)
             self._pending_patch = None
 
     # ---------------- 改动历史（工程库「像 git 一样」的提交记录） ----------------
@@ -856,7 +887,10 @@ class ProbeRuntime:
         if not self.history_file:
             return names
         try:
-            with open(self.history_file, encoding="utf-8") as f:
+            # utf-8-sig：容忍历史文件带 BOM（旧版宿主用 Encoding.UTF8 写入会带）。
+            # 若按纯 utf-8 读，首行会残留 U+FEFF，json.loads 失败被跳过，
+            # 那条历史引用的备份就会被误当成「没人引用」清掉。
+            with open(self.history_file, encoding="utf-8-sig") as f:
                 for line in f:
                     line = line.strip()
                     if not line:
@@ -876,7 +910,7 @@ class ProbeRuntime:
     def _trim_history(self) -> None:
         """只保留最近 history_keep 条，避免无限增长。"""
         try:
-            with open(self.history_file, encoding="utf-8") as f:
+            with open(self.history_file, encoding="utf-8-sig") as f:
                 lines = [ln for ln in f if ln.strip()]
             if len(lines) <= self.history_keep:
                 return
@@ -1369,21 +1403,21 @@ class ProbeRuntime:
                     self._cmds.put("QUIT")
                     break  # EOF
                 try:
-                    header_text = header.decode("utf-8").strip()
+                    header_text = header.decode("utf-8").rstrip("\r\n")
                 except UnicodeDecodeError:
-                    header_text = header.decode(locale.getpreferredencoding(False), errors="replace").strip()
+                    header_text = header.decode(locale.getpreferredencoding(False), errors="replace").rstrip("\r\n")
                 # Be tolerant of launchers that prepend a UTF-8 BOM to the first frame.
                 header_text = header_text.lstrip("\ufeff")
-                if not header_text:
+                if not header_text.strip():
                     continue
 
                 # 长度帧：@<len>
                 if header_text.startswith("@"):
                     try:
-                        length = int(header_text[1:])
+                        length = int(header_text[1:].strip())
                     except ValueError:
                         # 不是合法帧头，当裸行命令处理
-                        self._cmds.put(header_text)
+                        self._cmds.put(header_text.strip())
                         continue
                     try:
                         data = stream.read(length)
@@ -1400,8 +1434,11 @@ class ProbeRuntime:
                     except (ValueError, OSError):
                         break
 
-                # 兼容旧格式：裸行命令
-                self._cmds.put(header_text)
+                # 兼容旧格式：裸行命令。只去掉命令前缀的缩进和行结束符，
+                # SET/SETSEG 的 value 属于用户数据，尾随空格必须保留。
+                command = header_text.lstrip()
+                self._cmds.put(command if command.startswith(("SET:", "SETSEG:"))
+                               else command.strip())
         except (ValueError, OSError, EOFError):
             # stdin 被关闭或管道断开，线程正常退出
             pass
@@ -1424,9 +1461,9 @@ class ProbeRuntime:
                 elif line.startswith("SELECT:"):
                     self.select_by_id(line[7:].strip())
                 elif line.startswith("SET:"):
-                    self.handle_set(line[4:].strip())
+                    self.handle_set(line[4:])
                 elif line.startswith("SETSEG:"):
-                    self.handle_set_segment(line[7:].strip())
+                    self.handle_set_segment(line[7:])
                 elif line.startswith("PATCH:"):
                     self.handle_patch(line[6:].strip())
                 elif line == "PATCH_ALL":

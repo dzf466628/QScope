@@ -68,6 +68,93 @@ public static class CssPatcher
 
     // ---------------- 解析 ----------------
 
+    public static List<string> FindImports(string css)
+    {
+        var imports = new List<string>();
+        int i = 0;
+        int braceDepth = 0;
+        bool afterRule = false;
+        while (i < css.Length)
+        {
+            if (css[i] == '/' && i + 1 < css.Length && css[i + 1] == '*')
+            {
+                int close = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = close < 0 ? css.Length : close + 2;
+                continue;
+            }
+            if (css[i] is '\'' or '"')
+            {
+                char quote = css[i++];
+                while (i < css.Length)
+                {
+                    if (css[i] == '\\') { i += Math.Min(2, css.Length - i); continue; }
+                    if (css[i++] == quote) break;
+                }
+                continue;
+            }
+            if (css[i] == '{') { if (braceDepth == 0) afterRule = true; braceDepth++; i++; continue; }
+            if (css[i] == '}') { braceDepth = Math.Max(0, braceDepth - 1); i++; continue; }
+            if (braceDepth != 0 || afterRule || css[i] != '@' || i + 7 > css.Length ||
+                !css.AsSpan(i + 1, 6).Equals("import", StringComparison.OrdinalIgnoreCase) ||
+                (i + 7 < css.Length && (char.IsLetterOrDigit(css[i + 7]) || css[i + 7] == '-')))
+            {
+                i++;
+                continue;
+            }
+
+            int j = i + 7;
+            while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
+            string? value = null;
+            int end = j;
+            if (j < css.Length && css[j] is '\'' or '"')
+            {
+                char quote = css[j++];
+                int start = j;
+                while (j < css.Length && css[j] != quote && css[j] != '\\') j++;
+                if (j < css.Length && css[j] == quote) { value = css[start..j]; end = j + 1; }
+            }
+            else if (j + 3 <= css.Length && css.AsSpan(j, 3).Equals("url", StringComparison.OrdinalIgnoreCase))
+            {
+                j += 3;
+                while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
+                if (j < css.Length && css[j] == '(')
+                {
+                    j++;
+                    while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
+                    if (j < css.Length && css[j] is '\'' or '"')
+                    {
+                        char quote = css[j++];
+                        int start = j;
+                        while (j < css.Length && css[j] != quote && css[j] != '\\') j++;
+                        if (j < css.Length && css[j] == quote)
+                        {
+                            value = css[start..j];
+                            j++;
+                            while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
+                            if (j < css.Length && css[j] == ')') end = j + 1;
+                            else value = null;
+                        }
+                    }
+                    else
+                    {
+                        int start = j;
+                        while (j < css.Length && css[j] != ')' && !char.IsWhiteSpace(css[j]) && css[j] != '\\') j++;
+                        if (j > start)
+                        {
+                            value = css[start..j];
+                            while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
+                            if (j < css.Length && css[j] == ')') end = j + 1;
+                            else value = null;
+                        }
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(value)) imports.Add(value);
+            i = Math.Max(end, i + 1);
+        }
+        return imports;
+    }
+
     /// <summary>解析 CSS 文本为规则列表（支持顶层与 @media/@supports 嵌套块内的规则）。</summary>
     public static List<CssRule> Parse(string css, string file)
     {
@@ -83,9 +170,14 @@ public static class CssPatcher
             if (c == '}') { i++; continue; }             // 容器块闭合
             if (c == '@')
             {
-                // @ 容器（media/supports）递入其块；其余 @ 规则（import/charset/font-face…）整体跳过
-                int brace = css.IndexOf('{', i);
-                if (brace < 0) break;
+                // @ 容器（media/supports）递入其块；其余 @ 规则整体跳过。
+                // 关键：@charset/@import/@layer 这类**没有花括号**的 at-rule 只到 ';' 为止，
+                // 若一律按「下一个 '{' 起算」，就会把紧随其后的第一条规则整块吃掉
+                //（CSS 文件以 @charset 开头是常见写法）。
+                var (atEnd, atIsBrace) = FindAtRuleEnd(css, i);
+                if (atEnd < 0) break;                       // 文件在此结束
+                if (!atIsBrace) { i = atEnd + 1; continue; } // 整条 at-rule 到 ';'
+                int brace = atEnd;
                 string atName = ReadAtName(css, i);
                 int close = FindMatchingBrace(css, brace);
                 if (atName is "media" or "supports")
@@ -182,6 +274,37 @@ public static class CssPatcher
         int i = at + 1;
         while (i < css.Length && (char.IsLetterOrDigit(css[i]) || css[i] == '-')) i++;
         return css.Substring(at + 1, i - at - 1).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// 从 at-rule 起点向后找第一个「不在引号内、不在注释内」的 ';' 或 '{'。
+    /// 返回 (下标, 是否为 '{')；找不到返回 (-1, false)。
+    /// 必须跳过引号/注释，否则 @import url("a;b.css") 里的 ';' 会被误当规则结束。
+    /// </summary>
+    private static (int index, bool isBrace) FindAtRuleEnd(string css, int from)
+    {
+        char quote = '\0';
+        for (int i = from; i < css.Length; i++)
+        {
+            char c = css[i];
+            if (quote != '\0')
+            {
+                if (c == '\\') { i++; continue; }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || c == '\'') { quote = c; continue; }
+            if (c == '/' && i + 1 < css.Length && css[i + 1] == '*')
+            {
+                int end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (end < 0) return (-1, false);
+                i = end + 1;
+                continue;
+            }
+            if (c == ';') return (i, false);
+            if (c == '{') return (i, true);
+        }
+        return (-1, false);
     }
 
     private static void SkipTrivia(string css, ref int i, int stopAt = int.MaxValue)
