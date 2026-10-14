@@ -22,8 +22,16 @@
     <!-- 树合并与节点模型（WPF 类型可见性，UseWPF 已开启） -->
     <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
+    <!-- DOM 树过滤纯逻辑：网页模式「隐藏」勾选框 + 搜索框曾整段失效（只接了 PyQt
+         过滤），必须由测试钉住 -->
+    <Compile Include="..\..\host\QScope.Host\Web\WebTreeFilter.cs" Link="WebTreeFilter.cs" />
     <!-- 浏览器故障日志节流（纯逻辑） -->
     <Compile Include="..\..\host\QScope.Host\Web\BrowserFailureThrottle.cs" Link="BrowserFailureThrottle.cs" />
+    <!-- 浏览器通信桥：元素预览的坐标脚本与解析逻辑。曾因「脚本返回 JSON 字符串」
+         导致预览整条链路静默失效，必须由测试钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Web\WebBridge.cs" Link="WebBridge.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\EntryProbe.cs" Link="EntryProbe.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\TaskTimeout.cs" Link="TaskTimeout.cs" />
   </ItemGroup>
 
 </Project>

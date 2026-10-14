@@ -72,6 +72,64 @@ public static class Program
         if (!ok) failures++;
     }
 
+    // 0) DOM 树过滤回归（纯逻辑：放在浏览器初始化之前，避免被浏览器环境
+    //    问题（残留 WebView2 进程导致收尾挂住）挡住而测不到）
+    Console.WriteLine("---- DOM 树过滤 ----");
+    {
+        QScope.Host.Web.WebNode Mk(string tag, bool visible,
+            params QScope.Host.Web.WebNode[] kids)
+        {
+            var n = new QScope.Host.Web.WebNode { Tag = tag, Visible = visible };
+            foreach (var k in kids) n.Kids.Add(k);
+            return n;
+        }
+        var changed = new List<QScope.Host.Web.WebNode>();
+        // 结构：div(可见) ├─ div(隐藏，Modal/Overlay) └─ button#ok(可见)
+        var webTree = Mk("div", true,
+            Mk("div", false),
+            new QScope.Host.Web.WebNode { Tag = "button", IdAttr = "ok", Visible = true });
+
+        // 默认：隐藏元素收起，可见元素保留
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", false, changed);
+        Check("过滤：默认收起隐藏元素",
+            webTree.Kids[0].UIVisible == Visibility.Collapsed
+            && webTree.Kids[1].UIVisible == Visibility.Visible
+            && webTree.UIVisible == Visibility.Visible,
+            "modal=" + webTree.Kids[0].UIVisible);
+
+        // 勾上「隐藏」：隐藏元素也显示（这个开关以前在网页模式点了没反应）
+        changed.Clear();
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", true, changed);
+        Check("过滤：显示隐藏元素后 Modal 回到可见",
+            webTree.Kids[0].UIVisible == Visibility.Visible,
+            "modal=" + webTree.Kids[0].UIVisible);
+
+        // 关键字：只留命中项及其路径，路径自动展开
+        changed.Clear();
+        webTree.IsExpanded = false;
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "ok", false, changed);
+        Check("过滤：关键字只留命中项并展开路径",
+            webTree.Kids[1].UIVisible == Visibility.Visible
+            && webTree.Kids[0].UIVisible == Visibility.Collapsed
+            && webTree.IsExpanded,
+            "btn=" + webTree.Kids[1].UIVisible + " expanded=" + webTree.IsExpanded);
+
+        // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）
+        changed.Clear();
+        var hiddenMatch = Mk("div", false);
+        hiddenMatch.ClassAttr = "modal";
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { hiddenMatch }, "modal", false, changed);
+        Check("过滤：搜到的隐藏元素默认仍收起",
+            hiddenMatch.UIVisible == Visibility.Collapsed);
+
+        // changed 只收录可见性真正翻转的节点（否则白刷绑定）
+        changed.Clear();
+        var stable = Mk("div", true);
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { stable }, "", false, changed);
+        Check("过滤：可见性未变不触发刷新通知", changed.Count == 0,
+            "changed=" + changed.Count);
+    }
+
     var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
     ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 
@@ -192,6 +250,61 @@ public static class Program
     // 4) 定位 + 拾取开关
     var loc = await cv.ExecuteScriptAsync($"__qscope.locate({JsonEncode(h1Path)}).ok");
     Check("定位（scrollIntoView + 描边）", loc.Contains("true"));
+
+    // 4b) 元素预览的坐标链路（此前从未被覆盖，导致预览整条静默失效）
+    Console.WriteLine("---- 元素预览坐标链路 ----");
+    {
+        var rectScript = QScope.Host.Web.WebBridge.BuildElementRectScript(h1Path);
+        Check("坐标脚本返回对象而非 JSON.stringify 字符串",
+            !rectScript.Contains("JSON.stringify"), rectScript);
+
+        // 纯逻辑：两种返回形态都要能解析，坏输入一律判为不可用
+        var objRect = QScope.Host.Web.WebBridge.TryParseElementRect("{\"x\":1.5,\"y\":2,\"w\":36,\"h\":36}");
+        Check("能解析「对象」形态的坐标",
+            objRect is { } ro && Math.Abs(ro.x - 1.5) < 0.001 && Math.Abs(ro.w - 36) < 0.001,
+            objRect?.ToString() ?? "null");
+
+        // 模拟旧实现（页面返回 JSON.stringify）经 ExecuteScriptAsync 后的产物：被转义的 JSON 文本
+        string escapedRect = JsonEncode("{\"x\":3,\"y\":4,\"w\":10,\"h\":20}");
+        var strRect = QScope.Host.Web.WebBridge.TryParseElementRect(escapedRect);
+        Check("兼容「JSON 字符串」形态的坐标（向后兼容）",
+            strRect is { } rs && Math.Abs(rs.x - 3) < 0.001 && Math.Abs(rs.h - 20) < 0.001,
+            strRect?.ToString() ?? "null");
+
+        Check("null / 非对象 / 非法内容一律判为不可用",
+            QScope.Host.Web.WebBridge.TryParseElementRect("null") == null &&
+            QScope.Host.Web.WebBridge.TryParseElementRect("42") == null &&
+            QScope.Host.Web.WebBridge.TryParseElementRect("") == null &&
+            QScope.Host.Web.WebBridge.TryParseElementRect("not json") == null);
+
+        // 真实浏览器：脚本 + 解析必须真的能拿到坐标（预览能否出图的前提）
+        var realRectJson = await cv.ExecuteScriptAsync(rectScript);
+        var realRect = QScope.Host.Web.WebBridge.TryParseElementRect(realRectJson);
+        Check("真实浏览器下坐标可解析（预览出图的前提）",
+            realRect is { } rr && rr.w > 2 && rr.h > 2, realRectJson);
+
+        // 元素不存在时脚本返回 null，解析必须判为不可用
+        var missingJson = await cv.ExecuteScriptAsync(
+            QScope.Host.Web.WebBridge.BuildElementRectScript("body > div:nth-of-type(999)"));
+        Check("元素不存在时判为不可用",
+            QScope.Host.Web.WebBridge.TryParseElementRect(missingJson) == null, missingJson);
+
+        // 端到端：真的截一张图（用与生产相同的脚本与 CDP 调用形态）
+        if (realRect is { } rr2)
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            string clipJson =
+                "{\"format\":\"png\",\"captureBeyondViewport\":true," +
+                $"\"clip\":{{\"x\":{rr2.x.ToString("0.##", culture)},\"y\":{rr2.y.ToString("0.##", culture)}," +
+                $"\"width\":{Math.Min(rr2.w, 4000).ToString("0.##", culture)}," +
+                $"\"height\":{Math.Min(rr2.h, 4000).ToString("0.##", culture)},\"scale\":1}}}}";
+            string shot = await cv.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", clipJson);
+            string b64 = "";
+            try { using var sd = JsonDocument.Parse(shot); b64 = sd.RootElement.GetProperty("data").GetString() ?? ""; }
+            catch { }
+            Check("元素截图能真正拿到 PNG 数据（预览可用）", b64.Length > 100, $"b64len={b64.Length}");
+        }
+    }
     await cv.ExecuteScriptAsync("__qscope.pick(true)");
     // locate 会触发 showOverlay（惰性挂载）；overlay 属于我们自己的标记元素，枚举应排除
     var pickOn = await cv.ExecuteScriptAsync(
@@ -481,6 +594,7 @@ public static class Program
         envBehavior = "throw: " + ex.Message;
         Check("多窗口场景：同数据目录二次初始化", false, envBehavior);
     }
+
 
     Console.WriteLine();
     Console.WriteLine(failures == 0 ? "WEB_SMOKE PASS" : $"WEB_SMOKE FAIL（{failures} 项失败）");

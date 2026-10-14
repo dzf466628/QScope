@@ -281,6 +281,51 @@ public class WebBridge
     }
 
     /// <summary>
+    /// 取元素文档坐标（含滚动偏移）的脚本。
+    ///
+    /// **必须返回对象，不能返回 JSON.stringify 的字符串。** ExecuteScriptAsync 会把
+    /// 返回值再序列化成 JSON：返回字符串时 C# 拿到的是「被引号包住、内部引号被转义」
+    /// 的 JSON 文本，随后 GetProperty("x") 必然抛异常被 catch 吞掉 → 元素预览永远拿不到图，
+    /// 界面上只剩一句「暂无预览」。这个坑曾让整条预览链路静默失效。
+    /// </summary>
+    internal static string BuildElementRectScript(string cssPath) =>
+        "(function(){var el=document.querySelector(" + JsonEncode(cssPath) + ");" +
+        "if(!el)return null;var r=el.getBoundingClientRect();" +
+        "return {x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height};})()";
+
+    /// <summary>
+    /// 解析坐标脚本的返回值。兼容「返回对象」与「返回 JSON 字符串」两种形态，
+    /// 并对 null / 非对象 / 非法 JSON 一律返回 null（调用方据此放弃截图）。
+    /// </summary>
+    internal static (double x, double y, double w, double h)? TryParseElementRect(string? json)
+    {
+        if (string.IsNullOrEmpty(json) || json == "null") return null;
+
+        // 形态 A：脚本返回了 JSON 字符串 —— ExecuteScriptAsync 会给出带转义的字符串
+        string text = json;
+        try
+        {
+            using (var probe = JsonDocument.Parse(json))
+            {
+                if (probe.RootElement.ValueKind == JsonValueKind.String)
+                    text = probe.RootElement.GetString() ?? "";
+            }
+        }
+        catch { return null; }
+        if (string.IsNullOrEmpty(text) || text == "null") return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            return (root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble(),
+                    root.GetProperty("w").GetDouble(), root.GetProperty("h").GetDouble());
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
     /// 截取指定元素的当前渲染图像（PNG 字节）。元素不存在/过小/浏览器未就绪返回 null。
     /// 坐标用文档坐标（含滚动），CDP captureBeyondViewport 允许截取视口外元素；
     /// CDP 截图基于 CSS 像素，与视口模拟/缩放状态一致。
@@ -292,19 +337,10 @@ public class WebBridge
         try
         {
             // 1) 取元素文档坐标（rect + 滚动偏移）
-            var rectJson = await EvalAsync(
-                "(function(){var el=document.querySelector(" + JsonEncode(cssPath) + ");" +
-                "if(!el)return null;var r=el.getBoundingClientRect();" +
-                "return JSON.stringify({x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height});})()");
-            if (string.IsNullOrEmpty(rectJson) || rectJson == "null") return null;
-            double x, y, w, h;
-            using (var doc = JsonDocument.Parse(rectJson))
-            {
-                x = doc.RootElement.GetProperty("x").GetDouble();
-                y = doc.RootElement.GetProperty("y").GetDouble();
-                w = doc.RootElement.GetProperty("w").GetDouble();
-                h = doc.RootElement.GetProperty("h").GetDouble();
-            }
+            var rectJson = await EvalAsync(BuildElementRectScript(cssPath));
+            var rect = TryParseElementRect(rectJson);
+            if (rect is not { } r) return null;
+            double x = r.x, y = r.y, w = r.w, h = r.h;
             if (w < 2 || h < 2) return null;
 
             // 2) CDP 截图（clip 为文档坐标，scale=1 原始清晰度）

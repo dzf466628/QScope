@@ -878,6 +878,12 @@ public partial class MainWindow : Window
         // 拾取/重抓的可用性必须在这里按模式重新判定——它们原先只在 SetRunning()
         // 里跟随会话状态赋值，导致「跑过 PyQt 会话 → 停止 → 打开网页工程」后
         // 顶部拾取/重抓仍停在禁用态。
+        // ---- 过滤勾选框的按模式显隐 ----
+        // 「内部」只对 PyQt 有意义（Qt 内部窗口）；DOM 没有这个概念，
+        // 网页模式下隐藏该勾选框，别再留一个点了没反应的死控件。
+        ChkInternal.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
+        // 「隐藏」两边都有意义：网页模式过滤 display:none / 0×0 元素（见
+        // HiddenFilter_Changed → WebModeController.ApplyFilter）。
         BtnDiscardAll.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
         SyncModeButtons();
         TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）" : "PyQt 模式";
@@ -2048,13 +2054,24 @@ public partial class MainWindow : Window
     {
         if (_mode == "web")
         {
-            _web.ApplyFilter(TxtSearch.Text);
+            _web.ApplyFilter(TxtSearch.Text, _showHidden);
             return;
         }
         ApplyFilter();
     }
 
-    private void Filter_Changed(object sender, RoutedEventArgs e) => ApplyFilter();
+    private void Filter_Changed(object sender, RoutedEventArgs e)
+    {
+        // 🔍 按钮：网页模式下重新套一次当前搜索词 + 隐藏开关
+        // （以前这里只走 PyQt 过滤，网页模式点了没反应）
+        if (_mode == "web")
+        {
+            _web.ApplyFilter(TxtSearch.Text, _showHidden);
+            return;
+        }
+        ApplyFilter();
+    }
+
     private void InternalFilter_Changed(object sender, RoutedEventArgs e)
     {
         _showInternal = ChkInternal.IsChecked == true;
@@ -2070,7 +2087,12 @@ public partial class MainWindow : Window
     private void HiddenFilter_Changed(object sender, RoutedEventArgs e)
     {
         _showHidden = ChkHidden.IsChecked == true;
-        ApplyFilter();
+        // 网页模式同样有隐藏元素（display:none / 0×0 的 Modal、Overlay），
+        // 这个开关以前只走 PyQt 过滤，网页模式点了没反应。
+        if (_mode == "web")
+            _web.ApplyFilter(TxtSearch.Text, _showHidden);
+        else
+            ApplyFilter();
     }
 
     private void ApplyFilter()

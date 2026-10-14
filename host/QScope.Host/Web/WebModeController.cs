@@ -163,6 +163,7 @@ public class WebModeController
         _selected = null;
         _pendingPickPath = null;
         _lastFilterKw = "";
+        _lastShowHidden = false;
         if (_changes.Count > 0)
             Log?.Invoke($"已丢弃 {_changes.Count} 处未保存改动（切换工程）");
         _changes.Clear();
@@ -309,8 +310,9 @@ public class WebModeController
             }
         }), System.Windows.Threading.DispatcherPriority.Loaded);
 
-        // 合并后维持搜索过滤（用最近一次关键字，避免 SET 防抖刷新把搜索状态冲掉）
-        ApplyFilter(_lastFilterKw);
+        // 合并后维持搜索过滤（用最近一次关键字与隐藏开关，
+        // 避免 SET 防抖刷新把搜索状态/隐藏过滤冲掉）
+        ApplyFilter(_lastFilterKw, _lastShowHidden);
 
         // 导航/重载后页面脚本已重新初始化（拾取被重置为关闭），
         // 若开关仍处于选中态，重新下发保持状态一致
@@ -457,35 +459,25 @@ public class WebModeController
     // ---------------- 过滤（关键字由主窗口搜索框传入） ----------------
 
     private string _lastFilterKw = "";   // 记住当前过滤词：树刷新（SET 防抖）时保持搜索状态
+    private bool _lastShowHidden;        // 记住「显示隐藏元素」：同上，刷新后不能丢
 
-    public void ApplyFilter(string keyword)
+    /// <summary>
+    /// 过滤 DOM 树：关键字匹配 + 是否显示隐藏元素。
+    ///
+    /// 隐藏元素（display:none / visibility:hidden / 0×0，probe.js 会算成 Visible=false）
+    /// 在真实页面里往往成片存在（各种 Modal / Overlay），默认不显示才看得清结构 ——
+    /// 这一点必须由这里实现：主窗口的 隐藏/内部 勾选框以前只走 PyQt 的过滤逻辑，
+    /// 在网页模式下是「点了没反应」的死控件。
+    /// </summary>
+    public void ApplyFilter(string keyword, bool showHidden = false)
     {
         _lastFilterKw = keyword?.Trim() ?? "";
-        string kw = _lastFilterKw;
+        _lastShowHidden = showHidden;
         // UIVisible 是普通属性，WPF 绑定不会自动感知变化；可见性翻转过的节点
         // 必须手动触发绑定刷新，否则输入搜索词后树不更新（要等下一次树刷新）
+        // （判定本身见 WebTreeFilter，WebSmoke 直接链接它做回归）
         var changed = new List<WebNode>();
-        bool Eval(WebNode n)
-        {
-            bool kidVisible = false;
-            foreach (var k in n.Kids)
-                if (Eval(k)) kidVisible = true;
-            bool self = kw.Length == 0
-                || n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || n.IdAttr.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || n.ClassAttr.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || n.Text.Contains(kw, StringComparison.OrdinalIgnoreCase);
-            bool visible = self || kidVisible;
-            var newVis = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (n.UIVisible != newVis)
-            {
-                n.UIVisible = newVis;
-                changed.Add(n);
-            }
-            if (kidVisible && kw.Length > 0) n.IsExpanded = true;
-            return visible;
-        }
-        foreach (var r in _rootList) Eval(r);
+        WebTreeFilter.Apply(_rootList, _lastFilterKw, showHidden, changed);
         foreach (var n in changed) n.RaiseChanged();
     }
 
