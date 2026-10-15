@@ -779,37 +779,53 @@ public class WebModeController
     }
 
     /// <summary>
+    /// 深色字体下拉项样式。抽出来是为了让 InitFontEditor 也能复用同一套视觉，
+    /// 避免两处各写一份、以后改漂。
+    /// </summary>
+    private static Style MakeFontItemStyle()
+    {
+        var itemStyle = new Style(typeof(ComboBoxItem));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x24))));
+        itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6, 3, 6, 3)));
+        itemStyle.Setters.Add(new Setter(Control.MinHeightProperty, 18d));
+        var hl = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
+        hl.Setters.Add(new Setter(Control.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(0x33, 0x38, 0x44))));
+        itemStyle.Triggers.Add(hl);
+        return itemStyle;
+    }
+
+    /// <summary>
     /// 字体选择器（类 PS）：可编辑下拉 + 输入即时过滤 + 选中/输入即提交。
     /// 列表取系统字体族；也允许输入本机未安装的字体名（页面可能内嵌该字体，
     /// CSS 合法）——提交的是原文，与旧的文本框编辑器语义一致。
+    ///
+    /// 宽度自适应面板剩余空间（不再写死 200）：属性面板被拖窄/拉宽时输入框跟着
+    /// 伸缩，长字体名不会露出一截；同时 MaxWidth 兜住超宽面板。
     /// </summary>
     private FrameworkElement MakeFontBox(WebNode n, string value)
     {
         var cb = new ComboBox
         {
             IsEditable = true,
-            Width = 200,
-            MaxDropDownHeight = 320,   // 约 18 项，超出滚动（PS 的长列表体验）
-            IsTextSearchEnabled = false,   // 自行过滤，不用内置前缀匹配
-            Padding = new Thickness(4, 2, 4, 2),
+            MinWidth = 120,               // 极窄面板下也留得下完整短字体名
+            MaxWidth = 260,               // 超宽面板下别把整行拉散
+            MaxDropDownHeight = 320,      // 约 18 项，超出滚动（PS 的长列表体验）
+            IsTextSearchEnabled = false,  // 自行过滤，不用内置前缀匹配
+            Padding = new Thickness(5, 3, 5, 3),   // 与其它编辑器一致的松紧度
             Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
             Foreground = WhiteBrush,
             BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
             ToolTip = "选择或输入字体（输入可过滤列表）",
+            // 下拉打开时给足纵向空间：系统默认项高略挤，18px 更接近 PS 的呼吸感
+            ItemContainerStyle = MakeFontItemStyle(),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,  // 不把整行撑满（颜色/数值行也都是收缩宽度）
+            VerticalAlignment = VerticalAlignment.Center,
+            Height = 22,                       // 与 TextBox 行高一致，视觉齐平
         };
-
-        // 深色下拉项（默认模板是系统亮色，在深色面板里很突兀）
-        var itemStyle = new Style(typeof(ComboBoxItem));
-        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x24))));
-        itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
-        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 2, 4, 2)));
-        var hl = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
-        hl.Setters.Add(new Setter(Control.BackgroundProperty,
-            new SolidColorBrush(Color.FromRgb(0x33, 0x38, 0x44))));
-        itemStyle.Triggers.Add(hl);
-        cb.ItemContainerStyle = itemStyle;
 
         var all = FontCatalog.SystemFamilies();
         cb.ItemsSource = all;
@@ -846,6 +862,10 @@ public class WebModeController
             if (cb.Template.FindName("PART_EditableTextBox", cb) is TextBox inner)
             {
                 inner.Tag = (Action)CommitText;
+                // 让内嵌输入框跟 ComboBox 的字号/内边距一致（默认模板略大、文字会被挤紧）
+                inner.Padding = new Thickness(2, 1, 2, 1);
+                inner.VerticalContentAlignment = VerticalAlignment.Center;
+                inner.MinHeight = 18;
                 inner.TextChanged += (_, _) =>
                 {
                     if (syncing || _rendering) return;
