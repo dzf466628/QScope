@@ -324,6 +324,9 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ## 六、后续可加（当前未做）
 
+> 长期待办统一维护在 **[docs/optimization-backlog.md](docs/optimization-backlog.md)**（编号制，
+> 只增不改，含动机 / 方案 / 验收 / 待定问题）。下面这份是历史遗留的简述，新增条目请写进清单。
+
 - 右键菜单 / Tooltip 弹出瞬间的快照保留。
 - 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
