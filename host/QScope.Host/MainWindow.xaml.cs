@@ -2553,7 +2553,7 @@ public partial class MainWindow : Window
                     _qssOrig = box.Text;
                 }
             });
-            _editorKeys[box] = "styleSheet";   // 面板重建后恢复焦点/光标
+            _editorKeys[box] = QScope.Host.Web.EditorKeys.Of("styleSheet");   // 面板重建后恢复焦点/光标
             AddRow(qss, "", box);
         }
 
@@ -2647,7 +2647,7 @@ public partial class MainWindow : Window
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
-        _editorKeys[tb] = prop;
+        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop);
         return tb;
     }
 
@@ -2675,7 +2675,8 @@ public partial class MainWindow : Window
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
-        _editorKeys[tb] = prop;
+        // 富文本多个片段共用同一批属性名：键必须带片段索引，否则重建后焦点会跳到第一个片段
+        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop, segmentIndex);
         return tb;
     }
 
@@ -2845,7 +2846,7 @@ public partial class MainWindow : Window
             initialHtml = tb.Text ?? "";
         }
         _propertyCommitters.Add(CommitRichText);
-        _editorKeys[tb] = "richText";   // 面板重建后恢复焦点/光标（内容由失焦时落地）
+        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of("richText");   // 面板重建后恢复焦点/光标（内容由失焦时落地）
         // 失焦自动应用
         tb.LostFocus += (_, _) => CommitRichText();
 
@@ -3009,7 +3010,7 @@ public partial class MainWindow : Window
         };
         tb.LostFocus += (_, _) => Commit();
         tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
-        _editorKeys[tb] = prop;
+        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop);
 
         void Step(double delta)
         {

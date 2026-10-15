@@ -42,6 +42,19 @@ internal static class FontCatalog
 }
 
 /// <summary>
+/// 属性编辑器「焦点归属键」的构造规则（网页与 PyQt 两侧共用）。
+///
+/// 属性面板每次编辑提交后会整块重建，重建后要靠这把键把焦点/光标迁回原处。
+/// 富文本片段用同一批属性名（字号/字体/颜色）编辑多个片段，只用 prop 做键会撞车：
+/// 重建后焦点会跳到第一个片段去（曾真实发生）。带 segmentIndex 时键才唯一。
+/// </summary>
+internal static class EditorKeys
+{
+    public static string Of(string prop, int? segmentIndex = null)
+        => segmentIndex is { } i ? $"seg{i}:{prop}" : prop;
+}
+
+/// <summary>
 /// 数值微调步进语义（网页侧 MakeNum 与 PyQt 侧 MakeNumericEditor 共用一份）。
 /// </summary>
 internal static class NumericStep

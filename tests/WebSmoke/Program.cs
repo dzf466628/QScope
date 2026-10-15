@@ -287,6 +287,17 @@ public static class Program
         });
         Check("树合并：增量刷新不会把用户折叠的顶层分支又弹开",
             mergeRoots.Count == 1 && !mergeRoots[0].IsExpanded);
+
+        // ---- 焦点归属键：富文本多片段同属性不能撞车 ----
+        Check("焦点键：无片段索引时就是属性名",
+            QScope.Host.Web.EditorKeys.Of("fontSize") == "fontSize");
+        Check("焦点钥匙：不同片段的同属性键不碰撞",
+            QScope.Host.Web.EditorKeys.Of("fontSize", 0) != QScope.Host.Web.EditorKeys.Of("fontSize", 1)
+            && QScope.Host.Web.EditorKeys.Of("color", 2) != QScope.Host.Web.EditorKeys.Of("color", 3));
+        Check("焦点钥匙：显式 null 与省略参数等价",
+            QScope.Host.Web.EditorKeys.Of("text", null) == QScope.Host.Web.EditorKeys.Of("text"));
+        Check("焦点钥匙：带索引时仍含属性名（便于日志排查）",
+            QScope.Host.Web.EditorKeys.Of("fontSize", 1).Contains("fontSize"));
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",

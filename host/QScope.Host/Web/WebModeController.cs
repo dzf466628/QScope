@@ -97,7 +97,9 @@ public class WebModeController
         _treeRefreshTimer.Tick += async (_, _) =>
         {
             _treeRefreshTimer.Stop();
-            await PullTreeAsync("set");
+            // async void：异常若逃逸会变成调度器级未处理异常（弹全局错误框/崩宿主）
+            try { await PullTreeAsync("set"); }
+            catch (Exception ex) { Log?.Invoke("树刷新失败：" + ex.Message); }
         };
 
         // 修改过程采用 trailing debounce：每个 SET 都重置 250ms，停手后只补一张最终预览。
@@ -106,7 +108,8 @@ public class WebModeController
             _previewRetryTimer.Stop();
             if (!_previewPending) return;
             _previewPending = false;
-            await RefreshElementPreviewAsync();
+            try { await RefreshElementPreviewAsync(); }
+            catch (Exception ex) { Log?.Invoke("元素预览刷新失败：" + ex.Message); }
         };
 
         _bridge.OnLog += msg => _owner.Dispatcher.Invoke(() => Log?.Invoke(msg));
@@ -699,7 +702,7 @@ public class WebModeController
         }
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         tb.Tag = DebouncedCommit.Bind(tb, () => !_rendering, Commit);
-        _editorKeys[tb] = prop;   // 面板重建后按属性键恢复焦点/光标
+        _editorKeys[tb] = EditorKeys.Of(prop);   // 面板重建后按属性键恢复焦点/光标
         return tb;
     }
 
@@ -804,7 +807,7 @@ public class WebModeController
         // 回车立即提交；失焦时非法值还原并提示。见 DebouncedCommit
         tb.Tag = DebouncedCommit.Bind(
             tb, () => !_rendering && NumericStep.IsNumber(tb.Text), Commit);
-        _editorKeys[tb] = prop;   // 面板重建后按属性键恢复焦点/光标
+        _editorKeys[tb] = EditorKeys.Of(prop);   // 面板重建后按属性键恢复焦点/光标
         // 面板重建（卸载）时把待发微调值落地，并停表（旧编辑器不再补刀）
         tb.Unloaded += (_, _) => SendPending();
         return grid;
@@ -926,7 +929,7 @@ public class WebModeController
             inner.Padding = new Thickness(2, 1, 2, 1);
             inner.VerticalContentAlignment = VerticalAlignment.Center;
             inner.MinHeight = 18;
-            _editorKeys[inner] = "font-family";   // 面板重建后据此恢复焦点/光标
+            _editorKeys[inner] = EditorKeys.Of("font-family");   // 面板重建后据此恢复焦点/光标
             inner.TextChanged += (_, _) =>
             {
                 if (syncing || _rendering) return;
