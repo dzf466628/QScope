@@ -254,6 +254,44 @@ public static class Program
             sysFonts.Count > 0 &&
             sysFonts.SequenceEqual(sysFonts.OrderBy(x => x, System.StringComparer.OrdinalIgnoreCase)),
             $"count={sysFonts.Count}");
+        Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
+            !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
+        Check("字体选择：用户明确选中新字体才提交",
+            QScope.Host.Web.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Arial"));
+        Check("字体选择：失焦不重复提交刚应用的字体",
+            !QScope.Host.Web.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Segoe UI"));
+
+        // ---- 元素截图：视口内从 surface 截可见交集；只对完全越界节点启用 beyond ----
+        var inView = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
+            new QScope.Host.Web.ElementCapturePolicy.Rect(110, 220, 100, 80),
+            scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
+        Check("截图计划：视口内 clip 转成视口坐标、不抓越界",
+            inView.FromSurface && !inView.CaptureBeyondViewport
+            && inView.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(10, 20, 100, 80),
+            inView.ToString());
+
+        var partial = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
+            new QScope.Host.Web.ElementCapturePolicy.Rect(90, 190, 100, 100),
+            scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
+        Check("截图计划：部分出视口只截可见交集",
+            partial.FromSurface && !partial.CaptureBeyondViewport
+            && partial.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(0, 0, 90, 90),
+            partial.ToString());
+
+        var offscreen = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
+            new QScope.Host.Web.ElementCapturePolicy.Rect(800, 900, 50, 40),
+            scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
+        Check("截图计划：完全在视口外才启用 captureBeyondViewport",
+            offscreen.CaptureBeyondViewport
+            && offscreen.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(800, 900, 50, 40),
+            offscreen.ToString());
+
+        var unknownViewport = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
+            new QScope.Host.Web.ElementCapturePolicy.Rect(20, 30, 50, 40),
+            scrollX: 0, scrollY: 0, viewW: 0, viewH: 0);
+        Check("截图计划：视口尚未知时保留越界兼容路径",
+            unknownViewport.CaptureBeyondViewport,
+            unknownViewport.ToString());
     }
 
 
@@ -404,32 +442,48 @@ public static class Program
             QScope.Host.Web.WebBridge.TryParseElementRect("") == null &&
             QScope.Host.Web.WebBridge.TryParseElementRect("not json") == null);
 
-        // 真实浏览器：脚本 + 解析必须真的能拿到坐标（预览能否出图的前提）
+        // 真实浏览器：脚本 + 扩展坐标必须拿到元素 rect 与视口状态
         var realRectJson = await cv.ExecuteScriptAsync(rectScript);
-        var realRect = QScope.Host.Web.WebBridge.TryParseElementRect(realRectJson);
-        Check("真实浏览器下坐标可解析（预览出图的前提）",
-            realRect is { } rr && rr.w > 2 && rr.h > 2, realRectJson);
+        var realRect = QScope.Host.Web.WebBridge.TryParseElementRectEx(realRectJson);
+        Check("真实浏览器下元素坐标/视口可解析（预览出图前提）",
+            realRect is { } rr && rr.W > 2 && rr.H > 2 && rr.ViewW > 0 && rr.ViewH > 0,
+            realRectJson);
 
         // 元素不存在时脚本返回 null，解析必须判为不可用
         var missingJson = await cv.ExecuteScriptAsync(
             QScope.Host.Web.WebBridge.BuildElementRectScript("body > div:nth-of-type(999)"));
         Check("元素不存在时判为不可用",
-            QScope.Host.Web.WebBridge.TryParseElementRect(missingJson) == null, missingJson);
+            QScope.Host.Web.WebBridge.TryParseElementRectEx(missingJson) == null, missingJson);
 
-        // 端到端：真的截一张图（用与生产相同的脚本与 CDP 调用形态）
+        // 端到端：调用与生产完全相同的截图参数生成器并真的截 PNG。
+        // 截图前后 DOM 数量/视口/滚动位置必须不变（截图只能读页面，不能改变整页预览状态）。
         if (realRect is { } rr2)
         {
-            var culture = System.Globalization.CultureInfo.InvariantCulture;
-            string clipJson =
-                "{\"format\":\"png\",\"captureBeyondViewport\":true," +
-                $"\"clip\":{{\"x\":{rr2.x.ToString("0.##", culture)},\"y\":{rr2.y.ToString("0.##", culture)}," +
-                $"\"width\":{Math.Min(rr2.w, 4000).ToString("0.##", culture)}," +
-                $"\"height\":{Math.Min(rr2.h, 4000).ToString("0.##", culture)},\"scale\":1}}}}";
-            string shot = await cv.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", clipJson);
+            var beforeJson = await cv.ExecuteScriptAsync(
+                "({w:innerWidth,h:innerHeight,sx:scrollX,sy:scrollY,n:document.querySelectorAll('*').length})");
+            string shot = await cv.CallDevToolsProtocolMethodAsync(
+                "Page.captureScreenshot", QScope.Host.Web.WebBridge.BuildElementScreenshotParams(rr2));
             string b64 = "";
             try { using var sd = JsonDocument.Parse(shot); b64 = sd.RootElement.GetProperty("data").GetString() ?? ""; }
             catch { }
             Check("元素截图能真正拿到 PNG 数据（预览可用）", b64.Length > 100, $"b64len={b64.Length}");
+            var afterJson = await cv.ExecuteScriptAsync(
+                "({w:innerWidth,h:innerHeight,sx:scrollX,sy:scrollY,n:document.querySelectorAll('*').length})");
+            bool unchanged = false;
+            try
+            {
+                using var beforeDoc = JsonDocument.Parse(beforeJson);
+                using var afterDoc = JsonDocument.Parse(afterJson);
+                var b = beforeDoc.RootElement; var a = afterDoc.RootElement;
+                unchanged = b.GetProperty("w").GetInt32() == a.GetProperty("w").GetInt32()
+                    && b.GetProperty("h").GetInt32() == a.GetProperty("h").GetInt32()
+                    && b.GetProperty("sx").GetDouble() == a.GetProperty("sx").GetDouble()
+                    && b.GetProperty("sy").GetDouble() == a.GetProperty("sy").GetDouble()
+                    && b.GetProperty("n").GetInt32() == a.GetProperty("n").GetInt32();
+            }
+            catch { }
+            Check("元素截图不改动整页 DOM / 视口 / 滚动状态", unchanged,
+                $"before={beforeJson} after={afterJson}");
         }
     }
     await cv.ExecuteScriptAsync("__qscope.pick(true)");

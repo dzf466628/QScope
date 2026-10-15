@@ -41,6 +41,14 @@ public class WebModeController
         Interval = TimeSpan.FromMilliseconds(250),
     };
 
+    // 元素预览截图使用 trailing debounce：连续输入/长按微调时不断后移，
+    // 停手 250ms 后只截一次最终状态，避免每个 SET 都发 CDP 截图造成卡顿/闪烁。
+    private readonly System.Windows.Threading.DispatcherTimer _previewRetryTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(250),
+    };
+    private bool _previewPending;
+
     // ---------------- 对主窗口的事件接口 ----------------
 
     /// <summary>日志消息（主窗口写入日志区/状态栏）。</summary>
@@ -83,6 +91,15 @@ public class WebModeController
         {
             _treeRefreshTimer.Stop();
             await PullTreeAsync("set");
+        };
+
+        // 修改过程采用 trailing debounce：每个 SET 都重置 250ms，停手后只补一张最终预览。
+        _previewRetryTimer.Tick += async (_, _) =>
+        {
+            _previewRetryTimer.Stop();
+            if (!_previewPending) return;
+            _previewPending = false;
+            await RefreshElementPreviewAsync();
         };
 
         _bridge.OnLog += msg => _owner.Dispatcher.Invoke(() => Log?.Invoke(msg));
@@ -130,6 +147,8 @@ public class WebModeController
     public void Shutdown()
     {
         _treeRefreshTimer.Stop();
+        _previewRetryTimer.Stop();
+        _previewPending = false;
         try { _browser.Dispose(); } catch { /* 忽略释放异常 */ }
     }
 
@@ -156,6 +175,8 @@ public class WebModeController
     public void Detach()
     {
         _treeRefreshTimer.Stop();
+        _previewRetryTimer.Stop();
+        _previewPending = false;
         _bridge.ClosePage();
         _workdir = null;
         _pickWanted = false;
@@ -334,6 +355,8 @@ public class WebModeController
 
     public async void SelectNode(WebNode node)
     {
+        _previewRetryTimer.Stop();
+        _previewPending = false;  // 手动切换元素后立即截新选中项，不保留旧编辑的待办
         _selected = node;
         try
         {
@@ -378,6 +401,15 @@ public class WebModeController
         var sel = _selected;
         if (sel == null) return;
         await CaptureAndPublishPreviewAsync(sel.Path);
+    }
+
+    /// <summary>编辑时后移预览任务：停手后只截一次，避免连续修改造成预览闪烁。</summary>
+    private void ScheduleElementPreviewRefresh()
+    {
+        if (_selected == null) return;
+        _previewPending = true;
+        _previewRetryTimer.Stop();
+        _previewRetryTimer.Start();
     }
 
     private void SelectFromPick(string path)
@@ -786,19 +818,26 @@ public class WebModeController
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
         var identityPath = n.IdentityPath.ToList();
         bool syncing = false;   // 选中回写 Text 时不要再触发过滤/重复提交
+        bool filtering = false; // 替换候选列表会触发 SelectionChanged；不能把第一个匹配项误应用到页面
+        string lastApplied = value ?? "";
 
-        void CommitText() =>
-            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, "font-family", cb.Text ?? "");
+        void CommitFont(string font)
+        {
+            font = font.Trim();
+            if (font.Length == 0 || string.Equals(font, lastApplied, StringComparison.OrdinalIgnoreCase)) return;
+            lastApplied = font;
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, "font-family", font);
+        }
+
+        void CommitText() => CommitFont(cb.Text ?? "");
 
         cb.SelectionChanged += (_, _) =>
         {
-            if (_rendering) return;
-            if (cb.SelectedItem is string f)
-            {
-                syncing = true;
-                try { cb.Text = f; } finally { syncing = false; }
-                _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, "font-family", f);
-            }
+            if (_rendering || cb.SelectedItem is not string f
+                || !FontCatalog.ShouldCommitSelection(filtering, f, lastApplied)) return;
+            syncing = true;
+            try { cb.Text = f; } finally { syncing = false; }
+            CommitFont(f);
         };
 
         cb.Loaded += (_, _) =>
@@ -810,7 +849,10 @@ public class WebModeController
                 inner.TextChanged += (_, _) =>
                 {
                     if (syncing || _rendering) return;
-                    cb.ItemsSource = FontCatalog.Filter(all, inner.Text);
+                    var filtered = FontCatalog.Filter(all, inner.Text);
+                    filtering = true;
+                    try { cb.ItemsSource = filtered; }
+                    finally { filtering = false; }
                     cb.IsDropDownOpen = true;   // 边打边出候选（PS 体验）
                 };
                 inner.KeyDown += (_, e) =>
@@ -903,7 +945,7 @@ public class WebModeController
         });
         ChangesChanged?.Invoke();
         ScheduleTreeRefresh();
-        _ = RefreshElementPreviewAsync();   // 改动生效后同步刷新元素预览图
+        ScheduleElementPreviewRefresh();   // 连续编辑合并后再截当前元素预览
     }
 
     // ---------------- 保存到源码（由 MainWindow「保存修改」路由） ----------------

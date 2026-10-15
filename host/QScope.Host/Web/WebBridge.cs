@@ -281,7 +281,8 @@ public class WebBridge
     }
 
     /// <summary>
-    /// 取元素文档坐标（含滚动偏移）的脚本。
+    /// 取元素文档坐标（含滚动偏移）的脚本，同时带回滚动量与视口尺寸
+    /// （截取计划需要它们判断元素是否在视口内，见 ElementCapturePolicy）。
     ///
     /// **必须返回对象，不能返回 JSON.stringify 的字符串。** ExecuteScriptAsync 会把
     /// 返回值再序列化成 JSON：返回字符串时 C# 拿到的是「被引号包住、内部引号被转义」
@@ -291,13 +292,19 @@ public class WebBridge
     internal static string BuildElementRectScript(string cssPath) =>
         "(function(){var el=document.querySelector(" + JsonEncode(cssPath) + ");" +
         "if(!el)return null;var r=el.getBoundingClientRect();" +
-        "return {x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height};})()";
+        "return {x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height," +
+        "sx:window.scrollX,sy:window.scrollY,vw:window.innerWidth,vh:window.innerHeight};})()";
+
+    /// <summary>元素矩形（文档坐标）+ 页面滚动量 + 视口尺寸。</summary>
+    internal readonly record struct ElementRect(double X, double Y, double W, double H,
+        double ScrollX, double ScrollY, double ViewW, double ViewH);
 
     /// <summary>
     /// 解析坐标脚本的返回值。兼容「返回对象」与「返回 JSON 字符串」两种形态，
     /// 并对 null / 非对象 / 非法 JSON 一律返回 null（调用方据此放弃截图）。
+    /// 缺失 sx/sy/vw/vh（旧形态）时按「视口未知」处理，走 captureBeyondViewport 老路。
     /// </summary>
-    internal static (double x, double y, double w, double h)? TryParseElementRect(string? json)
+    internal static ElementRect? TryParseElementRectEx(string? json)
     {
         if (string.IsNullOrEmpty(json) || json == "null") return null;
 
@@ -319,16 +326,59 @@ public class WebBridge
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
-            return (root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble(),
-                    root.GetProperty("w").GetDouble(), root.GetProperty("h").GetDouble());
+            if (!root.TryGetProperty("x", out var jx) || !root.TryGetProperty("y", out var jy)
+                || !root.TryGetProperty("w", out var jw) || !root.TryGetProperty("h", out var jh))
+                return null;
+            double sx = root.TryGetProperty("sx", out var jsx) ? jsx.GetDouble() : 0;
+            double sy = root.TryGetProperty("sy", out var jsy) ? jsy.GetDouble() : 0;
+            double vw = root.TryGetProperty("vw", out var jvw) ? jvw.GetDouble() : 0;
+            double vh = root.TryGetProperty("vh", out var jvh) ? jvh.GetDouble() : 0;
+            return new ElementRect(jx.GetDouble(), jy.GetDouble(), jw.GetDouble(), jh.GetDouble(),
+                sx, sy, vw, vh);
         }
         catch { return null; }
     }
 
     /// <summary>
+    /// 向后兼容旧测试与调用方：只读取元素矩形四元组。
+    /// </summary>
+    internal static (double x, double y, double w, double h)? TryParseElementRect(string? json)
+    {
+        var r = TryParseElementRectEx(json);
+        return r is { } x ? (x.X, x.Y, x.W, x.H) : null;
+    }
+
+    /// <summary>按可见交集/越界回退策略生成 CDP 截图参数（独立出来以便回归测试）。</summary>
+    internal static string BuildElementScreenshotParams(ElementRect r)
+    {
+        var plan = ElementCapturePolicy.BuildPlan(
+            new ElementCapturePolicy.Rect(r.X, r.Y, r.W, r.H),
+            r.ScrollX, r.ScrollY, r.ViewW, r.ViewH);
+        var clip = plan.Clip;
+        return JsonSerializer.Serialize(new
+        {
+            format = "png",
+            fromSurface = plan.FromSurface,
+            captureBeyondViewport = plan.CaptureBeyondViewport,
+            clip = new
+            {
+                x = clip.X,
+                y = clip.Y,
+                width = Math.Min(clip.W, 4000),
+                height = Math.Min(clip.H, 4000),
+                scale = 1,
+            },
+        });
+    }
+
+    /// <summary>
     /// 截取指定元素的当前渲染图像（PNG 字节）。元素不存在/过小/浏览器未就绪返回 null。
-    /// 坐标用文档坐标（含滚动），CDP captureBeyondViewport 允许截取视口外元素；
-    /// CDP 截图基于 CSS 像素，与视口模拟/缩放状态一致。
+    ///
+    /// 截取计划见 <see cref="ElementCapturePolicy"/>：元素在视口内（或部分在）时从
+    /// **当前合成表面**截（fromSurface=true，不触发 Chromium 重光栅化，页面不闪、
+    /// 可见表面也不会被截图顶掉——那条 captureBeyondViewport 老路在叠加了视口模拟
+    /// (Emulation.setDeviceMetricsOverride) 时会让浏览器「只剩截到的元素」）；
+    /// 元素完全在视口外时才退回老路，否则什么都截不到。
     /// </summary>
     public async Task<byte[]?> CaptureElementAsync(string cssPath)
     {
@@ -336,20 +386,14 @@ public class WebBridge
         if (cv == null) return null;
         try
         {
-            // 1) 取元素文档坐标（rect + 滚动偏移）
+            // 1) 取元素矩形（文档坐标）+ 滚动量 + 视口尺寸
             var rectJson = await EvalAsync(BuildElementRectScript(cssPath));
-            var rect = TryParseElementRect(rectJson);
+            var rect = TryParseElementRectEx(rectJson);
             if (rect is not { } r) return null;
-            double x = r.x, y = r.y, w = r.w, h = r.h;
-            if (w < 2 || h < 2) return null;
+            if (r.W < 2 || r.H < 2) return null;
 
-            // 2) CDP 截图（clip 为文档坐标，scale=1 原始清晰度）
-            var culture = System.Globalization.CultureInfo.InvariantCulture;
-            string clipJson =
-                "{\"format\":\"png\",\"captureBeyondViewport\":true," +
-                $"\"clip\":{{\"x\":{x.ToString("0.##", culture)},\"y\":{y.ToString("0.##", culture)}," +
-                $"\"width\":{Math.Min(w, 4000).ToString("0.##", culture)}," +
-                $"\"height\":{Math.Min(h, 4000).ToString("0.##", culture)},\"scale\":1}}}}";
+            // 2) 根据可见交集选取当前合成表面；完全在视口外时才退回越界捕获
+            string clipJson = BuildElementScreenshotParams(r);
             string result = await cv.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", clipJson);
             using var rdoc = JsonDocument.Parse(result);
             string b64 = rdoc.RootElement.GetProperty("data").GetString() ?? "";

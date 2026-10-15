@@ -30,6 +30,15 @@ internal static class FontCatalog
         if (string.IsNullOrWhiteSpace(text)) return all;
         return all.Where(f => f.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
     }
+
+    /// <summary>
+    /// Whether a ComboBox.SelectionChanged event represents an explicit new choice.
+    /// Filtering the ItemsSource itself can raise SelectionChanged; that event must not
+    /// apply the first visible candidate to the page while the user is still typing.
+    /// </summary>
+    public static bool ShouldCommitSelection(bool filtering, string? selected, string? lastApplied)
+        => !filtering && !string.IsNullOrWhiteSpace(selected)
+           && !string.Equals(selected.Trim(), lastApplied?.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
