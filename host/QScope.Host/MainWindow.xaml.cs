@@ -30,6 +30,12 @@ public partial class MainWindow : Window
     private string? _agentDir;
     private UiNode? _selected;
     private readonly List<Action> _propertyCommitters = new();
+
+    // 属性面板上每个输入框 → 它的属性键（"text"/"fontSize"/"marginTop"…）。
+    // 面板在每次编辑提交后整体重建（树刷新 → PropsDirty → RenderProps），不记住
+    // 焦点归属就会摧毁用户正在用的输入框：输入中途一停顿，回来就「打不进去」。
+    // 与网页侧 WebModeController._editorKeys 同一套办法。
+    private readonly Dictionary<TextBox, string> _editorKeys = new();
     private bool _syncingFromProbe;
     private bool _rendering;
     private bool _starting;   // 启动流程在途（跨 await 的重复点击保护）
@@ -159,7 +165,7 @@ public partial class MainWindow : Window
         });
         _web.StatsText += s => Dispatcher.Invoke(() => TxtStats.Text = s);
         _web.PageReady += () => Dispatcher.Invoke(ApplyViewport); // 导航完成重算视口缩放
-        _web.ElementPreview += (bytes, path) => Dispatcher.Invoke(() =>
+        _web.ElementPreview += (bytes, path, partial) => Dispatcher.Invoke(() =>
         {
             // 与 PyQt 模式对称的「元素预览」：显示选中元素的当前渲染截图。
             // 注意 bytes 为 null 表示这次没截到图（元素太小/隐藏/浏览器未就绪）——
@@ -184,7 +190,7 @@ public partial class MainWindow : Window
                 bmp.EndInit();
                 bmp.Freeze();
                 PreviewImage.Source = bmp;
-                PreviewLabel.Text = "元素预览 · " + path;
+                PreviewLabel.Text = "元素预览 · " + path + (partial ? "（部分可见）" : "");
                 PreviewBorder.Visibility = Visibility.Visible;
             }
             catch
@@ -519,6 +525,7 @@ public partial class MainWindow : Window
         _selected = null;
         _pendingPickId = null;
         PropsPanel.Children.Clear();
+        _editorKeys.Clear();   // 面板清空后旧的输入框引用不再有效
         PropsPanel.Children.Add(new TextBlock
         {
             Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
@@ -547,6 +554,7 @@ public partial class MainWindow : Window
             ui.WindowWidth = Width;
             ui.WindowHeight = Height;
             ui.ShowInternal = _showInternal;
+            ui.ShowHidden = _showHidden;
             ui.FilterKeyword = TxtSearch.Text;
             ui.TreeExpanded = _expansion.SnapshotIds.ToList();
             ui.TreeExpandedKeys = _expansion.SnapshotKeys.ToList();
@@ -612,6 +620,9 @@ public partial class MainWindow : Window
         // ---- 还原该工程自己的界面状态 ----
         _showInternal = rec.Ui.ShowInternal;
         ChkInternal.IsChecked = _showInternal;
+        // 「隐藏」也是每工程自己的状态：和 ShowInternal 对称，别只恢复一个
+        _showHidden = rec.Ui.ShowHidden;
+        ChkHidden.IsChecked = _showHidden;
         TxtSearch.Text = rec.Ui.FilterKeyword ?? "";
         _expansion.Load(rec.Ui.TreeExpanded, rec.Ui.TreeExpandedKeys);
         _pythonExe = rec.Kind == "pyqt"
@@ -909,6 +920,7 @@ public partial class MainWindow : Window
             if (_selected == null)
             {
                 PropsPanel.Children.Clear();
+        _editorKeys.Clear();   // 面板清空后旧的输入框引用不再有效
                 PropsPanel.Children.Add(new TextBlock
                 {
                     Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
@@ -1317,6 +1329,7 @@ public partial class MainWindow : Window
         _pendingPickId = null;
         _syncingFromProbe = false;
         PropsPanel.Children.Clear();
+        _editorKeys.Clear();   // 面板清空后旧的输入框引用不再有效
         PropsPanel.Children.Add(new TextBlock
         {
             Text = "未选中控件", Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
@@ -2075,13 +2088,10 @@ public partial class MainWindow : Window
     private void InternalFilter_Changed(object sender, RoutedEventArgs e)
     {
         _showInternal = ChkInternal.IsChecked == true;
-        // 「显示内部控件」现在是每个工程自己的状态，写进当前工程的记录
-        // （以前是全局一份，切工程会互相干扰）
-        if (_current != null)
-        {
-            _current.Ui.ShowInternal = _showInternal;
-            ProjectStore.Save(_current);
-        }
+        // 「显示内部控件」是每个工程自己的状态（以前是全局一份，切工程会互相干扰）。
+        // 只改内存里的记录，不在这里落盘：离开工程/关窗时 CaptureProjectState
+        // 会统一写一次，避免每扳一次勾选框都原子重写一遍 settings.json。
+        if (_current != null) _current.Ui.ShowInternal = _showInternal;
         ApplyFilter();
     }
     private void HiddenFilter_Changed(object sender, RoutedEventArgs e)
@@ -2139,11 +2149,22 @@ public partial class MainWindow : Window
         {
             try { flush(); } catch { /* 提交失败不阻塞面板重建 */ }
         }
+        // 记住当前焦点归属与光标位置：下面整块重建后原样恢复。
+        // （与网页侧 RenderProps 同一套逻辑：编辑提交会触发树刷新 → 面板重建。）
+        string? focusedKey = null;
+        int caret = 0;
+        if (Keyboard.FocusedElement is TextBox focusTb && _editorKeys.TryGetValue(focusTb, out var fk))
+        {
+            focusedKey = fk;
+            try { caret = focusTb.SelectionStart; } catch { caret = 0; }
+        }
+
         n.PropsDirty = false;
         // 重建会销毁所有子元素，滚动位置随之归零；先记下再在布局完成后恢复，
         // 保证"树刷新只在数据变化时重建、重建也不跳顶"。
         double savedOffset = PropsScroll.VerticalOffset;
         _rendering = true;
+        _editorKeys.Clear();
         try
         {
             RenderPropsCore(n);
@@ -2151,6 +2172,20 @@ public partial class MainWindow : Window
         finally
         {
             _rendering = false;
+        }
+        if (focusedKey != null)
+        {
+            var again = _editorKeys.FirstOrDefault(p => p.Value == focusedKey).Key;
+            if (again != null)
+            {
+                again.Focus();   // 焦点回到同一个属性上，用户可以继续打字
+                try
+                {
+                    again.SelectionStart = Math.Min(caret, again.Text?.Length ?? 0);
+                    again.SelectionLength = 0;
+                }
+                catch { /* 光标恢复失败不影响焦点归属 */ }
+            }
         }
         if (savedOffset > 0.5)
         {
@@ -2518,6 +2553,7 @@ public partial class MainWindow : Window
                     _qssOrig = box.Text;
                 }
             });
+            _editorKeys[box] = "styleSheet";   // 面板重建后恢复焦点/光标
             AddRow(qss, "", box);
         }
 
@@ -2611,6 +2647,7 @@ public partial class MainWindow : Window
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
+        _editorKeys[tb] = prop;
         return tb;
     }
 
@@ -2638,6 +2675,7 @@ public partial class MainWindow : Window
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
+        _editorKeys[tb] = prop;
         return tb;
     }
 
@@ -2807,6 +2845,7 @@ public partial class MainWindow : Window
             initialHtml = tb.Text ?? "";
         }
         _propertyCommitters.Add(CommitRichText);
+        _editorKeys[tb] = "richText";   // 面板重建后恢复焦点/光标（内容由失焦时落地）
         // 失焦自动应用
         tb.LostFocus += (_, _) => CommitRichText();
 
@@ -2970,6 +3009,7 @@ public partial class MainWindow : Window
         };
         tb.LostFocus += (_, _) => Commit();
         tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
+        _editorKeys[tb] = prop;
 
         void Step(double delta)
         {

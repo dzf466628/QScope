@@ -47,13 +47,22 @@ internal static class FontCatalog
 internal static class NumericStep
 {
     /// <summary>
+    /// 是不是「可以拿去做数值」的输入。
+    /// .NET Core 3.0+ 的 <see cref="double.TryParse(string?, out double)"/> 会接受
+    /// "NaN"/"Infinity"/"-Infinity"：这些值能一路传到探针才被拒，还会把编辑器的
+    /// original 污染成 NaN（之后按微调全在 NaN 上算）。所以这里显式排除。
+    /// </summary>
+    public static bool IsNumber(string? text)
+        => double.TryParse(text?.Trim(), out var v) && !double.IsNaN(v) && !double.IsInfinity(v);
+
+    /// <summary>
     /// 当前文本走一步 delta，结果夹取到 [min,max]；结果为整数时去掉小数位。
     /// 无法解析按 0 起算（点微调时相当于回到 0 再走一步）。
     /// </summary>
     public static string Next(string? current, double delta, double min, double max)
     {
         double cur;
-        if (!double.TryParse(current?.Trim(), out cur)) cur = 0;
+        if (!IsNumber(current) || !double.TryParse(current?.Trim(), out cur)) cur = 0;
         double next = Math.Clamp(cur + delta, min, max);
         return next == (int)next
             ? ((int)next).ToString(CultureInfo.InvariantCulture)

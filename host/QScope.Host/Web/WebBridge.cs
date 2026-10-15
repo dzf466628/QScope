@@ -381,29 +381,46 @@ public class WebBridge
     /// 元素完全在视口外时才退回老路，否则什么都截不到。
     /// </summary>
     public async Task<byte[]?> CaptureElementAsync(string cssPath)
+        => (await CaptureElementExAsync(cssPath)).Bytes;
+
+    /// <summary>
+    /// 同 <see cref="CaptureElementAsync"/>，但额外报告「是否只截到了可见的一部分」
+    /// （元素部分在视口外）。上层据此在预览标签上提示，免得用户以为页面坏了。
+    /// </summary>
+    public async Task<ElementShot> CaptureElementExAsync(string cssPath)
     {
         var cv = _webView?.CoreWebView2;
-        if (cv == null) return null;
+        if (cv == null) return default;
         try
         {
             // 1) 取元素矩形（文档坐标）+ 滚动量 + 视口尺寸
             var rectJson = await EvalAsync(BuildElementRectScript(cssPath));
             var rect = TryParseElementRectEx(rectJson);
-            if (rect is not { } r) return null;
-            if (r.W < 2 || r.H < 2) return null;
+            if (rect is not { } r) return default;
+            if (r.W < 2 || r.H < 2) return default;
 
             // 2) 根据可见交集选取当前合成表面；完全在视口外时才退回越界捕获
+            var plan = ElementCapturePolicy.BuildPlan(
+                new ElementCapturePolicy.Rect(r.X, r.Y, r.W, r.H),
+                r.ScrollX, r.ScrollY, r.ViewW, r.ViewH);
+            bool partial = plan.FromSurface && plan.Clip.W < r.W - 0.01;
             string clipJson = BuildElementScreenshotParams(r);
             string result = await cv.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", clipJson);
             using var rdoc = JsonDocument.Parse(result);
             string b64 = rdoc.RootElement.GetProperty("data").GetString() ?? "";
-            return b64.Length == 0 ? null : Convert.FromBase64String(b64);
+            if (b64.Length == 0) return default;
+            return new ElementShot(Convert.FromBase64String(b64), partial);
         }
         catch
         {
-            return null;   // 截图失败不影响主流程（预览保持上一张/空）
+            return default;   // 截图失败不影响主流程（预览保持上一张/空）
         }
     }
+
+    /// <summary>一次元素截图的结果。</summary>
+    /// <param name="Bytes">PNG 字节；null 表示没截到。</param>
+    /// <param name="Partial">true = 元素有一部分在视口外，图里只有可见部分。</param>
+    public readonly record struct ElementShot(byte[]? Bytes, bool Partial);
 
     /// <summary>C# 字符串 → JS 字符串字面量（JSON 字符串编码，非 ASCII 自动转义）。</summary>
     private static string JsonEncode(string s) => JsonSerializer.Serialize(s ?? "");

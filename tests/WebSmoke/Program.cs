@@ -254,6 +254,39 @@ public static class Program
             sysFonts.Count > 0 &&
             sysFonts.SequenceEqual(sysFonts.OrderBy(x => x, System.StringComparer.OrdinalIgnoreCase)),
             $"count={sysFonts.Count}");
+
+        // ---- 数值输入校验：挡住 .NET Core 3.0+ 会接受的 NaN / Infinity ----
+        Check("数值校验：拒绝 NaN（TryParse 会把它当合法 double）",
+            !QScope.Host.Web.NumericStep.IsNumber("NaN"));
+        Check("数值校验：拒绝 Infinity / -Infinity",
+            !QScope.Host.Web.NumericStep.IsNumber("Infinity")
+            && !QScope.Host.Web.NumericStep.IsNumber("-Infinity"));
+        Check("数值校验：接受普通数字（含负号/小数/科学计数）",
+            QScope.Host.Web.NumericStep.IsNumber("12")
+            && QScope.Host.Web.NumericStep.IsNumber("-3.5")
+            && QScope.Host.Web.NumericStep.IsNumber("1e3"));
+        Check("数值校验：拒绝空串与文本",
+            !QScope.Host.Web.NumericStep.IsNumber("")
+            && !QScope.Host.Web.NumericStep.IsNumber("abc")
+            && !QScope.Host.Web.NumericStep.IsNumber(null));
+        Check("步进：当前是 NaN 时按 0 起算（不被 NaN 污染）",
+            QScope.Host.Web.NumericStep.Next("NaN", 5, 0, 100) == "5");
+
+        // ---- 树合并：用户折叠的分支不能被增量刷新弹开 ----
+        var mergeRoots = new System.Collections.ObjectModel.ObservableCollection<QScope.Host.Web.WebNode>();
+        QScope.Host.Web.WebTreeMerge.Merge(mergeRoots, new List<QScope.Host.Web.WebNode>
+        {
+            new() { Path = "body > div:nth-of-type(1)", Tag = "DIV", Visible = true },
+        });
+        Check("树合并：新顶层节点默认展开（不用每次手动点开）",
+            mergeRoots.Count == 1 && mergeRoots[0].IsExpanded);
+        mergeRoots[0].IsExpanded = false;   // 用户手动折叠
+        QScope.Host.Web.WebTreeMerge.Merge(mergeRoots, new List<QScope.Host.Web.WebNode>
+        {
+            new() { Path = "body > div:nth-of-type(1)", Tag = "DIV", Visible = true },
+        });
+        Check("树合并：增量刷新不会把用户折叠的顶层分支又弹开",
+            mergeRoots.Count == 1 && !mergeRoots[0].IsExpanded);
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",

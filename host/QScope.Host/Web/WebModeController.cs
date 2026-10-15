@@ -49,6 +49,12 @@ public class WebModeController
     };
     private bool _previewPending;
 
+    // 面板上每个输入框 → 它的属性键（"text"/"color"/"font-family"/"margin-top"…）。
+    // 属性面板会在每次编辑提交后整体重建（树刷新 → PropsDirty → RenderProps），
+    // 不记住焦点归属的话，重建会摧毁用户正在用的输入框：输入中途一停顿，
+    // 回来就“打不进去”了。重建前后按这个表迁移焦点与光标。
+    private readonly Dictionary<TextBox, string> _editorKeys = new();
+
     // ---------------- 对主窗口的事件接口 ----------------
 
     /// <summary>日志消息（主窗口写入日志区/状态栏）。</summary>
@@ -70,7 +76,8 @@ public class WebModeController
     /// <summary>页面导航完成（主窗口用于重算视口缩放等布局相关状态）。</summary>
     public event Action? PageReady;
     /// <summary>选中元素的渲染截图（与 PyQt 模式的控件预览对称）。bytes=null 表示本次截图失败。</summary>
-    public event Action<byte[]?, string>? ElementPreview;
+    /// <param name="partial">true = 元素有一部分在视口外，预览图只有可见部分。</param>
+    public event Action<byte[]?, string, bool>? ElementPreview;
 
     public bool HasWorkdir => _workdir != null;
     public int ChangesCount => _changes.Count;
@@ -287,7 +294,8 @@ public class WebModeController
         // body 的直接子元素作为顶层（与 PyQt 模式的「顶层窗口列表」对称）
         var topLevel = snap.Tree.Children;
         WebTreeMerge.Merge(_rootList, topLevel);
-        foreach (var r in _rootList) r.IsExpanded = true;
+        // 不在这里无条件展开顶层：那会把用户手动折叠的分支在每次 SET 后
+        // 又弹开。新加入的顶层节点由 Merge 负责默认展开（见 WebTreeMerge）。
 
         StatsText?.Invoke($"{snap.Title}  ·  元素 {snap.Count}" + (snap.Truncated ? "（已截断）" : ""));
         if (snap.Truncated)
@@ -314,7 +322,7 @@ public class WebModeController
                     // 否则属性面板会一直显示一个不存在的元素（与树里「无选中」矛盾）。
                     _selected = null;
                     ClearProps("未选中元素");
-                    ElementPreview?.Invoke(null, "");
+                    ElementPreview?.Invoke(null, "", false);
                 }
             }
             if (pickId != null)
@@ -376,9 +384,9 @@ public class WebModeController
     private async Task CaptureAndPublishPreviewAsync(string path)
     {
         int seq = ++_previewSeq;
-        var bytes = await _bridge.CaptureElementAsync(path);
+        var shot = await _bridge.CaptureElementExAsync(path);
         if (seq == _previewSeq)
-            ElementPreview?.Invoke(bytes, path);
+            ElementPreview?.Invoke(shot.Bytes, path, shot.Partial);
     }
 
     /// <summary>
@@ -392,7 +400,7 @@ public class WebModeController
         _pendingPickPath = null;
         _previewSeq++;                 // 让在途的截图结果作废，避免它把预览又填回来
         ClearProps("未选中元素");
-        ElementPreview?.Invoke(null, "");
+        ElementPreview?.Invoke(null, "", false);
     }
 
     /// <summary>改动生效后刷新当前选中元素的预览图。</summary>
@@ -521,8 +529,20 @@ public class WebModeController
         // LostFocus 触发，失焦提交来不及执行）——重建前强制提交焦点编辑器
         FlushFocusedEditor();
         n.PropsDirty = false;
+
+        // 记住当前焦点归属与光标位置：下面整块重建后原样恢复。
+        // 否则每次编辑提交后的树刷新都会把用户正打字的输入框连同焦点一起销毁。
+        string? focusedKey = null;
+        int caret = 0;
+        if (Keyboard.FocusedElement is TextBox ftb && _editorKeys.TryGetValue(ftb, out var k))
+        {
+            focusedKey = k;
+            try { caret = ftb.SelectionStart; } catch { caret = 0; }
+        }
+
         double savedOffset = _propsScroll.VerticalOffset;
         _rendering = true;
+        _editorKeys.Clear();
         try
         {
             RenderPropsCore(n);
@@ -531,6 +551,22 @@ public class WebModeController
         {
             _rendering = false;
         }
+
+        if (focusedKey != null)
+        {
+            var again = _editorKeys.FirstOrDefault(p => p.Value == focusedKey).Key;
+            if (again != null)
+            {
+                again.Focus();   // 焦点回到同一个属性上，用户可以继续打字
+                try
+                {
+                    again.SelectionStart = Math.Min(caret, again.Text?.Length ?? 0);
+                    again.SelectionLength = 0;
+                }
+                catch { /* 光标恢复失败不影响焦点归属 */ }
+            }
+        }
+
         if (savedOffset > 0.5)
         {
             _owner.Dispatcher.BeginInvoke(new Action(() =>
@@ -608,7 +644,9 @@ public class WebModeController
         for (int i = 0; i < 4; i++)
         {
             string shown = current[i] > 0 ? current[i].ToString("0.##") : "";
-            row.Children.Add(MakeNum(n, shown, $"{prefix}-{suffixes[i]}", min: 0, max: 2000, width: 52));
+            // 60 而不是 52：扣掉 18px 的 ▲▼ 按钮列后还能完整显示 4 位数
+            // （2000 这类大边距值以前会被裁/出横向滚动条）
+            row.Children.Add(MakeNum(n, shown, $"{prefix}-{suffixes[i]}", min: 0, max: 2000, width: 60));
             row.Children.Add(new TextBlock { Text = marks[i], VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush, FontSize = 11 });
         }
         AddRow(gb, label, row);
@@ -661,6 +699,7 @@ public class WebModeController
         }
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         tb.Tag = DebouncedCommit.Bind(tb, () => !_rendering, Commit);
+        _editorKeys[tb] = prop;   // 面板重建后按属性键恢复焦点/光标
         return tb;
     }
 
@@ -723,14 +762,17 @@ public class WebModeController
             if (_rendering) return;
             string raw = tb.Text?.Trim() ?? "";
             if (raw == original) return;
-            if (!double.TryParse(raw, out double num))
+            if (!NumericStep.IsNumber(raw))
             {
                 // 只在回车/失焦显式提交时才还原；实时路径不会走到非法值
+                // （注意：.NET Core 3.0+ 的 TryParse 认 "NaN"/"Infinity"，
+                //   这两个值会顺着 SET 到探针才被拒、还会把 original 污染成 NaN，
+                //   所以这里必须先挡掉）
                 tb.Text = original;
                 Log?.Invoke($"“{raw}”不是有效数值，已还原");
                 return;
             }
-            num = Math.Clamp(num, min, max);
+            double num = Math.Clamp(double.Parse(raw), min, max);
             string shown = num.ToString("0.##");
             if (tb.Text != shown) tb.Text = shown;  // 规范化回显（TextChanged 重触发后 original 已更新，无死循环）
             original = shown;
@@ -739,7 +781,9 @@ public class WebModeController
         void Step(double delta)
         {
             if (_rendering) return;
-            string shown = NumericStep.Next(tb.Text, delta, min, max);
+            // Shift 加档：长按/点按都能以 10 为步长快速逼近目标值
+            bool big = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            string shown = NumericStep.Next(tb.Text, big ? delta * 10 : delta, min, max);
             if (shown == tb.Text) return;   // 已在边界：不产生无效 SET
             tb.Text = shown;
             original = shown;
@@ -749,11 +793,18 @@ public class WebModeController
         }
         btnUp.Click += (_, _) => Step(1);
         btnDown.Click += (_, _) => Step(-1);
+        // 数值框聚焦时 ↑/↓ 也能微调（标准 spinner 行为；Shift 加档）
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Up) { Step(1); e.Handled = true; }
+            else if (e.Key == Key.Down) { Step(-1); e.Handled = true; }
+        };
 
         // 停顿 300ms 自动提交（能解析出数值才排定；半成品不打断输入）；
         // 回车立即提交；失焦时非法值还原并提示。见 DebouncedCommit
         tb.Tag = DebouncedCommit.Bind(
-            tb, () => !_rendering && double.TryParse(tb.Text?.Trim(), out _), Commit);
+            tb, () => !_rendering && NumericStep.IsNumber(tb.Text), Commit);
+        _editorKeys[tb] = prop;   // 面板重建后按属性键恢复焦点/光标
         // 面板重建（卸载）时把待发微调值落地，并停表（旧编辑器不再补刀）
         tb.Unloaded += (_, _) => SendPending();
         return grid;
@@ -856,31 +907,57 @@ public class WebModeController
             CommitFont(f);
         };
 
+        // 打开下拉时复位为全量列表：否则上次输入的过滤词会一直留着，
+        // 下次点开只看到几项，用户会以为系统里只有这些字体。
+        cb.DropDownOpened += (_, _) =>
+        {
+            cb.ItemsSource = all;
+            // 把当前字体重新选中（与 lastApplied 相同，不会触发提交）
+            var cur = cb.Text?.Trim();
+            if (!string.IsNullOrEmpty(cur))
+                cb.SelectedItem = all.FirstOrDefault(
+                    f => string.Equals(f, cur, StringComparison.OrdinalIgnoreCase));
+        };
+
+        void WireInner(TextBox inner)
+        {
+            inner.Tag = (Action)CommitText;
+            // 让内嵌输入框跟 ComboBox 的字号/内边距一致（默认模板略大、文字会被挤紧）
+            inner.Padding = new Thickness(2, 1, 2, 1);
+            inner.VerticalContentAlignment = VerticalAlignment.Center;
+            inner.MinHeight = 18;
+            _editorKeys[inner] = "font-family";   // 面板重建后据此恢复焦点/光标
+            inner.TextChanged += (_, _) =>
+            {
+                if (syncing || _rendering) return;
+                var filtered = FontCatalog.Filter(all, inner.Text);
+                filtering = true;
+                try { cb.ItemsSource = filtered; }
+                finally { filtering = false; }
+                cb.IsDropDownOpen = true;   // 边打边出候选（PS 体验）
+            };
+            inner.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { CommitText(); e.Handled = true; }
+            };
+            inner.LostFocus += (_, _) => CommitText();
+        }
+
+        // 可编辑框的 PART：手动输入的提交走它（回车/失焦/面板重建前 Flush）。
+        // 用 ApplyTemplate 立即拿而不是等 Loaded——Loaded 要到布局才触发，
+        // 那时 RenderProps 的焦点迁移已经跑完，寄存器还是空的。
+        TextBox? innerBox = null;
+        try { cb.ApplyTemplate(); } catch { /* 模板没就绪就退回 Loaded 兜底 */ }
+        if (cb.Template?.FindName("PART_EditableTextBox", cb) is TextBox innerNow)
+        {
+            innerBox = innerNow;
+            WireInner(innerNow);
+        }
         cb.Loaded += (_, _) =>
         {
-            // 可编辑框的 PART：手动输入的提交走它（回车/失焦/面板重建前 Flush）
-            if (cb.Template.FindName("PART_EditableTextBox", cb) is TextBox inner)
-            {
-                inner.Tag = (Action)CommitText;
-                // 让内嵌输入框跟 ComboBox 的字号/内边距一致（默认模板略大、文字会被挤紧）
-                inner.Padding = new Thickness(2, 1, 2, 1);
-                inner.VerticalContentAlignment = VerticalAlignment.Center;
-                inner.MinHeight = 18;
-                inner.TextChanged += (_, _) =>
-                {
-                    if (syncing || _rendering) return;
-                    var filtered = FontCatalog.Filter(all, inner.Text);
-                    filtering = true;
-                    try { cb.ItemsSource = filtered; }
-                    finally { filtering = false; }
-                    cb.IsDropDownOpen = true;   // 边打边出候选（PS 体验）
-                };
-                inner.KeyDown += (_, e) =>
-                {
-                    if (e.Key == Key.Enter) { CommitText(); e.Handled = true; }
-                };
-                inner.LostFocus += (_, _) => CommitText();
-            }
+            if (innerBox is { IsLoaded: true }) return;   // 已经接过线
+            if (cb.Template?.FindName("PART_EditableTextBox", cb) is TextBox inner)
+                WireInner(inner);
         };
         return cb;
     }
@@ -1043,6 +1120,7 @@ public class WebModeController
 
     private void ClearProps(string hint)
     {
+        _editorKeys.Clear();   // 面板清空后旧的输入框引用不再有效
         _propsPanel.Children.Clear();
         _propsPanel.Children.Add(new TextBlock
         {

@@ -13,6 +13,10 @@ public sealed class ProjectUiState
     public double? WindowWidth { get; set; }
     public double? WindowHeight { get; set; }
     public bool ShowInternal { get; set; }
+    /// <summary>「显示隐藏元素」开关。与 ShowInternal 对称：网页模式有大量
+    /// display:none / 0×0 的 Modal/Overlay，默认收起；这个偏好同样按工程记忆，
+    /// 否则切工程会互相干扰（以前只有 ShowInternal 记忆，隐藏开关是全局串味的）。</summary>
+    public bool ShowHidden { get; set; }
     public string? FilterKeyword { get; set; }
     /// <summary>展开的树节点 id（切换工程后恢复现场用）。</summary>
     public List<string>? TreeExpanded { get; set; }
@@ -22,8 +26,6 @@ public sealed class ProjectUiState
     /// 这也是"展开一下子又关上"的另一半原因。
     /// </summary>
     public List<string>? TreeExpandedKeys { get; set; }
-    /// <summary>网页模式上次停留的页面文件名。</summary>
-    public string? WebPage { get; set; }
 }
 
 /// <summary>上次收树的规模，首页卡片上显示，用户一眼看出这工程多大。</summary>

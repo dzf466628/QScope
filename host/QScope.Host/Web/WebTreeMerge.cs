@@ -45,6 +45,10 @@ public static class WebTreeMerge
                 // 全新节点：Link 后插入（必须同样登记进 kept，
                 // 否则会被下方的孤儿清理循环误删——曾导致树面板全空）
                 Link(newNode, parent);
+                // 新加入的顶层节点默认展开，用户才不用每次手动点开；
+                // 已存在的节点一律不碰 IsExpanded——手动折叠过的一被刷新就又弹开，
+                // 是「折叠了个寂寞」的直接原因。
+                if (parent == null) newNode.IsExpanded = true;
                 existing.Insert(target, newNode);
                 oldMap[newNode.Path] = newNode;
                 kept.Add(newNode.Path);
