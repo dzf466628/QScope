@@ -2974,10 +2974,8 @@ public partial class MainWindow : Window
         void Step(double delta)
         {
             if (_rendering) return;
-            double cur;
-            if (!double.TryParse(tb.Text?.Trim(), out cur)) cur = 0;
-            double next = Math.Clamp(cur + delta, min, max);
-            string v = next == (int)next ? ((int)next).ToString() : next.ToString();
+            // 与网页侧 MakeNum 共用同一份步进语义（见 NumericStep）
+            string v = QScope.Host.Web.NumericStep.Next(tb.Text, delta, min, max);
             tb.Text = v;
             _orig = v;
             pendingSet = v;

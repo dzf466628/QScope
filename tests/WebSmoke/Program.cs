@@ -212,6 +212,51 @@ public static class Program
     }
 
 
+    // 0c) 数值微调 + 字体过滤纯逻辑（PropInput：▲▼ 步进按钮与 PS 式字体下拉共用）
+    {
+        // ---- NumericStep：网页 MakeNum 与 PyQt MakeNumericEditor 共用 ----
+        Check("步进：10 +1 = 11",
+            QScope.Host.Web.NumericStep.Next("10", 1, 0, 100) == "11");
+        Check("步进：10 -1 = 9",
+            QScope.Host.Web.NumericStep.Next("10", -1, 0, 100) == "9");
+        Check("步进：上限夹取（99 +5，max 100）",
+            QScope.Host.Web.NumericStep.Next("99", 5, 0, 100) == "100");
+        Check("步进：下限夹取（1 -5，min 0）",
+            QScope.Host.Web.NumericStep.Next("1", -5, 0, 100) == "0");
+        Check("步进：空文本从 0 起算",
+            QScope.Host.Web.NumericStep.Next("", 1, 0, 100) == "1");
+        Check("步进：无法解析从 0 起算",
+            QScope.Host.Web.NumericStep.Next("abc", 1, 0, 100) == "1");
+        Check("步进：负值夹取到 min",
+            QScope.Host.Web.NumericStep.Next("-3", 1, 0, 100) == "0");
+        Check("步进：小数保留（1.25 +0.25 = 1.5）",
+            QScope.Host.Web.NumericStep.Next("1.25", 0.25, 0, 10) == "1.5");
+        Check("步进：整数值去小数位（1.0 +0 = 1）",
+            QScope.Host.Web.NumericStep.Next("1.0", 0, 0, 10) == "1");
+        Check("步进：字号范围（300 +1，max 300）",
+            QScope.Host.Web.NumericStep.Next("300", 1, 1, 300) == "300");
+
+        // ---- FontCatalog.Filter ----
+        var all = new List<string> { "Arial", "Segoe UI", "segoe script", "Times New Roman" };
+        var hit = QScope.Host.Web.FontCatalog.Filter(all, "se");
+        Check("字体过滤：大小写不敏感子串（命中 Segoe UI / segoe script）",
+            hit.Count == 2 && hit.Contains("Segoe UI") && hit.Contains("segoe script"));
+        Check("字体过滤：空文本返回全量",
+            QScope.Host.Web.FontCatalog.Filter(all, "").Count == all.Count);
+        Check("字体过滤：空白文本返回全量",
+            QScope.Host.Web.FontCatalog.Filter(all, "  ").Count == all.Count);
+        Check("字体过滤：无命中返回空列表",
+            QScope.Host.Web.FontCatalog.Filter(all, "zzz").Count == 0);
+        Check("字体过滤：全量引用直通（同引用，避免无谓重建）",
+            ReferenceEquals(QScope.Host.Web.FontCatalog.Filter(all, ""), all));
+        var sysFonts = QScope.Host.Web.FontCatalog.SystemFamilies();
+        Check("系统字体目录：非空且已排序",
+            sysFonts.Count > 0 &&
+            sysFonts.SequenceEqual(sysFonts.OrderBy(x => x, System.StringComparer.OrdinalIgnoreCase)),
+            $"count={sysFonts.Count}");
+    }
+
+
     var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
     ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 

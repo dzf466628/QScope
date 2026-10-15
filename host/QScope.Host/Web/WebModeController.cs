@@ -531,6 +531,7 @@ public class WebModeController
         AddRow(idGroup, "显示", n.Visible ? "可见" : "隐藏");
 
         // 文字与颜色
+        // 文字与颜色（字体下拉可选可输，输入停顿即实时生效）
         var textGroup = NewGroup("文字与颜色（输入停顿即实时生效）");
         // 空元素也可添加文本（可含文本的标签才显示编辑器）
         if (CanHaveText(n.Tag))
@@ -538,14 +539,15 @@ public class WebModeController
         AddColorRow(textGroup, n, "文字颜色", n.Style.Color, "color");
         AddColorRow(textGroup, n, "背景颜色", n.Style.Background, "background-color");
         AddRow(textGroup, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
-        AddRow(textGroup, "字体", MakeEditor(n, n.Style.FontFamily, "font-family"));
+        AddRow(textGroup, "字体", MakeFontBox(n, n.Style.FontFamily));
         var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
         styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
         styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
         AddRow(textGroup, "字形", styleRow);
 
         // 盒模型
-        var box = NewGroup("盒模型（px，输入停顿即实时生效）");
+        // 盒模型（px，▲▼ 微调（长按连续）/ 输入停顿即实时生效）
+        var box = NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）");
         var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
         sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
         sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
@@ -556,7 +558,8 @@ public class WebModeController
 
         // 说明
         var note = NewGroup("说明");
-        AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行");
+        AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"
+            + "数值可 ▲▼ 微调（长按连续）；字体可下拉选择或直接输入");
     }
 
     private static int RectAt(WebNode n, int idx)
@@ -630,23 +633,61 @@ public class WebModeController
     }
 
     /// <summary>
-    /// 数值编辑器：校验数字、夹取范围、并补 CSS 单位（px）。
-    /// 输入停顿即实时提交（合法数值才提交，半成品如 "-" / 空串不打断输入；
-    /// 注意 .NET Core 3.0+ 的 TryParse 接受 "1." 这类尾随小数点，会规整为 1）；
-    /// 回车立即提交；失焦时非法值才还原并提示。
+    /// 数值编辑器：输入框 + ▲▼ 微调按钮（类 PyQt 侧 MakeNumericEditor；
+    /// RepeatButton 长按连续调整）。校验数字、夹取范围、补 CSS 单位（px）。
+    /// 输入停顿即实时提交（能解析出数值才排定；半成品不打断输入）；
+    /// 回车立即提交；失焦时非法值还原并提示。
     /// CSS 对 font-size/width/margin 等纯数字是无效值（浏览器静默忽略），
     /// 必须带单位；回写记录同样使用带单位的值，保证源码有效。
     /// </summary>
-    private TextBox MakeNum(WebNode n, string value, string prop, double min, double max, double width = 70)
+    private FrameworkElement MakeNum(WebNode n, string value, string prop,
+        double min, double max, double width = 70)
     {
+        var grid = new Grid { Width = width, Height = 22 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+
         var tb = MakeField(value);
-        tb.Width = width;
-        tb.ToolTip = $"数值范围 {min:0.##}–{max:0.##}（单位 px）";
+        tb.ToolTip = $"数值范围 {min:0.##}–{max:0.##}（单位 px），可用右侧 ▲▼ 微调（长按连续）";
+        Grid.SetColumn(tb, 0);
+        grid.Children.Add(tb);
+
+        var btnGrid = new Grid();
+        btnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        btnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(btnGrid, 1);
+        var btnUp = MakeStepButton("▲", new Thickness(0, 1, 1, 0));
+        var btnDown = MakeStepButton("▼", new Thickness(0, 0, 1, 1));
+        Grid.SetRow(btnUp, 0);
+        Grid.SetRow(btnDown, 1);
+        btnGrid.Children.Add(btnUp);
+        btnGrid.Children.Add(btnDown);
+        grid.Children.Add(btnGrid);
+
         string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
         var identityPath = n.IdentityPath.ToList();
         string original = tb.Text ?? "";
+
+        // 微调连点合并：每次 ApplySet 都会让探针重抓树，连点会形成命令洪流；
+        // 120ms 合并窗内只发最后一次值（本地显示立即跟随，语义不变）。
+        var stepTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(120),
+        };
+        string? pending = null;
+        void SendPending()
+        {
+            if (pending == null) return;
+            var pv = pending;
+            pending = null;
+            stepTimer.Stop();
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, pv);
+        }
+        stepTimer.Tick += (_, _) => SendPending();
+
         void Commit()
         {
+            SendPending();   // 有待发的微调值时优先立即发出，保证「保存修改」不漏最后一次点击
             if (_rendering) return;
             string raw = tb.Text?.Trim() ?? "";
             if (raw == original) return;
@@ -663,11 +704,123 @@ public class WebModeController
             original = shown;
             _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + "px");
         }
+        void Step(double delta)
+        {
+            if (_rendering) return;
+            string shown = NumericStep.Next(tb.Text, delta, min, max);
+            if (shown == tb.Text) return;   // 已在边界：不产生无效 SET
+            tb.Text = shown;
+            original = shown;
+            pending = shown + "px";
+            stepTimer.Stop();
+            stepTimer.Start();
+        }
+        btnUp.Click += (_, _) => Step(1);
+        btnDown.Click += (_, _) => Step(-1);
+
         // 停顿 300ms 自动提交（能解析出数值才排定；半成品不打断输入）；
         // 回车立即提交；失焦时非法值还原并提示。见 DebouncedCommit
         tb.Tag = DebouncedCommit.Bind(
             tb, () => !_rendering && double.TryParse(tb.Text?.Trim(), out _), Commit);
-        return tb;
+        // 面板重建（卸载）时把待发微调值落地，并停表（旧编辑器不再补刀）
+        tb.Unloaded += (_, _) => SendPending();
+        return grid;
+    }
+
+    /// <summary>▲/▼ 微调按钮（RepeatButton：长按连续调整）。</summary>
+    private System.Windows.Controls.Primitives.RepeatButton MakeStepButton(
+        string glyph, Thickness borderThickness)
+    {
+        return new System.Windows.Controls.Primitives.RepeatButton
+        {
+            Content = glyph,
+            FontSize = 8,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x30)),
+            Foreground = DimBrush,
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = borderThickness,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            ToolTip = "微调（长按连续调整）",
+        };
+    }
+
+    /// <summary>
+    /// 字体选择器（类 PS）：可编辑下拉 + 输入即时过滤 + 选中/输入即提交。
+    /// 列表取系统字体族；也允许输入本机未安装的字体名（页面可能内嵌该字体，
+    /// CSS 合法）——提交的是原文，与旧的文本框编辑器语义一致。
+    /// </summary>
+    private FrameworkElement MakeFontBox(WebNode n, string value)
+    {
+        var cb = new ComboBox
+        {
+            IsEditable = true,
+            Width = 200,
+            MaxDropDownHeight = 320,   // 约 18 项，超出滚动（PS 的长列表体验）
+            IsTextSearchEnabled = false,   // 自行过滤，不用内置前缀匹配
+            Padding = new Thickness(4, 2, 4, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            ToolTip = "选择或输入字体（输入可过滤列表）",
+        };
+
+        // 深色下拉项（默认模板是系统亮色，在深色面板里很突兀）
+        var itemStyle = new Style(typeof(ComboBoxItem));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x24))));
+        itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 2, 4, 2)));
+        var hl = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
+        hl.Setters.Add(new Setter(Control.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(0x33, 0x38, 0x44))));
+        itemStyle.Triggers.Add(hl);
+        cb.ItemContainerStyle = itemStyle;
+
+        var all = FontCatalog.SystemFamilies();
+        cb.ItemsSource = all;
+        cb.Text = value ?? "";
+
+        string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
+        bool syncing = false;   // 选中回写 Text 时不要再触发过滤/重复提交
+
+        void CommitText() =>
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, "font-family", cb.Text ?? "");
+
+        cb.SelectionChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            if (cb.SelectedItem is string f)
+            {
+                syncing = true;
+                try { cb.Text = f; } finally { syncing = false; }
+                _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, "font-family", f);
+            }
+        };
+
+        cb.Loaded += (_, _) =>
+        {
+            // 可编辑框的 PART：手动输入的提交走它（回车/失焦/面板重建前 Flush）
+            if (cb.Template.FindName("PART_EditableTextBox", cb) is TextBox inner)
+            {
+                inner.Tag = (Action)CommitText;
+                inner.TextChanged += (_, _) =>
+                {
+                    if (syncing || _rendering) return;
+                    cb.ItemsSource = FontCatalog.Filter(all, inner.Text);
+                    cb.IsDropDownOpen = true;   // 边打边出候选（PS 体验）
+                };
+                inner.KeyDown += (_, e) =>
+                {
+                    if (e.Key == Key.Enter) { CommitText(); e.Handled = true; }
+                };
+                inner.LostFocus += (_, _) => CommitText();
+            }
+        };
+        return cb;
     }
 
     private CheckBox MakeCheck(WebNode n, string label, bool initial, string prop, string onValue, string offValue)
