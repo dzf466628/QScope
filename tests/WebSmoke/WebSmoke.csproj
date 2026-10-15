@@ -31,6 +31,9 @@
     <!-- 元素预览截取计划：captureBeyondViewport 老路叠加视口模拟会让
          浏览器「只剩截到的元素」且每次调整都闪。钉住 fromSurface 快路径与交集裁剪。 -->
     <Compile Include="..\..\host\QScope.Host\Web\ElementCapture.cs" Link="ElementCapture.cs" />
+    <!-- 撤销决策：内联过就还原原值、没内联过就移除内联（不能把继承值钉成内联）、
+         文本被截断就放弃。钉住这三种分流与截断保护。 -->
+    <Compile Include="..\..\host\QScope.Host\Web\UndoPlan.cs" Link="UndoPlan.cs" />
     <!-- 字体过滤与数值步进语义：网页/PyQt 两侧的微调按钮与字体下拉共用，
          由测试钉住夹取/规整/半成品/过滤逻辑 -->
     <Compile Include="..\..\host\QScope.Host\Web\PropInput.cs" Link="PropInput.cs" />

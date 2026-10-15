@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     // 与网页侧 WebModeController._editorKeys 同一套办法。
     private readonly Dictionary<TextBox, string> _editorKeys = new();
     private bool _syncingFromProbe;
+    /// <summary>PyQt 模式的撤销未实现：提示只在会话里说一次，别每次 Ctrl+Z 都刷日志。</summary>
+    private bool _pyqtUndoHinted;
     private bool _rendering;
     private bool _starting;   // 启动流程在途（跨 await 的重复点击保护）
     // 每次进入/离开工程递增。跨 await 的旧任务只能使用它启动时的快照，不能回写新工程 UI。
@@ -233,6 +235,29 @@ public partial class MainWindow : Window
         CmbViewport.SelectedIndex = 0;
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
+
+        // ---- Ctrl+Z：撤销上一条改动（目前网页模式支持，见 OPT-003） ----
+        // 正在属性面板的输入框里打字时让给 TextBox 自己的文本撤销，不抢快捷键；
+        // 其余情况一律当作"撤销上一条页面改动"。
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Z
+                || (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == 0)
+                return;
+            if (_inLibrary || _current == null) return;
+            if (System.Windows.Input.Keyboard.FocusedElement is TextBox ftb && PropsPanel.IsAncestorOf(ftb))
+                return;
+            e.Handled = true;
+            if (_mode == "web")
+            {
+                _ = _web.UndoLastChangeAsync();
+            }
+            else if (!_pyqtUndoHinted)
+            {
+                _pyqtUndoHinted = true;
+                AppendLog("PyQt 模式的撤销还没做（网页模式已支持；见 docs/optimization-backlog.md）");
+            }
+        };
         // 拖完分隔条把结果换算成比例存起来：否则 GridSplitter 会把 Star 列写成固定像素，
         // 之后窗口再变大浏览器列也不跟了（用户看到的"比例不对"）
         BrowserSplitter.DragCompleted += (_, _) => CaptureBrowserRatio();

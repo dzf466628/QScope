@@ -95,6 +95,33 @@
     return "";
   }
 
+  // 文本是否被 MAX_TEXT 截断过。截断后的文本不能用来做撤销基准
+  // （会把 80 字以后的内容一起丢掉），宿主据此放弃这条撤销。
+  function ownTextTruncated(el) {
+    for (var i = 0; i < el.childNodes.length; i++) {
+      var n = el.childNodes[i];
+      if (n.nodeType === 3) {
+        var t = n.data.replace(/\s+/g, " ").trim();
+        if (t) return t.length > MAX_TEXT;
+      }
+    }
+    return false;
+  }
+
+  // 元素**自身**的内联声明（不含继承来的）。撤销要靠它判断
+  // 「这个属性原本就写在内联里吗」：原本有 → 还原成原值；原本没有 → 直接移除，
+  // 让样式回到样式表/默认（否则会把继承值钉成内联，越撤越脏）。
+  function inlineDecls(el) {
+    var out = {};
+    var st = el.style;
+    if (!st) return out;
+    for (var i = 0; i < st.length; i++) {
+      var p = st[i];
+      out[String(p).toLowerCase()] = st.getPropertyValue(p);
+    }
+    return out;
+  }
+
   // ---------------- DOM 枚举 ----------------
 
   function isSvgRoot(el) {
@@ -130,6 +157,8 @@
       c: el.getAttribute("class") || "",
       a: identityPath(el),
       x: ownText(el),
+      xt: ownTextTruncated(el),
+      il: inlineDecls(el),
       r: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)],
       v: visible,
       s: {
@@ -330,6 +359,20 @@
     return { ok: true };
   }
 
+  // 移除元素自身的某条内联声明（撤销用）。
+  // 只允许 SETTABLE 里的属性：撤销不能变成"随便删页面上的东西"的后门。
+  function unsetProp(path, prop) {
+    var el = resolve(path);
+    if (!el) return { ok: false, err: "element not found: " + path };
+    if (SETTABLE.indexOf(prop) < 0) return { ok: false, err: "property not settable: " + prop };
+    try {
+      el.style.removeProperty(prop);
+    } catch (e) {
+      return { ok: false, err: String(e) };
+    }
+    return { ok: true };
+  }
+
   // ---------------- 通信 ----------------
 
   function send(msg) {
@@ -340,6 +383,7 @@
     enum: enumAll,
     locate: locate,
     set: setProp,
+    unset: unsetProp,
     pick: setPick,
     path: cssPath,
   };

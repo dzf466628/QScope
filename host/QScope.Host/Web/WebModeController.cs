@@ -198,6 +198,7 @@ public class WebModeController
         if (_changes.Count > 0)
             Log?.Invoke($"已丢弃 {_changes.Count} 处未保存改动（切换工程）");
         _changes.Clear();
+        ClearUndo();   // 改动记录清空 → 撤销栈也一并作废
         ChangesChanged?.Invoke();
     }
 
@@ -207,6 +208,7 @@ public class WebModeController
         if (_changes.Count == 0) return;
         int n = _changes.Count;
         _changes.Clear();
+        ClearUndo();   // 改动记录清空 → 撤销栈也一并作废
         ChangesChanged?.Invoke();
         Log?.Invoke($"已丢弃 {n} 处未保存改动（页面显示不变，源码不会被修改）");
     }
@@ -233,6 +235,7 @@ public class WebModeController
             // 换工程必须清空上工程的改动记录：相对路径会在新工程目录下解析，
             // 否则会把 A 工程的改动写进 B 工程的同名文件（数据损坏级）
             _changes.Clear();
+            ClearUndo();   // 改动记录清空 → 撤销栈也一并作废
             ChangesChanged?.Invoke();
             ClearProps("页面加载中…");
             StateOk?.Invoke(true);
@@ -1068,6 +1071,10 @@ public class WebModeController
             return;
         }
         string page = _currentPage;
+
+        // 先算好"这一改怎么撤"（必须在改动生效前取旧值），生效后再压栈
+        var prev = ResolveUndo(elPath, prop);
+
         bool ok = await _bridge.SetPropAsync(elPath, prop, value);
         if (!ok) return;
         // 记录改动（同元素同属性保留最新值），供「保存修改」生成补丁
@@ -1084,9 +1091,122 @@ public class WebModeController
             HasIdentitySnapshot = true,
             IdentityPath = identityPath,
         });
+        PushUndo(prev, elPath, prop, idAttr, classAttr, tagAttr, identityPath);
         ChangesChanged?.Invoke();
         ScheduleTreeRefresh();
         ScheduleElementPreviewRefresh();   // 连续编辑合并后再截当前元素预览
+    }
+
+    // ---------------- 撤销（网页模式；Ctrl+Z 由主窗口路由） ----------------
+
+    /// <summary>一条可撤销的改动：怎么撤 + 撤销后要写回哪个元素。</summary>
+    private sealed record UndoEntry(
+        UndoPlan.Decision Decision,
+        string ElementPath, string Prop,
+        string IdAttr, string ClassAttr, string TagAttr,
+        List<HtmlLocator.ElementIdentity> IdentityPath,
+        bool HadPrevChange, string? PrevChangeValue);
+
+    private const int UndoCapacity = 100;
+    private readonly List<UndoEntry> _undo = new();
+
+    /// <summary>当前可撤销步数（主窗口/日志展示）。</summary>
+    public int UndoCount => _undo.Count;
+
+    /// <summary>
+    /// 取"这一改之前的旧值"并决定撤销方式。必须在改动生效**之前**调用：
+    /// 快照里的内联声明与文本都还是旧状态。
+    /// </summary>
+    private (bool isText, bool truncated, bool hadPrevChange, string? prevValue, bool wasInline)
+        ResolveUndo(string elPath, string prop)
+    {
+        bool isText = prop == "text";
+        // 会话内已改过同一元素同一属性：上一条记录里的值就是准确的旧值
+        var prevChange = _changes.FirstOrDefault(
+            c => c.PagePath == _currentPage && c.ElementPath == elPath && c.Prop == prop);
+
+        var node = WebTreeMerge.FindById(_rootList, elPath);
+        bool wasInline = false;
+        string? inlineValue = null;
+        if (node != null && !isText)
+        {
+            wasInline = node.InlineStyle.TryGetValue(prop.ToLowerInvariant(), out var iv);
+            inlineValue = iv;
+        }
+        string? prevValue = prevChange != null ? prevChange.Value
+            : isText ? node?.Text
+            : inlineValue;
+        return (isText, node?.TextTruncated == true, prevChange != null, prevValue, wasInline);
+    }
+
+    private void PushUndo((bool isText, bool truncated, bool hadPrevChange, string? prevValue, bool wasInline) prev,
+        string elPath, string prop, string idAttr, string classAttr, string tagAttr,
+        List<HtmlLocator.ElementIdentity> identityPath)
+    {
+        var d = UndoPlan.Decide(prev.isText, prev.truncated, prev.hadPrevChange, prev.prevValue, prev.wasInline);
+        if (d.Action == UndoPlan.Action.Skip) return;   // 不可安全撤销（如文本被截断）：不记录
+        if (_undo.Count >= UndoCapacity) _undo.RemoveAt(0);
+        _undo.Add(new UndoEntry(d, elPath, prop, idAttr, classAttr, tagAttr, identityPath,
+            prev.hadPrevChange, prev.hadPrevChange ? prev.prevValue : null));
+    }
+
+    /// <summary>
+    /// 撤销上一条改动（网页模式）。返回是否真的撤销了一步。
+    /// 撤销会同步维护 `_changes`：撤销掉的那条记录要么还原成上一条的值，
+    /// 要么整条删除，保证「保存修改」不会把撤销掉的东西又写进源码。
+    /// </summary>
+    public async Task<bool> UndoLastChangeAsync()
+    {
+        if (_workdir == null) return false;
+        if (_undo.Count == 0)
+        {
+            Log?.Invoke("没有可撤销的改动");
+            return false;
+        }
+        var e = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1);
+
+        bool ok = e.Decision.Action == UndoPlan.Action.Unset
+            ? await _bridge.UnsetPropAsync(e.ElementPath, e.Prop)
+            : await _bridge.SetPropAsync(e.ElementPath, e.Prop, e.Decision.Value ?? "");
+        if (!ok)
+        {
+            Log?.Invoke($"撤销失败（元素可能已不存在）：{e.Prop}");
+            return false;
+        }
+
+        _changes.RemoveAll(c => c.PagePath == _currentPage
+            && c.ElementPath == e.ElementPath && c.Prop == e.Prop);
+        if (e.HadPrevChange && e.PrevChangeValue != null)
+        {
+            _changes.Add(new WebPatcher.Change
+            {
+                PagePath = _currentPage,
+                ElementPath = e.ElementPath,
+                Prop = e.Prop,
+                Value = e.PrevChangeValue,
+                IdAttr = e.IdAttr,
+                ClassAttr = e.ClassAttr,
+                TagAttr = e.TagAttr,
+                HasIdentitySnapshot = true,
+                IdentityPath = e.IdentityPath,
+            });
+        }
+
+        string what = e.Decision.Action == UndoPlan.Action.Unset
+            ? "回到默认" : $"还原为 {e.Decision.Value}";
+        Log?.Invoke($"已撤销：{e.Prop} → {what}（剩 {_undo.Count} 步）");
+        ChangesChanged?.Invoke();
+        ScheduleTreeRefresh();
+        ScheduleElementPreviewRefresh();
+        return true;
+    }
+
+    /// <summary>清空撤销栈（换工程 / 丢弃改动 / 重载页面时调用：那些改动已经不算数了）。</summary>
+    private void ClearUndo()
+    {
+        if (_undo.Count == 0) return;
+        _undo.Clear();
     }
 
     // ---------------- 保存到源码（由 MainWindow「保存修改」路由） ----------------
@@ -1111,6 +1231,9 @@ public class WebModeController
         {
             Log?.Invoke("源码回写成功：" + dlg.ResultMessage);
             _changes.Clear();
+            // 已写进源码：页面的内联声明现在是"新基线"，再撤销会按旧基线还原成错的，
+            // 所以撤销栈一并清空（要改回去就再改一次，别给用户假的"能撤回保存"）。
+            ClearUndo();
             ChangesChanged?.Invoke();
         }
         else if (!string.IsNullOrEmpty(dlg.ResultMessage))

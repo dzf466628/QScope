@@ -23,6 +23,12 @@ public class WebNode : INotifyPropertyChanged
     [JsonPropertyName("c")] public string ClassAttr { get; set; } = "";  // 元素 class 属性
     [JsonPropertyName("a")] public List<HtmlLocator.ElementIdentity> IdentityPath { get; set; } = new();
     [JsonPropertyName("x")] public string Text { get; set; } = "";       // 直接文本内容（截断）
+    /// <summary>文本是否被 MAX_TEXT 截断过。截断文本不能当撤销基准（会丢 80 字以后的内容）。</summary>
+    [JsonPropertyName("xt")] public bool TextTruncated { get; set; }
+    /// <summary>元素**自身**的内联声明（属性名小写 → 值），不含继承来的。
+    /// 撤销靠它判断「该属性原本就写在内联里吗」：原本有 → 还原原值；
+    /// 原本没有 → 移除内联，让样式回到样式表/默认。</summary>
+    [JsonPropertyName("il")] public Dictionary<string, string> InlineStyle { get; set; } = new();
     [JsonPropertyName("r")] public List<int> Rect { get; set; } = new() { 0, 0, 0, 0 }; // x,y,w,h
     [JsonPropertyName("v")] public bool Visible { get; set; }
     [JsonPropertyName("s")] public WebStyleInfo Style { get; set; } = new();

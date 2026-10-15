@@ -320,6 +320,24 @@ public static class Program
         Check("对齐：越界档位按「左」兜底",
             QScope.Host.Web.TextAlign.ToCss(9) == "left"
             && QScope.Host.Web.TextAlign.ToCss(-1) == "left");
+
+        // ---- 撤销决策（UndoPlan）：三种分流 + 截断保护 ----
+        // 参数顺序：isText, textTruncated, hadPrevChange, prevValue, wasInline
+        var up = QScope.Host.Web.UndoPlan.Decide;
+        Check("撤销：原本没内联该属性 → 移除内联（不能把继承值钉成内联）",
+            up(false, false, false, null, false).Action == QScope.Host.Web.UndoPlan.Action.Unset);
+        Check("撤销：原本内联过 → 还原原值",
+            up(false, false, false, "#FF0000", true) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "#FF0000" });
+        Check("撤销：会话内改过 → 用上一条记录的值（最准，优先于内联判断）",
+            up(false, false, true, "14px", false) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "14px" });
+        Check("撤销：文本改动 → 还原快照里的原文",
+            up(true, false, false, "标题", false) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "标题" });
+        Check("撤销：文本被截断过 → 放弃（宁可不撤，不能丢字）",
+            up(true, true, false, "很长很长", false).Action == QScope.Host.Web.UndoPlan.Action.Skip);
+        Check("撤销：文本截断但会话内改过 → 仍可用上一条记录还原",
+            up(true, true, true, "原标题", false).Action == QScope.Host.Web.UndoPlan.Action.SetBack);
+        Check("撤销：内联过但原值为空 → 放弃（拿不到可靠旧值）",
+            up(false, false, false, "", true).Action == QScope.Host.Web.UndoPlan.Action.Skip);
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",
@@ -482,6 +500,29 @@ public static class Program
         setAlignBack.Contains("true")
         && (await cv.ExecuteScriptAsync(
             $"getComputedStyle(document.querySelector({JsonEncode(h1Path)})).textAlign")).Contains("left"));
+
+    // 撤销的地基：探针必须上报元素自身的内联声明（判"原本内联过吗"），
+    // 并能移除某条内联属性（判"原本没内联"时回到样式表值）
+    var setForUndo = await cv.ExecuteScriptAsync(
+        $"__qscope.set({JsonEncode(h1Path)}, 'font-size', '40px')");
+    var enumForInline = await cv.ExecuteScriptAsync("__qscope.enum()");
+    Check("树快照带上元素内联声明（撤销判据）",
+        setForUndo.Contains("true") && enumForInline.Contains("\"il\":") && enumForInline.Contains("font-size"),
+        enumForInline.Length > 300 ? enumForInline[..300] : enumForInline);
+
+    var unsetOk = await cv.ExecuteScriptAsync(
+        $"__qscope.unset({JsonEncode(h1Path)}, 'font-size')");
+    var afterUnset = await cv.ExecuteScriptAsync(
+        $"(function(){{var el=document.querySelector({JsonEncode(h1Path)});" +
+        "return {inline:el.style.fontSize||'', computed:getComputedStyle(el).fontSize};})()");
+    Check("unset 移除内联属性后回到样式表值（撤销的「回到默认」分支）",
+        unsetOk.Contains("true") && afterUnset.Contains("\"inline\":\"\"") && !afterUnset.Contains("40px"),
+        $"{unsetOk} / {afterUnset}");
+
+    var unsetGuard = await cv.ExecuteScriptAsync(
+        $"__qscope.unset({JsonEncode(h1Path)}, 'onclick')");
+    Check("unset 只对可写属性开放（挡住乱删属性的后门）",
+        unsetGuard.Contains("\"ok\":false") && unsetGuard.Contains("property not settable"), unsetGuard);
 
     var nestedText = await cv.ExecuteScriptAsync(
         "(function(){var p=document.createElement('div');p.innerHTML='<span>child</span>';document.body.appendChild(p);" +

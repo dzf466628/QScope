@@ -265,6 +265,33 @@ public class WebBridge
         return false;
     }
 
+    /// <summary>
+    /// 移除元素自身的某条内联声明（撤销用）。失败返回 false 并带日志。
+    /// 只对探针 SETTABLE 里的属性开放，避免变成"随便删页面属性"的后门。
+    /// </summary>
+    public async Task<bool> UnsetPropAsync(string path, string prop)
+    {
+        var json = await EvalAsync(
+            $"window.__qscope ? __qscope.unset({JsonEncode(path)}, {JsonEncode(prop)}) : null");
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("ok", out var ok))
+            {
+                if (ok.GetBoolean()) return true;
+                var err = doc.RootElement.TryGetProperty("err", out var e) ? e.GetString() : "未知原因";
+                OnLog?.Invoke($"移除内联属性失败：{err}");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            OnLog?.Invoke("移除内联属性结果解析失败：" + ex.Message);
+        }
+        return false;
+    }
+
     /// <summary>执行页面内脚本，返回结果的 JSON 文本（异常时 "null"）。</summary>
     public async Task<string> EvalAsync(string js)
     {
