@@ -615,6 +615,7 @@ public class WebModeController
         styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
         styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
         AddRow(textGroup, "字形", styleRow);
+        AddRow(textGroup, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
 
         // 盒模型
         // 盒模型（px，▲▼ 微调（长按连续）/ 输入停顿即实时生效）
@@ -961,6 +962,46 @@ public class WebModeController
             if (innerBox is { IsLoaded: true }) return;   // 已经接过线
             if (cb.Template?.FindName("PART_EditableTextBox", cb) is TextBox inner)
                 WireInner(inner);
+        };
+        return cb;
+    }
+
+    /// <summary>
+    /// 文字对齐下拉（左 / 居中 / 右 / 两端）。
+    /// 探针的 SETTABLE 与 WebPatcher 的回写本来就不区分属性，所以这里只补 UI：
+    /// 选中即 ApplySet("text-align")，回显由 computed 值归一到四档（见 TextAlign）。
+    /// </summary>
+    private FrameworkElement MakeAlignCombo(WebNode n, string computed)
+    {
+        var cb = new ComboBox
+        {
+            Width = 96,
+            Height = 22,
+            MaxDropDownHeight = 160,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(5, 3, 5, 3),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            ItemContainerStyle = MakeFontItemStyle(),   // 与字体下拉同一套深色项样式
+            ToolTip = "文字水平对齐（左 / 居中 / 右 / 两端）",
+        };
+        foreach (var label in TextAlign.Labels) cb.Items.Add(label);
+        cb.SelectedIndex = TextAlign.IndexFromComputed(computed);
+
+        string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
+        int applied = cb.SelectedIndex;
+        cb.SelectionChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            int idx = cb.SelectedIndex;
+            if (idx < 0 || idx == applied) return;
+            applied = idx;
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath,
+                "text-align", TextAlign.ToCss(idx));
         };
         return cb;
     }

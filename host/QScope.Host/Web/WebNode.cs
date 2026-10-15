@@ -85,6 +85,9 @@ public class WebStyleInfo
     [JsonPropertyName("ff")] public string FontFamily { get; set; } = "";
     [JsonPropertyName("b")] public bool Bold { get; set; }
     [JsonPropertyName("i")] public bool Italic { get; set; }
+    /// <summary>computed text-align 原值（start/left/center/right/end/justify），
+    /// 面板回显时由 TextAlign 归一到四档。</summary>
+    [JsonPropertyName("ta")] public string TextAlign { get; set; } = "";
 
     // 盒模型当前值（面板回显用）
     [JsonPropertyName("mt")] public double MarginTop { get; set; }

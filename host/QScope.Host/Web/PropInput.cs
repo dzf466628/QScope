@@ -55,6 +55,37 @@ internal static class EditorKeys
 }
 
 /// <summary>
+/// 文字对齐的四档映射（网页侧对齐下拉用；PyQt 侧本来就有 alignment 下拉）。
+///
+/// computed text-align 的值比四档多：默认是 <c>start</c>（LTR 下即左），
+/// 显式写 <c>end</c> 则是右。面板只暴露四档，所以这里做一次归一：
+/// 下拉选哪一档 → 写哪条 CSS；computed 值 → 下拉回显哪一档。
+/// </summary>
+internal static class TextAlign
+{
+    /// <summary>下拉项文案（索引即档位）。</summary>
+    public static readonly string[] Labels = { "左", "居中", "右", "两端" };
+
+    /// <summary>档位 → 写进页面的 CSS 值。</summary>
+    public static string ToCss(int index) => index switch
+    {
+        1 => "center",
+        2 => "right",
+        3 => "justify",
+        _ => "left",
+    };
+
+    /// <summary>computed text-align → 下拉档位（未知/空按「左」，与浏览器默认一致）。</summary>
+    public static int IndexFromComputed(string? computed) => (computed ?? "").Trim().ToLowerInvariant() switch
+    {
+        "center" => 1,
+        "right" or "end" => 2,
+        "justify" => 3,
+        _ => 0,   // left / start / 空 / 其它
+    };
+}
+
+/// <summary>
 /// 数值微调步进语义（网页侧 MakeNum 与 PyQt 侧 MakeNumericEditor 共用一份）。
 /// </summary>
 internal static class NumericStep

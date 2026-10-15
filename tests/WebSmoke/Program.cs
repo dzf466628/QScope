@@ -298,6 +298,28 @@ public static class Program
             QScope.Host.Web.EditorKeys.Of("text", null) == QScope.Host.Web.EditorKeys.Of("text"));
         Check("焦点钥匙：带索引时仍含属性名（便于日志排查）",
             QScope.Host.Web.EditorKeys.Of("fontSize", 1).Contains("fontSize"));
+
+        // ---- 文字对齐四档映射（computed 值比四档多：start/end 要归一） ----
+        Check("对齐：computed 归一（left/start→左，end→右）",
+            QScope.Host.Web.TextAlign.IndexFromComputed("left") == 0
+            && QScope.Host.Web.TextAlign.IndexFromComputed("start") == 0
+            && QScope.Host.Web.TextAlign.IndexFromComputed("END") == 2);
+        Check("对齐：computed 归一（center/right/justify）",
+            QScope.Host.Web.TextAlign.IndexFromComputed("center") == 1
+            && QScope.Host.Web.TextAlign.IndexFromComputed("right") == 2
+            && QScope.Host.Web.TextAlign.IndexFromComputed("justify") == 3);
+        Check("对齐：未知/空值按「左」（与浏览器默认一致）",
+            QScope.Host.Web.TextAlign.IndexFromComputed("") == 0
+            && QScope.Host.Web.TextAlign.IndexFromComputed(null) == 0
+            && QScope.Host.Web.TextAlign.IndexFromComputed("blah") == 0);
+        Check("对齐：档位 → CSS 值（四档全对）",
+            QScope.Host.Web.TextAlign.ToCss(0) == "left"
+            && QScope.Host.Web.TextAlign.ToCss(1) == "center"
+            && QScope.Host.Web.TextAlign.ToCss(2) == "right"
+            && QScope.Host.Web.TextAlign.ToCss(3) == "justify");
+        Check("对齐：越界档位按「左」兜底",
+            QScope.Host.Web.TextAlign.ToCss(9) == "left"
+            && QScope.Host.Web.TextAlign.ToCss(-1) == "left");
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",
@@ -439,6 +461,27 @@ public static class Program
     var invalidCss = await cv.ExecuteScriptAsync(
         $"__qscope.set({JsonEncode(h1Path)}, 'width', 'not-a-css-width')");
     Check("非法 CSS 值被拒绝", invalidCss.Contains("\"ok\":false") && invalidCss.Contains("invalid CSS value"), invalidCss);
+
+    // 文字对齐：面板新控件走的正是这条链路（SETTABLE 早有 text-align，缺的只是 UI）
+    var setAlign = await cv.ExecuteScriptAsync(
+        $"__qscope.set({JsonEncode(h1Path)}, 'text-align', 'center')");
+    var alignNow = await cv.ExecuteScriptAsync(
+        $"getComputedStyle(document.querySelector({JsonEncode(h1Path)})).textAlign");
+    Check("SET text-align 生效（computed = center）",
+        setAlign.Contains("true") && alignNow.Contains("center"), $"{setAlign} / {alignNow}");
+
+    // 面板回显靠树快照里的 ta 字段：探针必须上报，否则下拉永远停在「左」
+    var enumForAlign = await cv.ExecuteScriptAsync("__qscope.enum()");
+    Check("树快照带上 text-align（面板回显用）",
+        enumForAlign.Contains("\"ta\":\"center\"") || enumForAlign.Contains("\"ta\" : \"center\""),
+        enumForAlign.Length > 400 ? enumForAlign[..400] : enumForAlign);
+
+    var setAlignBack = await cv.ExecuteScriptAsync(
+        $"__qscope.set({JsonEncode(h1Path)}, 'text-align', 'left')");
+    Check("SET text-align 可改回（左）",
+        setAlignBack.Contains("true")
+        && (await cv.ExecuteScriptAsync(
+            $"getComputedStyle(document.querySelector({JsonEncode(h1Path)})).textAlign")).Contains("left"));
 
     var nestedText = await cv.ExecuteScriptAsync(
         "(function(){var p=document.createElement('div');p.innerHTML='<span>child</span>';document.body.appendChild(p);" +

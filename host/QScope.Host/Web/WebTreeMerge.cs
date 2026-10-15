@@ -96,6 +96,7 @@ public static class WebTreeMerge
         return x.Color == y.Color && x.Background == y.Background
             && Math.Abs(x.FontSize - y.FontSize) < 0.01
             && x.FontFamily == y.FontFamily && x.Bold == y.Bold && x.Italic == y.Italic
+            && x.TextAlign == y.TextAlign
             && Math.Abs(x.MarginTop - y.MarginTop) < 0.01
             && Math.Abs(x.MarginRight - y.MarginRight) < 0.01
             && Math.Abs(x.MarginBottom - y.MarginBottom) < 0.01
