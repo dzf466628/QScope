@@ -19,6 +19,11 @@ public static class WebPatcher
         public string ElementPath { get; set; } = "";
         public string Prop { get; set; } = "";
         public string Value { get; set; } = "";
+        /// <summary>
+        /// true 表示这是 **HTML 属性**改动（placeholder/alt/href/target…）而不是样式属性：
+        /// 回写时写进标签（新增或替换该属性），不进 style。
+        /// </summary>
+        public bool IsAttribute { get; set; }
         public string IdAttr { get; set; } = "";
         public string ClassAttr { get; set; } = "";
         public string TagAttr { get; set; } = "";
@@ -284,7 +289,7 @@ public static class WebPatcher
                 // 否则若工程 CSS 中存在「唯一命中该元素」的规则且它声明了该属性 → 写 CSS 文件
                 //（改一个元素不会误伤共享同类/同标签的其他元素）；
                 // 找不到安全 CSS 目标 → 回退为 HTML 内联（合并或新增 style 属性）。
-                var styleProps = validChanges.Where(c => c.Prop != "text").ToList();
+                var styleProps = validChanges.Where(c => !c.IsAttribute && c.Prop != "text").ToList();
                 if (styleProps.Count > 0)
                 {
                     var styleRange = HtmlLocator.FindStyleValueRange(text, element);
@@ -344,6 +349,30 @@ public static class WebPatcher
                         // 有实际编辑才进入落盘集合（空补丁不参与写前校验）
                         if (cssFp.Edits.Count > 0 && !result.Files.Contains(cssFp))
                             result.Files.Add(cssFp);
+                    }
+                }
+
+                // --- 属性改动（placeholder / alt / href / target…）---
+                // 属性改动不进 style：有该属性就替换值，没有就在开标签 '>' 前插入
+                // （自闭合标签插在 '/' 之前，与 style 的插入方式一致）。
+                foreach (var ap in validChanges.Where(c => c.IsAttribute))
+                {
+                    var ar = HtmlLocator.FindAttrValueRange(text, element, ap.Prop);
+                    if (ar is { } range)
+                    {
+                        char aq = HtmlLocator.FindAttrQuote(text, element, ap.Prop);
+                        string escaped = aq == '\0'
+                            ? "\"" + EscapeAttr(ap.Value) + "\""
+                            : EscapeAttr(ap.Value, aq);
+                        if (!string.Equals(escaped, text.Substring(range.start, range.end - range.start), StringComparison.Ordinal))
+                            filePatch.Edits.Add(MakeEdit(text, range.start, range.end, escaped, $"属性 {ap.Prop}"));
+                    }
+                    else
+                    {
+                        int insertAt = element.OpenEnd;
+                        if (insertAt > 0 && text[insertAt - 1] == '/') insertAt--;
+                        filePatch.Edits.Add(MakeEdit(text, insertAt, insertAt,
+                            $" {ap.Prop}=\"{EscapeAttr(ap.Value)}\"", $"属性 {ap.Prop}（新增）"));
                     }
                 }
 

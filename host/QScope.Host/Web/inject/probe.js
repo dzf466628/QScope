@@ -162,6 +162,7 @@
       x: ownText(el),
       xt: ownTextTruncated(el),
       il: inlineDecls(el),
+      at: attrsOf(el),
       r: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)],
       v: visible,
       s: {
@@ -376,6 +377,34 @@
     return { ok: true };
   }
 
+  // 面板要显示/修改的属性（白名单，避免把整个标签的属性都倒出来）
+  var ATTR_REPORT = ["placeholder", "alt", "href", "target", "title", "name", "type"];
+  var ATTR_SETTABLE = ["placeholder", "alt", "href", "target", "title", "name"];
+
+  function attrsOf(el) {
+    var out = {};
+    for (var i = 0; i < ATTR_REPORT.length; i++) {
+      var k = ATTR_REPORT[i];
+      var v = el.getAttribute(k);
+      if (v !== null) out[k] = v;
+    }
+    return out;
+  }
+
+  function setAttrProp(path, attr, value) {
+    var el = resolve(path);
+    if (!el) return { ok: false, err: "element not found: " + path };
+    // 白名单：属性改动要能原样写回源码，只能放开"纯字符串属性"；
+    // type/value/checked 这类会改变控件语义或运行时状态的不放开
+    if (ATTR_SETTABLE.indexOf(attr) < 0) return { ok: false, err: "attribute not settable: " + attr };
+    try {
+      el.setAttribute(attr, value);
+    } catch (e) {
+      return { ok: false, err: String(e) };
+    }
+    return { ok: true };
+  }
+
   // ---------------- 通信 ----------------
 
   function send(msg) {
@@ -386,6 +415,7 @@
     enum: enumAll,
     locate: locate,
     set: setProp,
+    setattr: setAttrProp,
     unset: unsetProp,
     pick: setPick,
     path: cssPath,

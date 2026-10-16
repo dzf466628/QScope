@@ -292,6 +292,33 @@ public class WebBridge
         return false;
     }
 
+    /// <summary>
+    /// 设置元素的 HTML 属性（如 placeholder / alt / href）。失败返回 false 并带日志。
+    /// 与 <see cref="SetPropAsync"/> 的区别：属性写进标签，回写时也要写进标签（见 WebPatcher）。
+    /// </summary>
+    public async Task<bool> SetAttrAsync(string path, string attr, string value)
+    {
+        var json = await EvalAsync(
+            $"window.__qscope ? __qscope.setattr({JsonEncode(path)}, {JsonEncode(attr)}, {JsonEncode(value)}) : null");
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("ok", out var ok))
+            {
+                if (ok.GetBoolean()) return true;
+                var err = doc.RootElement.TryGetProperty("err", out var e) ? e.GetString() : "未知原因";
+                OnLog?.Invoke($"设置属性失败：{err}");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            OnLog?.Invoke("设置属性结果解析失败：" + ex.Message);
+        }
+        return false;
+    }
+
     /// <summary>执行页面内脚本，返回结果的 JSON 文本（异常时 "null"）。</summary>
     public async Task<string> EvalAsync(string js)
     {

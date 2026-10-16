@@ -649,6 +649,101 @@ public class WebModeController
             + "数值可 ▲▼ 微调（长按连续）；字体可下拉选择或直接输入");
         AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
             + "（段落按元素类型组织；本例没有的属性在下方「全部属性」里仍可修改）");
+
+        // ---- 类别专属段（OPT-001 第 3 步）----
+        // 这些是**HTML 属性**而不是样式：placeholder / alt / href / target。
+        // 走 ApplyAttr 通道（探针 setAttr + 回写进标签），与样式属性的 ApplySet 分开。
+        AddCategoryAttrRows(n, advanced);
+    }
+
+    /// <summary>属性名 → 是否走属性通道（而不是样式通道）。</summary>
+    private static bool IsAttrProp(string prop)
+        => prop is "placeholder" or "alt" or "href" or "target" or "title" or "name";
+
+    /// <summary>
+    /// 按元素类别补属性编辑器。放在主段落之后，避免打断既有顺序；
+    /// 元素没有的属性（如普通 div 没有 placeholder）直接不出现。
+    /// </summary>
+    private void AddCategoryAttrRows(WebNode n, GroupBox advanced)
+    {
+        string tag = n.Tag.ToUpperInvariant();
+        string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
+        string Attr(string k) => n.Attrs.TryGetValue(k, out var v) ? v : "";
+
+        // 输入表单：占位符（input/textarea 才有意义）
+        if (tag is "INPUT" or "TEXTAREA")
+            AddRow(NewGroup("输入表单"), "占位符", MakeAttrEditor(n, "placeholder", Attr("placeholder")));
+
+        // 图片媒体：alt 替代文本（img 才有）
+        if (tag == "IMG")
+            AddRow(NewGroup("图片与媒体"), "替代文本 alt", MakeAttrEditor(n, "alt", Attr("alt")));
+
+        // 链接：href 与 target
+        if (tag == "A")
+        {
+            var link = NewGroup("链接");
+            AddRow(link, "地址 href", MakeAttrEditor(n, "href", Attr("href")));
+            AddRow(link, "打开方式 target", MakeAttrEditor(n, "target", Attr("target")));
+        }
+
+        // 只读信息：input 的类型（不允许改——改类型会改变控件语义）
+        if (tag == "INPUT" && !string.IsNullOrEmpty(n.InputType))
+            AddRow(advanced, "type（只读）", n.InputType);
+    }
+
+    private TextBox MakeAttrEditor(WebNode n, string attr, string current)
+    {
+        var tb = MakeField(current);
+        string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
+        string _original = tb.Text ?? "";
+        void Commit()
+        {
+            if (_rendering) return;
+            string v = tb.Text ?? "";
+            if (v == _original) return;
+            _ = ApplyAttr(elPath, idAttr, classAttr, tagAttr, identityPath, attr, v);
+            _original = v;
+        }
+        // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），与样式属性同一套节奏
+        tb.Tag = DebouncedCommit.Bind(tb, () => !_rendering, Commit);
+        _editorKeys[tb] = EditorKeys.Of(attr);   // 面板重建后按属性键恢复焦点/光标
+        return tb;
+    }
+
+    /// <summary>属性改动的统一入口：先落页面，再记录（带 IsAttribute 标记供回写分流）。</summary>
+    private async Task ApplyAttr(string elPath, string idAttr, string classAttr, string tagAttr,
+        List<HtmlLocator.ElementIdentity> identityPath, string attr, string value)
+    {
+        if (_workdir == null) return;
+        if (string.IsNullOrWhiteSpace(_currentPage))
+        {
+            Log?.Invoke("当前页面 URL 路径无法安全解码，已拒绝记录源码改动");
+            return;
+        }
+        string page = _currentPage;
+        var prev = ResolveUndo(elPath, attr);   // 属性旧值从快照的 at 里取
+        bool ok = await _bridge.SetAttrAsync(elPath, attr, value);
+        if (!ok) return;
+        _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == attr);
+        _changes.Add(new WebPatcher.Change
+        {
+            PagePath = page,
+            ElementPath = elPath,
+            Prop = attr,
+            Value = value,
+            IdAttr = idAttr,
+            ClassAttr = classAttr,
+            TagAttr = tagAttr,
+            HasIdentitySnapshot = true,
+            IdentityPath = identityPath,
+            IsAttribute = true,
+        });
+        PushUndo(prev, elPath, attr, idAttr, classAttr, tagAttr, identityPath);
+        ChangesChanged?.Invoke();
+        ScheduleTreeRefresh();
+        ScheduleElementPreviewRefresh();
     }
 
     /// <summary>
@@ -1180,8 +1275,17 @@ public class WebModeController
         string? inlineValue = null;
         if (node != null && !isText)
         {
-            wasInline = node.InlineStyle.TryGetValue(prop.ToLowerInvariant(), out var iv);
-            inlineValue = iv;
+            if (IsAttrProp(prop))
+            {
+                // 属性通道：旧值在快照的 at 里；原本没有该属性 → null（撤销时移除）
+                wasInline = node.Attrs.TryGetValue(prop, out var av);
+                inlineValue = av;
+            }
+            else
+            {
+                wasInline = node.InlineStyle.TryGetValue(prop.ToLowerInvariant(), out var iv);
+                inlineValue = iv;
+            }
         }
         string? prevValue = prevChange != null ? prevChange.Value
             : isText ? node?.Text

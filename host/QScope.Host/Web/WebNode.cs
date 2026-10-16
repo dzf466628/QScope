@@ -31,6 +31,9 @@ public class WebNode : INotifyPropertyChanged
     /// 撤销靠它判断「该属性原本就写在内联里吗」：原本有 → 还原原值；
     /// 原本没有 → 移除内联，让样式回到样式表/默认。</summary>
     [JsonPropertyName("il")] public Dictionary<string, string> InlineStyle { get; set; } = new();
+    /// <summary>元素自身的 HTML 属性（面板白名单内的那些：placeholder/alt/href/target/
+    /// title/name/type）。属性改动走 setAttr 通道，回写时写进标签而不是 style。</summary>
+    [JsonPropertyName("at")] public Dictionary<string, string> Attrs { get; set; } = new();
     [JsonPropertyName("r")] public List<int> Rect { get; set; } = new() { 0, 0, 0, 0 }; // x,y,w,h
     [JsonPropertyName("v")] public bool Visible { get; set; }
     [JsonPropertyName("s")] public WebStyleInfo Style { get; set; } = new();

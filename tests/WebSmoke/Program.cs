@@ -771,6 +771,107 @@ public static class Program
     Check("修改后 HTML 仍可解析定位", reparse != null);
 
     // 5a) 安全回写回归（身份漂移、CSS 引用范围、属性引号、无直接文本、编码、事务回滚）
+    // ---- 属性回写（placeholder / alt / href：写进标签，不是 style）----
+    // 探针 setattr + 快照 at + WebPatcher 的属性分支，一条链都要过。
+    Console.WriteLine("---- 属性回写（placeholder/alt/href）----");
+    string attrRoot = Path.Combine(Path.GetTempPath(), "qscope_ws_attr_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(attrRoot);
+    try
+    {
+        string attrHtml = "<html><body>" +
+            "<input type=\"text\" id=\"nameBox\" placeholder=\"旧占位符\">" +
+            "<img id=\"pic\" src=\"a.png\" alt=\"旧替代文本\">" +
+            "<a id=\"lnk\" href=\"#old\">链接</a>" +
+            "</body></html>";
+        File.WriteAllText(Path.Combine(attrRoot, "attrs.html"), attrHtml, System.Text.Encoding.UTF8);
+
+        // 真实浏览器：setattr 生效 + 快照上报 at + 白名单守卫
+        cv.SetVirtualHostNameToFolderMapping("attrs.app", attrRoot, CoreWebView2HostResourceAccessKind.Allow);
+        var navAttr = new TaskCompletionSource<bool>();
+        void NavAttrHandler(object? s, CoreWebView2NavigationCompletedEventArgs e) => navAttr.TrySetResult(e.IsSuccess);
+        cv.NavigationCompleted += NavAttrHandler;
+        cv.Navigate("https://attrs.app/attrs.html");
+        bool attrNav = await Task.WhenAny(navAttr.Task, Task.Delay(20000)) == navAttr.Task && navAttr.Task.Result;
+        cv.NavigationCompleted -= NavAttrHandler;
+        Check("属性测试页加载", attrNav);
+
+        if (attrNav)
+        {
+            string boxPath = "input#nameBox";
+            var setPh = await cv.ExecuteScriptAsync(
+                $"__qscope.setattr({JsonEncode(boxPath)}, 'placeholder', '请输入姓名')");
+            var phNow = await cv.ExecuteScriptAsync(
+                $"document.querySelector({JsonEncode(boxPath)}).getAttribute('placeholder')");
+            Check("setattr 生效（placeholder 落进标签）",
+                setPh.Contains("true") && phNow.Contains("请输入姓名"), $"{setPh} / {phNow}");
+
+            var enumAttr = await cv.ExecuteScriptAsync("__qscope.enum()");
+            Check("树快照带上属性 at（面板回显用）",
+                enumAttr.Contains("\"at\":{") && enumAttr.Contains("placeholder"), enumAttr.Length > 200 ? enumAttr[..200] : enumAttr);
+
+            var guard = await cv.ExecuteScriptAsync(
+                $"__qscope.setattr({JsonEncode(boxPath)}, 'onclick', 'alert(1)')");
+            Check("setattr 白名单守卫（拒绝非白名单属性）",
+                guard.Contains("\"ok\":false") && guard.Contains("attribute not settable"), guard);
+
+            // alt 与 href 同样可用
+            var setAlt = await cv.ExecuteScriptAsync(
+                $"__qscope.setattr('img#pic', 'alt', '新替代文本')");
+            Check("setattr 生效（alt）", setAlt.Contains("true")
+                && (await cv.ExecuteScriptAsync("document.querySelector('img#pic').getAttribute('alt')")).Contains("新替代文本"));
+            var setHref = await cv.ExecuteScriptAsync(
+                $"__qscope.setattr('a#lnk', 'href', 'https://example.com')");
+            Check("setattr 生效（href）", setHref.Contains("true")
+                && (await cv.ExecuteScriptAsync("document.querySelector('a#lnk').getAttribute('href')")).Contains("example.com"));
+        }
+
+        // 纯逻辑：属性改动回写进标签（替换已有 + 新增不存在的）
+        // 路径格式与探针 cssPath 一致（body > tag，无 #id）
+        var attrPatch = QScope.Host.Web.WebPatcher.Build(attrRoot, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "attrs.html", ElementPath = "body > input", IdAttr = "nameBox",
+                Prop = "placeholder", Value = "请输入姓名", IsAttribute = true,
+            },
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "attrs.html", ElementPath = "body > a", IdAttr = "lnk",
+                Prop = "title", Value = "标题属性", IsAttribute = true,
+            },
+            // 属性与样式要分流：同一次 Build 里混着也不互相干扰
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "attrs.html", ElementPath = "body > img", IdAttr = "pic",
+                Prop = "border-radius", Value = "6px",
+            },
+        });
+        Check("属性补丁生成（2 处属性 + 1 处样式，共 3 处编辑）",
+            attrPatch.TotalEdits == 3, $"edits={attrPatch.TotalEdits}");
+        var (attrApplyOk, attrApplyMsg) = QScope.Host.Web.WebPatcher.Apply(attrPatch);
+        string attrAfter = File.ReadAllText(Path.Combine(attrRoot, "attrs.html"), System.Text.Encoding.UTF8);
+        Check("属性落盘：替换已有 placeholder",
+            attrApplyOk && attrAfter.Contains("placeholder=\"请输入姓名\""), attrApplyMsg);
+        Check("属性落盘：新增不存在的 title 属性",
+            attrAfter.Contains("title=\"标题属性\""), attrAfter);
+        Check("属性落盘：同一次提交里的样式改动仍写进 style",
+            attrAfter.Contains("border-radius: 6px"), attrAfter);
+
+        // 测完导航回主页面：后面的用例都基于 index.html 的 h1，留在 attrs 页会让
+        // 它们全部拿到 null（本次就是这么踩的）
+        var navBack = new TaskCompletionSource<bool>();
+        void NavBackHandler(object? s, CoreWebView2NavigationCompletedEventArgs e) => navBack.TrySetResult(e.IsSuccess);
+        cv.NavigationCompleted += NavBackHandler;
+        cv.Navigate("https://qscope.app/index.html");
+        bool backOk = await Task.WhenAny(navBack.Task, Task.Delay(20000)) == navBack.Task && navBack.Task.Result;
+        cv.NavigationCompleted -= NavBackHandler;
+        Check("属性测试后回到主页面", backOk);
+    }
+    finally
+    {
+        try { Directory.Delete(attrRoot, true); } catch { /* ignore */ }
+    }
+
     Console.WriteLine("---- WebPatcher 安全回归 ----");
     string regressionRoot = Path.Combine(Path.GetTempPath(), "qscope_webpatch_reg_" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(regressionRoot);
