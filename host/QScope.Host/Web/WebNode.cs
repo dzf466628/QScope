@@ -57,6 +57,12 @@ public class WebNode : INotifyPropertyChanged
     /// <summary>显示数据自上次构建属性面板后是否变化（树刷新时避免无谓重建面板）。</summary>
     [JsonIgnore] public bool PropsDirty { get; set; } = true;
 
+    /// <summary>元素类别中文名（树上的小徽标；由 ElementProfile 现算，不落快照）。</summary>
+    [JsonIgnore]
+    public string CategoryLabel =>
+        QScope.Host.Services.ElementProfile.CategoryLabel(
+            QScope.Host.Services.ElementProfile.Dominant(WebNodeFacts.Of(this)));
+
     public string RectText => Rect is { Count: 4 } r ? $"{r[0]},{r[1]} · {r[2]}×{r[3]}" : "";
 
     public string DisplayTitle

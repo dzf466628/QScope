@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Windows;
 
+using QScope.Host.Services;
+
 namespace QScope.Host.Web;
 
 /// <summary>
@@ -20,18 +22,22 @@ internal static class WebTreeFilter
     /// </summary>
     /// <param name="kw">关键字（调用方已 Trim）；空串表示不过滤关键字。</param>
     /// <param name="showHidden">是否显示隐藏元素（Visible=false：display:none / 0×0 等）。</param>
+    /// <param name="category">只显示该类别的元素（null 表示不过滤类别）。
+    /// 命中与否按 <see cref="ElementProfile.Dominant"/> 现算——类别不落快照，
+    /// 改分类规则时过滤行为自动跟着变，不会出现"树上是新类别、过滤还是老规则"。</param>
     public static void Apply(IEnumerable<WebNode> roots, string kw, bool showHidden,
-        List<WebNode> changed)
+        List<WebNode> changed, ElementCategory? category = null)
     {
-        foreach (var r in roots) Eval(r, kw, showHidden, changed);
+        foreach (var r in roots) Eval(r, kw, showHidden, category, changed);
     }
 
     /// <returns>节点自身或任一子孙是否可见（供父节点决定是否保留作路径）。</returns>
-    private static bool Eval(WebNode n, string kw, bool showHidden, List<WebNode> changed)
+    private static bool Eval(WebNode n, string kw, bool showHidden,
+        ElementCategory? category, List<WebNode> changed)
     {
         bool kidVisible = false;
         foreach (var k in n.Kids)
-            if (Eval(k, kw, showHidden, changed)) kidVisible = true;
+            if (Eval(k, kw, showHidden, category, changed)) kidVisible = true;
 
         bool keywordHit = kw.Length == 0
             || n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase)
@@ -40,7 +46,10 @@ internal static class WebTreeFilter
             || n.Text.Contains(kw, StringComparison.OrdinalIgnoreCase);
 
         // 隐藏元素默认不显示；但它的子孙若可见，父节点仍要留着当路径。
-        bool self = keywordHit && (showHidden || n.Visible);
+        // 类别过滤：只留命中类别的节点自身；它的祖先仍保留作路径（kidVisible）
+        bool catHit = category == null
+            || ElementProfile.Dominant(WebNodeFacts.Of(n)) == category;
+        bool self = keywordHit && catHit && (showHidden || n.Visible);
         bool visible = self || kidVisible;
 
         var newVis = visible ? Visibility.Visible : Visibility.Collapsed;

@@ -411,6 +411,47 @@ public static class Program
             Check("分类：任何元素都有「标识」段",
                 Profile.SectionsFor(h1).Contains(Sec.Identity) && Profile.SectionsFor(img).Contains(Sec.Identity));
 
+            // 树上徽标：类别名由节点现算（不落快照，改分类规则时自动跟着变）
+            Check("徽标：WebNode.CategoryLabel 反映主导类别",
+                new WN { Tag = "H1", Text = "标题" }.CategoryLabel == "文本"
+                && new WN { Tag = "IMG" }.CategoryLabel == "图片媒体"
+                && new WN { Tag = "DIV" }.CategoryLabel == "容器布局",
+                $"{new WN { Tag = "H1" }.CategoryLabel}/{new WN { Tag = "IMG" }.CategoryLabel}/{new WN { Tag = "DIV" }.CategoryLabel}");
+
+            // 树按类别过滤（与关键字/隐藏开关叠加）：只留命中类别，祖先留作路径
+            var filterTree = new System.Collections.ObjectModel.ObservableCollection<WN>
+            {
+                new WN
+                {
+                    Tag = "DIV",
+                    Kids = new System.Collections.ObjectModel.ObservableCollection<WN>
+                    {
+                        new WN { Tag = "H1", Text = "标题" },
+                        new WN { Tag = "IMG" },
+                        new WN { Tag = "DIV", Kids = new System.Collections.ObjectModel.ObservableCollection<WN> { new WN { Tag = "SPAN", Text = "子文本" } } },
+                    },
+                },
+            };
+            var fChanged = new List<WN>();
+            QScope.Host.Web.WebTreeFilter.Apply(filterTree, "", false, fChanged, Cat.Media);
+            var outer = filterTree[0];
+            var imgNode = outer.Kids![1];
+            var titleNode = outer.Kids![0];
+            var inner = outer.Kids![2];
+            Check("类别过滤：只看图片媒体时，命中项可见、同类之外的不可见",
+                imgNode.UIVisible == Visibility.Visible
+                && titleNode.UIVisible == Visibility.Collapsed
+                && inner.Kids![0].UIVisible == Visibility.Collapsed,
+                $"img={imgNode.UIVisible} h1={titleNode.UIVisible} span={inner.Kids![0].UIVisible}");
+            Check("类别过滤：祖先保留作路径（否则命中项根本展不出来）",
+                outer.UIVisible == Visibility.Visible && inner.UIVisible == Visibility.Visible,
+                $"outer={outer.UIVisible} inner={inner.UIVisible}");
+            QScope.Host.Web.WebTreeFilter.Apply(filterTree, "", false, new List<WN>(), null);
+            Check("类别过滤：选回「全部类别」即全部恢复",
+                filterTree[0].UIVisible == Visibility.Visible
+                && filterTree[0].Kids![0].UIVisible == Visibility.Visible
+                && filterTree[0].Kids![2].Kids![0].UIVisible == Visibility.Visible);
+
             // 节点 → 分类信号（WebNodeFacts）：分类逻辑的输入最容易和探针字段对不上，
             // 所以这一层也要钉住。
             var h1Node = new WN { Tag = "H1", Text = "标题" };

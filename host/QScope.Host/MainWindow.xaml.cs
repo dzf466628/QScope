@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     // 与网页侧 WebModeController._editorKeys 同一套办法。
     private readonly Dictionary<TextBox, string> _editorKeys = new();
     private bool _syncingFromProbe;
+    /// <summary>树过滤：只看某类别的元素（null = 全部）。网页与 PyQt 共用这一个下拉。</summary>
+    private QScope.Host.Services.ElementCategory? _selectedCategory;
     /// <summary>PyQt 模式的撤销栈：(控件 hexid, 属性名)。改动由探针记原值，
     /// 这里只记"改了哪个控件的哪个属性"的顺序，Ctrl+Z 时按序发 UNSET。</summary>
     private readonly List<(string Id, string Prop)> _pyqtUndo = new();
@@ -223,6 +225,14 @@ public partial class MainWindow : Window
                 "内嵌浏览器进程已退出，页面不可用。\n请重新选择工程打开。",
                 "QScope · 网页工程", MessageBoxButton.OK, MessageBoxImage.Warning);
         });
+
+        // ---- 树的类别过滤下拉（网页与 PyQt 共用；类别由 ElementProfile 现算）----
+        CmbCategory.Items.Add(new CategoryOption("全部类别", null));
+        foreach (var cat in Enum.GetValues<QScope.Host.Services.ElementCategory>()
+            .Where(c => c != QScope.Host.Services.ElementCategory.Unknown))
+            CmbCategory.Items.Add(new CategoryOption(
+                QScope.Host.Services.ElementProfile.CategoryLabel(cat), cat));
+        CmbCategory.SelectedIndex = 0;
 
         // ---- 浏览器视口预设（常用比例 / 各端尺寸） ----
         CmbViewport.ItemsSource = new List<ViewportOption>
@@ -2074,6 +2084,12 @@ public partial class MainWindow : Window
         return null;
     }
 
+    /// <summary>类别下拉的选项：显示名 + 可空类别（null = 全部类别）。</summary>
+    private sealed record CategoryOption(string Label, QScope.Host.Services.ElementCategory? Value)
+    {
+        public override string ToString() => Label;   // ComboBox 直接显示它
+    }
+
     private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         // 网页模式：同一棵树选中 DOM 节点 → 控制器渲染属性并定位页面
@@ -2135,10 +2151,23 @@ public partial class MainWindow : Window
     private void HiddenFilter_Changed(object sender, RoutedEventArgs e)
     {
         _showHidden = ChkHidden.IsChecked == true;
-        // 网页模式同样有隐藏元素（display:none / 0×0 的 Modal、Overlay），
-        // 这个开关以前只走 PyQt 过滤，网页模式点了没反应。
+        ApplyCurrentFilter();
+    }
+
+    /// <summary>类别下拉：网页与 PyQt 共用（与关键字/隐藏开关叠加）。</summary>
+    private void CategoryFilter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        // ComboBox 初始化时会先触发一次 SelectedIndex 设置，此时还没填项
+        if (CmbCategory.SelectedItem is not CategoryOption opt) return;
+        _selectedCategory = opt.Value;
+        ApplyCurrentFilter();
+    }
+
+    /// <summary>把关键字 + 隐藏 + 类别三个条件一起作用到当前模式的树上。</summary>
+    private void ApplyCurrentFilter()
+    {
         if (_mode == "web")
-            _web.ApplyFilter(TxtSearch.Text, _showHidden);
+            _web.ApplyFilter(TxtSearch.Text, _showHidden, _selectedCategory);
         else
             ApplyFilter();
     }
@@ -2164,6 +2193,11 @@ public partial class MainWindow : Window
             foreach (var k in n.Kids)
                 if (Eval(k)) kidVisible = true;
             bool self = KeywordMatch(n);
+            // 类别过滤（与网页侧同规则）：只留命中类别的节点自身，祖先仍留作路径
+            if (_selectedCategory != null &&
+                QScope.Host.Services.ElementProfile.Dominant(
+                    QScope.Host.Services.UiNodeFacts.Of(n)) != _selectedCategory)
+                self = false;
             // 默认不显示隐藏控件（灰色节点），除非它有可见子节点需要展开
             if (!_showHidden && !n.Visible) self = false;
             bool visible = self || kidVisible;

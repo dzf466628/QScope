@@ -150,6 +150,8 @@
                            VerticalAlignment="Center" TextAlignment="Center" FontWeight="Bold"/>
                 <TextBlock Text="{Binding DisplayTitle}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding CategoryLabel}" Margin="6,0,0,0" FontSize="10"
+                           Foreground="{StaticResource TextDimBrush}" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding StatusGlyph}" Margin="6,0,0,0"
                            Foreground="{StaticResource WarnBrush}" FontSize="10"
                            VerticalAlignment="Center"/>
@@ -167,6 +169,8 @@
                            VerticalAlignment="Center" TextAlignment="Center" FontWeight="Bold"/>
                 <TextBlock Text="{Binding DisplayTitle}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding CategoryLabel}" Margin="6,0,0,0" FontSize="10"
+                           Foreground="{StaticResource TextDimBrush}" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding StatusGlyph}" Margin="6,0,0,0"
                            Foreground="{StaticResource WarnBrush}" FontSize="10"
                            VerticalAlignment="Center"/>
@@ -335,6 +339,9 @@
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="TxtSearch" Padding="8,3" Height="26" VerticalContentAlignment="Center" TextChanged="TxtSearch_TextChanged"/>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ComboBox x:Name="CmbCategory" Width="92" Height="26" Margin="6,0,4,0"
+                                      ToolTip="只看某一类别的元素"
+                                      SelectionChanged="CategoryFilter_Changed"/>
                             <CheckBox x:Name="ChkInternal" Content="内部" Margin="6,0,4,0" VerticalAlignment="Center"
                                       ToolTip="显示 Qt 内部窗口" Checked="InternalFilter_Changed" Unchecked="InternalFilter_Changed"/>
                             <CheckBox x:Name="ChkHidden" Content="隐藏" Margin="2,0,4,0" VerticalAlignment="Center"

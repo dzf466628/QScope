@@ -96,6 +96,12 @@ public class UiNode : INotifyPropertyChanged
     /// 属性面板，避免每次 dump 都重建导致滚动位置归零、正在输入的编辑被清掉。
     /// 新节点默认 true（首次选中必然渲染）。
     /// </summary>
+    /// <summary>元素类别中文名（树上的小徽标；由 ElementProfile 现算，不落快照）。</summary>
+    [JsonIgnore]
+    public string CategoryLabel =>
+        QScope.Host.Services.ElementProfile.CategoryLabel(
+            QScope.Host.Services.ElementProfile.Dominant(QScope.Host.Services.UiNodeFacts.Of(this)));
+
     [JsonIgnore] public bool PropsDirty { get; set; } = true;
 
     public string DisplayTitle

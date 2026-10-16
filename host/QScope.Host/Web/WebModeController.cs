@@ -195,6 +195,7 @@ public class WebModeController
         _pendingPickPath = null;
         _lastFilterKw = "";
         _lastShowHidden = false;
+        _lastCategory = null;
         if (_changes.Count > 0)
             Log?.Invoke($"已丢弃 {_changes.Count} 处未保存改动（切换工程）");
         _changes.Clear();
@@ -347,7 +348,7 @@ public class WebModeController
 
         // 合并后维持搜索过滤（用最近一次关键字与隐藏开关，
         // 避免 SET 防抖刷新把搜索状态/隐藏过滤冲掉）
-        ApplyFilter(_lastFilterKw, _lastShowHidden);
+        ApplyFilter(_lastFilterKw, _lastShowHidden, _lastCategory);
 
         // 导航/重载后页面脚本已重新初始化（拾取被重置为关闭），
         // 若开关仍处于选中态，重新下发保持状态一致
@@ -506,6 +507,7 @@ public class WebModeController
 
     private string _lastFilterKw = "";   // 记住当前过滤词：树刷新（SET 防抖）时保持搜索状态
     private bool _lastShowHidden;        // 记住「显示隐藏元素」：同上，刷新后不能丢
+    private ElementCategory? _lastCategory;   // 记住「只看某类别」：同上，刷新后不能丢
 
     /// <summary>
     /// 过滤 DOM 树：关键字匹配 + 是否显示隐藏元素。
@@ -515,15 +517,17 @@ public class WebModeController
     /// 这一点必须由这里实现：主窗口的 隐藏/内部 勾选框以前只走 PyQt 的过滤逻辑，
     /// 在网页模式下是「点了没反应」的死控件。
     /// </summary>
-    public void ApplyFilter(string keyword, bool showHidden = false)
+    public void ApplyFilter(string keyword, bool showHidden = false,
+        ElementCategory? category = null)
     {
         _lastFilterKw = keyword?.Trim() ?? "";
         _lastShowHidden = showHidden;
+        _lastCategory = category;
         // UIVisible 是普通属性，WPF 绑定不会自动感知变化；可见性翻转过的节点
         // 必须手动触发绑定刷新，否则输入搜索词后树不更新（要等下一次树刷新）
         // （判定本身见 WebTreeFilter，WebSmoke 直接链接它做回归）
         var changed = new List<WebNode>();
-        WebTreeFilter.Apply(_rootList, _lastFilterKw, showHidden, changed);
+        WebTreeFilter.Apply(_rootList, _lastFilterKw, showHidden, changed, category);
         foreach (var n in changed) n.RaiseChanged();
     }
 
