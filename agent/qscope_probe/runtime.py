@@ -18,6 +18,9 @@
 """
 from __future__ import annotations
 
+# 读不到可靠原值（该属性不支持撤销）的哨兵
+_UNSUPPORTED = object()
+
 import atexit
 import json
 import os
@@ -172,6 +175,11 @@ class ProbeRuntime:
         self._rich_overrides = weakref.WeakKeyDictionary()
         # 记录用户在属性面板改了哪些属性（用于 PATCH 回写）
         self._user_changes = weakref.WeakKeyDictionary()
+        # 撤销：每个 (控件, 属性) 的"改动前原值"栈（同属性改多次 = 多步可退）。
+        # 值语义：字符串 = 用 SET 改回去；None = 原本无覆盖，移除覆盖即回到原状。
+        self._undo_history = weakref.WeakKeyDictionary()
+        # 第一次改字体前存下的原字体（撤销时按属性还原字号/粗体/斜体/下划线/删除线）
+        self._orig_font = weakref.WeakKeyDictionary()
 
     def _notify(self, kind: str, detail: str = "") -> None:
         """发带会话标识的控制通知，避免目标程序 stdout 偶然撞协议。"""
@@ -606,6 +614,13 @@ class ProbeRuntime:
                 continue
             for prop in committed:
                 changes.pop(prop, None)
+                # 已写进源码 = 新的基线：这些属性的撤销历史一并作废，
+                # 否则 Ctrl+Z 会把控件改回旧值、而源码里已是新值，两边对不上。
+                hist = self._undo_history.get(widget)
+                if hist:
+                    hist.pop(prop, None)
+                    if not hist:
+                        self._undo_history.pop(widget, None)
             if not changes:
                 self._user_changes.pop(widget, None)
 
@@ -990,6 +1005,7 @@ class ProbeRuntime:
             self.log(f"SET widget not found: {hexid}")
             return
         try:
+            self._push_undo(w, prop)   # 改动前记原值：Ctrl+Z 靠它回退
             self.apply_set(w, prop, value)
             self._user_changes.setdefault(w, {})[prop] = value
             if w is self.selected_widget:
@@ -1241,6 +1257,254 @@ class ProbeRuntime:
         elif prop == "spacing":
             lay.setSpacing(max(0, int(float(value))))
 
+    # ---------------- 撤销（UNSET:<hexid>:<prop>） ----------------
+
+    # QSS 覆盖键 → 属性名：撤销这些属性时移除覆盖即回到原状
+    _QSS_KEY_OF_PROP = {
+        "fg": "color", "bg": "background-color",
+        "fontSize": "font-size", "bold": "font-weight", "italic": "font-style",
+        "underline": "text-decoration", "strikeout": "text-decoration",
+    }
+    _FONT_PROPS = ("fontSize", "bold", "italic", "underline", "strikeout")
+
+    def _read_prop(self, w, prop: str):
+        """读「撤销这一步要还原成什么」。
+
+        返回值语义：
+        - None：原本没有我们的覆盖 → 撤销 = 移除覆盖（回到原状）
+        - ("css", 覆盖键, 旧声明值)：撤销 = 把该声明写回覆盖
+        - ("font", 字体属性值, 覆盖键, 旧声明值)：字体类属性，两者都要还原
+        - 字符串：撤销 = 用 SET 把该值写回去（文本 / 几何 / 提示等直接属性）
+        - _UNSUPPORTED：读不到可靠原值 → 该属性不支持撤销
+        """
+        try:
+            if prop in ("x", "y", "w", "h"):
+                g = w.geometry()
+                return str({"x": g.x(), "y": g.y(), "w": g.width(), "h": g.height()}[prop])
+            if prop in ("text", "plainText"):
+                getter = getattr(w, "text", None)
+                if callable(getter):
+                    return getter()
+                if bool(w.isWindow()) and callable(getattr(w, "windowTitle", None)):
+                    return w.windowTitle()
+                return _UNSUPPORTED
+            if prop in ("fg", "bg"):
+                key = self._QSS_KEY_OF_PROP[prop]
+                cur = (self._style_overrides.get(w) or {}).get(key)
+                return None if cur is None else ("css", key, cur)
+            if prop == "fontSize":
+                cur = (self._style_overrides.get(w) or {}).get("font-size")
+                if cur is None:
+                    return None
+                return ("font", w.font().pointSize(), "font-size", cur)
+            if prop in ("bold", "italic", "underline", "strikeout"):
+                key = self._QSS_KEY_OF_PROP[prop]
+                cur = (self._style_overrides.get(w) or {}).get(key)
+                if cur is None:
+                    return None
+                f = w.font()
+                v = {"bold": f.bold(), "italic": f.italic(),
+                     "underline": f.underline(), "strikeout": f.strikeOut()}[prop]
+                return ("font", v, key, cur)
+            if prop == "alignment":
+                getter = getattr(w, "alignment", None)
+                return str(int(getter())) if callable(getter) else _UNSUPPORTED
+            if prop == "toolTip":
+                return w.toolTip()
+            if prop == "placeholderText":
+                getter = getattr(w, "placeholderText", None)
+                return getter() if callable(getter) else _UNSUPPORTED
+            if prop == "windowTitle":
+                return w.windowTitle()
+            if prop == "enabled":
+                return "1" if w.isEnabled() else "0"
+            if prop == "checked":
+                getter = getattr(w, "isChecked", None)
+                return ("1" if getter() else "0") if callable(getter) else _UNSUPPORTED
+            if prop == "value":
+                getter = getattr(w, "value", None)
+                return str(getter()) if callable(getter) else _UNSUPPORTED
+            if prop == "minimumWidth":
+                return str(w.minimumWidth())
+            if prop == "minimumHeight":
+                return str(w.minimumHeight())
+            if prop == "maximumWidth":
+                return str(w.maximumWidth())
+            if prop == "maximumHeight":
+                return str(w.maximumHeight())
+            if prop == "scaledContents":
+                getter = getattr(w, "hasScaledContents", None)
+                return ("1" if getter() else "0") if callable(getter) else _UNSUPPORTED
+            if prop == "styleSheet":
+                return w.styleSheet() or None
+        except Exception:
+            return _UNSUPPORTED
+        return _UNSUPPORTED
+
+    @staticmethod
+    def _set_font_attr(w, prop: str, v) -> None:
+        """只改字体的某一个属性（撤销时按属性还原，不整份覆盖）。"""
+        try:
+            from PyQt6.QtGui import QFont
+            f = QFont(w.font())
+            if prop == "fontSize":
+                f.setPointSize(max(1, int(v)))
+            elif prop == "bold":
+                f.setBold(bool(v))
+            elif prop == "italic":
+                f.setItalic(bool(v))
+            elif prop == "underline":
+                f.setUnderline(bool(v))
+            elif prop == "strikeout":
+                f.setStrikeOut(bool(v))
+            w.setFont(f)
+        except Exception:
+            pass
+
+    def _apply_history_value(self, w, prop: str, old) -> None:
+        """把属性还原成历史里的旧值。"""
+        if old is None:
+            self._restore_original(w, prop)
+        elif isinstance(old, tuple) and old[0] == "css":
+            ov = self._style_overrides.setdefault(w, {})
+            ov[old[1]] = old[2]
+            self._apply_overrides(w)
+        elif isinstance(old, tuple) and old[0] == "font":
+            self._set_font_attr(w, prop, old[1])
+            ov = self._style_overrides.setdefault(w, {})
+            ov[old[2]] = old[3]
+            self._apply_overrides(w)
+        else:
+            self.apply_set(w, prop, old)
+
+    @staticmethod
+    def _user_value_of(prop: str, old):
+        """历史旧值 → 该属性在 _user_changes 里应记的用户值（None = 不再有改动）。"""
+        if old is None:
+            return None
+        if isinstance(old, tuple):
+            if old[0] == "css":
+                return old[2]
+            if old[0] == "font":
+                return str(old[1]) if prop == "fontSize" else ("1" if old[1] else "0")
+        return str(old)
+
+    def _push_undo(self, w, prop: str) -> None:
+        """改动前记录原值（同属性多次改 = 多步可退）。"""
+        old = self._read_prop(w, prop)
+        if old is _UNSUPPORTED:
+            return   # 读不到原值：该属性不进撤销历史（UNSET 时如实回报）
+        hist = self._undo_history.get(w)
+        if hist is None:
+            hist = {}
+            self._undo_history[w] = hist
+        stack = hist.setdefault(prop, [])
+        stack.append(old)
+        if len(stack) > 50:   # 单属性最多留 50 步，防长时间调参把内存撑起来
+            del stack[0]
+
+    def _restore_original(self, w, prop: str) -> None:
+        """把属性恢复到"我们从未覆盖过"的状态：移除 QSS 覆盖 + 还原字体属性。"""
+        key = self._QSS_KEY_OF_PROP.get(prop)
+        if key:
+            ov = self._style_overrides.get(w)
+            if ov is not None:
+                ov.pop(key, None)
+                if not ov:
+                    self._style_overrides.pop(w, None)
+            if prop in ("underline", "strikeout"):
+                uc = self._user_changes.get(w)
+                if uc:
+                    uc.pop(prop, None)
+        if prop in self._FONT_PROPS:
+            orig = self._orig_font.get(w)
+            if orig is not None:
+                try:
+                    from PyQt6.QtGui import QFont
+                    f = QFont(w.font())
+                    if prop == "fontSize":
+                        f.setPointSize(orig.pointSize())
+                    elif prop == "bold":
+                        f.setBold(orig.bold())
+                    elif prop == "italic":
+                        f.setItalic(orig.italic())
+                    elif prop == "underline":
+                        f.setUnderline(orig.underline())
+                    elif prop == "strikeout":
+                        f.setStrikeOut(orig.strikeOut())
+                    w.setFont(f)
+                except Exception:
+                    pass
+        if prop in ("underline", "strikeout"):
+            # text-decoration 是下划线/删除线共用的：按当前字体状态重算（没有则移除该覆盖）
+            f = w.font()
+            parts = []
+            try:
+                if f.underline():
+                    parts.append("underline")
+                if f.strikeOut():
+                    parts.append("line-through")
+            except Exception:
+                pass
+            ov = self._style_overrides.get(w)
+            if ov is not None:
+                if parts:
+                    ov["text-decoration"] = " ".join(parts)
+                else:
+                    ov.pop("text-decoration", None)
+                    if not ov:
+                        self._style_overrides.pop(w, None)
+        self._apply_overrides(w)
+
+    def apply_unset(self, w, prop: str) -> bool:
+        """撤销一步：把属性还原成上一次改动前的值。返回是否真的退了一步。"""
+        hist = self._undo_history.get(w)
+        stack = hist.get(prop) if hist else None
+        if not stack:
+            return False
+        old = stack.pop()
+        if not stack:
+            hist.pop(prop, None)
+            if not hist:
+                self._undo_history.pop(w, None)
+        # 改动记录同步：撤销后该属性的"用户值"回到上一步；没有上一步就整条移除，
+        # 这样 PATCH 回写与"未回写控件数"都自动跟着回退。
+        uc = self._user_changes.get(w)
+        if uc is not None:
+            if stack:
+                nv = self._user_value_of(prop, old)
+                if nv is None:
+                    uc.pop(prop, None)
+                else:
+                    uc[prop] = nv
+            else:
+                uc.pop(prop, None)
+            if not uc:
+                self._user_changes.pop(w, None)
+        self._apply_history_value(w, prop, old)
+        return True
+
+    def handle_unset(self, payload: str) -> None:
+        """格式 UNSET:<hexid>:<prop> —— 撤销一步（还原到该属性上一次改动前的值）。"""
+        parts = payload.split(":", 1)
+        if len(parts) != 2:
+            self.log(f"bad UNSET: {payload!r}")
+            return
+        hexid, prop = parts[0], parts[1]
+        w = self.find_widget(hexid)
+        if w is None:
+            self.log(f"撤销失败：控件已不存在（{hexid}）")
+            return
+        try:
+            if not self.apply_unset(w, prop):
+                self.log(f"撤销：{prop} 没有可撤销的改动（或该属性不支持撤销）")
+                return
+            if w is self.selected_widget:
+                self.highlight(w, "#FF3296", select=True)
+            self.dump("unset")
+        except Exception as e:
+            self.log(f"UNSET {prop} error: {e!r}")
+
     def _style_override(self, w, key: str, css_value: str) -> None:
         """通过合法的 QSS 规则注入覆盖，兼容已有选择器样式表。"""
         if w not in self._orig_stylesheet:
@@ -1250,7 +1514,24 @@ class ProbeRuntime:
             ov = {}
             self._style_overrides[w] = ov
         ov[key] = css_value
-        base = self._orig_stylesheet[w] or ""
+        self._apply_overrides(w)
+        if key in {"color", "font-size", "font-family", "font-weight",
+                   "font-style", "text-decoration"}:
+            self._apply_rich_style(w, key, css_value)
+
+    def _apply_overrides(self, w) -> None:
+        """按「原始样式表 + 当前覆盖」重建控件样式表；覆盖清空则原样还原。
+
+        撤销时移除某条覆盖后必须走这里重建，否则控件上还留着旧声明
+        （表现为"撤了没反应"）。"""
+        base = self._orig_stylesheet.get(w) or ""
+        ov = self._style_overrides.get(w) or {}
+        if not ov:
+            try:
+                w.setStyleSheet(base)
+            except Exception:
+                pass
+            return
         declarations = " ".join(f"{k}: {v};" for k, v in ov.items())
         if "{" in base:
             selector = type(w).__name__
@@ -1269,10 +1550,10 @@ class ProbeRuntime:
             if css:
                 css += "; "
             css += declarations
-        w.setStyleSheet(css)
-        if key in {"color", "font-size", "font-family", "font-weight",
-                   "font-style", "text-decoration"}:
-            self._apply_rich_style(w, key, css_value)
+        try:
+            w.setStyleSheet(css)
+        except Exception:
+            pass
 
     @staticmethod
     def _qss_font_family(value: str) -> str:
@@ -1283,14 +1564,19 @@ class ProbeRuntime:
         escaped = value.replace("\\", "\\\\").replace("'", "\\'")
         return f"'{escaped}'"
 
-    @staticmethod
-    def _set_font(w, family=None, point_size=None, bold=None, italic=None,
+    def _set_font(self, w, family=None, point_size=None, bold=None, italic=None,
                   underline=None, strikeout=None) -> None:
         """Apply font edits through QFont so the visible widget and tree agree."""
         setter = getattr(w, "setFont", None)
         if not callable(setter):
             return
         from PyQt6.QtGui import QFont
+        # 第一次改字体前留一份原字体：撤销要按属性还原（字号/粗体/斜体/下划线/删除线）
+        if w not in self._orig_font:
+            try:
+                self._orig_font[w] = QFont(w.font())
+            except Exception:
+                pass
         font = QFont(w.font())
         if family is not None:
             font.setFamily(str(family).strip())
@@ -1462,6 +1748,8 @@ class ProbeRuntime:
                     self.select_by_id(line[7:].strip())
                 elif line.startswith("SET:"):
                     self.handle_set(line[4:])
+                elif line.startswith("UNSET:"):
+                    self.handle_unset(line[6:])
                 elif line.startswith("SETSEG:"):
                     self.handle_set_segment(line[7:])
                 elif line.startswith("PATCH:"):

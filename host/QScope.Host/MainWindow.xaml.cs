@@ -37,8 +37,10 @@ public partial class MainWindow : Window
     // 与网页侧 WebModeController._editorKeys 同一套办法。
     private readonly Dictionary<TextBox, string> _editorKeys = new();
     private bool _syncingFromProbe;
-    /// <summary>PyQt 模式的撤销未实现：提示只在会话里说一次，别每次 Ctrl+Z 都刷日志。</summary>
-    private bool _pyqtUndoHinted;
+    /// <summary>PyQt 模式的撤销栈：(控件 hexid, 属性名)。改动由探针记原值，
+    /// 这里只记"改了哪个控件的哪个属性"的顺序，Ctrl+Z 时按序发 UNSET。</summary>
+    private readonly List<(string Id, string Prop)> _pyqtUndo = new();
+    private const int PyQtUndoCapacity = 100;
     private bool _rendering;
     private bool _starting;   // 启动流程在途（跨 await 的重复点击保护）
     // 每次进入/离开工程递增。跨 await 的旧任务只能使用它启动时的快照，不能回写新工程 UI。
@@ -135,6 +137,8 @@ public partial class MainWindow : Window
         {
             if (CanApplySessionCallbacks()) UpdatePreview(path);
         });
+        // 所有 SET 都经过会话层发出：在这里统一记撤销栈，各编辑器不必逐个改造
+        _session.CommandSent += cmd => Dispatcher.Invoke(() => RecordPyQtUndo(cmd));
         // 未保存改动的控件数（探针每次收树上报）：回首页前用它判断要不要拦一下
         _session.OnChangedCount += n => Dispatcher.Invoke(() =>
         {
@@ -248,15 +252,8 @@ public partial class MainWindow : Window
             if (System.Windows.Input.Keyboard.FocusedElement is TextBox ftb && PropsPanel.IsAncestorOf(ftb))
                 return;
             e.Handled = true;
-            if (_mode == "web")
-            {
-                _ = _web.UndoLastChangeAsync();
-            }
-            else if (!_pyqtUndoHinted)
-            {
-                _pyqtUndoHinted = true;
-                AppendLog("PyQt 模式的撤销还没做（网页模式已支持；见 docs/optimization-backlog.md）");
-            }
+            if (_mode == "web") _ = _web.UndoLastChangeAsync();
+            else UndoPyQtLastChange();
         };
         // 拖完分隔条把结果换算成比例存起来：否则 GridSplitter 会把 Star 列写成固定像素，
         // 之后窗口再变大浏览器列也不跟了（用户看到的"比例不对"）
@@ -641,6 +638,7 @@ public partial class MainWindow : Window
         _inLibrary = false;
         _thumbPending = true;
         _changedCount = 0;
+        ClearPyQtUndo();   // 换工程 = 新进程 + 新控件 id：旧撤销栈全部作废
 
         // ---- 还原该工程自己的界面状态 ----
         _showInternal = rec.Ui.ShowInternal;
@@ -3204,6 +3202,48 @@ public partial class MainWindow : Window
 
     // ---------------- 源码回写预览 ----------------
 
+    // ---------------- PyQt 模式撤销（Ctrl+Z） ----------------
+
+    /// <summary>
+    /// 记一条撤销信息。只认属性改动 `SET:&lt;id&gt;:&lt;prop&gt;:&lt;value&gt;`；
+    /// `SETSEG`（富文本片段）、SELECT、PICK、UNSET 自己等都不进栈。
+    /// 原值由探针在改动前记下（探针才拿得到控件真实状态），这里只管顺序。
+    /// </summary>
+    private void RecordPyQtUndo(string cmd)
+    {
+        if (_mode != "pyqt") return;
+        if (!cmd.StartsWith("SET:", StringComparison.Ordinal)) return;
+        var parts = cmd.Split(':', 4);   // SET : id : prop : value（value 内可含冒号）
+        if (parts.Length < 3) return;
+        _pyqtUndo.Add((parts[1], parts[2]));
+        if (_pyqtUndo.Count > PyQtUndoCapacity) _pyqtUndo.RemoveAt(0);
+    }
+
+    /// <summary>撤销上一条 PyQt 改动：让探针把该属性还原成改动前的值。</summary>
+    private void UndoPyQtLastChange()
+    {
+        if (!_session.IsRunning)
+        {
+            AppendLog("目标程序未运行，无法撤销");
+            return;
+        }
+        if (_pyqtUndo.Count == 0)
+        {
+            AppendLog("没有可撤销的改动");
+            return;
+        }
+        var e = _pyqtUndo[^1];
+        _pyqtUndo.RemoveAt(_pyqtUndo.Count - 1);
+        _session.SendCommand($"UNSET:{e.Id}:{e.Prop}");
+        AppendLog($"已撤销：{e.Prop}（剩 {_pyqtUndo.Count} 步）");
+    }
+
+    /// <summary>清空 PyQt 撤销栈（换工程 / 源码回写成功后：那些改动已经不是"未保存"了）。</summary>
+    private void ClearPyQtUndo()
+    {
+        if (_pyqtUndo.Count > 0) _pyqtUndo.Clear();
+    }
+
     private void ShowPatchDialog(SourcePatch patch)
     {
         var bg = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F));
@@ -3364,6 +3404,8 @@ public partial class MainWindow : Window
             {
                 AppendLog("源码写入成功：" + result);
                 btnApply.Content = "保存成功 ✓";
+                // 已写进源码：控件当前状态就是新基线，再撤销会与源码不一致
+                ClearPyQtUndo();
                 SetBusy(false);
                 // 写入后立即重抓，右侧属性和控件树显示源码中的最新状态。
                 _session.SendCommand("TREE");

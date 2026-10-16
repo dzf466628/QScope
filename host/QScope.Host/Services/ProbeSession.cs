@@ -279,6 +279,12 @@ public class ProbeSession
         try { p.Dispose(); } catch { /* ignore */ }
     }
 
+    /// <summary>
+    /// 一条命令已成功写出（主窗口据此维护撤销栈：SET 进栈、UNSET 出栈）。
+    /// 放在会话层是为了让所有编辑器天然被覆盖，不必逐个改造发送点。
+    /// </summary>
+    public event Action<string>? CommandSent;
+
     public void SendCommand(string cmd)
     {
         var proc = LiveProc;
@@ -286,6 +292,7 @@ public class ProbeSession
         {
             // 长度帧协议：@<字节长度>\n<命令内容>\n
             // 命令内容可含换行（QSS / 富文本 HTML），按长度精确读取不会断行。
+            bool written = false;
             lock (_stdinLock)
             {
                 try
@@ -297,12 +304,15 @@ public class ProbeSession
                     stream.Write(data, 0, data.Length);
                     stream.WriteByte((byte)'\n');
                     stream.Flush();
+                    written = true;
                 }
                 catch (Exception e)
                 {
                     OnLog?.Invoke($"发送命令失败：{e.Message}");
                 }
             }
+            // 只在真正写出后通知（在锁外触发，避免订阅方回调里再发命令造成死锁）
+            if (written) CommandSent?.Invoke(cmd);
         }
     }
 

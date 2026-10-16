@@ -64,6 +64,9 @@ def test_apply_clears_committed_changes_only_on_success() -> None:
         rt = ProbeRuntime.__new__(ProbeRuntime)
         rt._user_changes = weakref.WeakKeyDictionary(
             {widget: {"text": "committed", "h": "40"}})
+        # 回写成功会连撤销历史一起作废（见 test_undo.py）；夹具需提供该字段
+        rt._undo_history = weakref.WeakKeyDictionary(
+            {widget: {"text": ["original"], "h": ["30"]}})
         rt._pending_patch = {
             "file": source,
             "edits": [{"line": 1, "old": "value = 1", "new": "value = 2"}],
@@ -79,6 +82,9 @@ def test_apply_clears_committed_changes_only_on_success() -> None:
         remaining = rt._user_changes.get(widget, {})
         assert "text" not in remaining
         assert remaining.get("h") == "40"
+        # 已回写的那条：撤销历史也要一起清掉（否则撤销会与源码不一致）
+        assert "text" not in (rt._undo_history.get(widget) or {})
+        assert "h" in (rt._undo_history.get(widget) or {})
 
         rt._pending_patch = {
             "file": source,
