@@ -80,39 +80,111 @@ public class ProbeSession
         return null;
     }
 
-    /// <summary>结束可能残留的、同一工程的目标进程（按命令行匹配，避免误杀其他 python）。</summary>
-    public void KillExisting(string workdir, string entry)
+    /// <summary>本次启动的目标进程 PID / 启动时刻（供下次启动精确清理残留，见 KillRecorded）。</summary>
+    public int? LaunchedPid { get; private set; }
+    public DateTime? LaunchedStartTime { get; private set; }
+
+    /// <summary>
+    /// 按记录精确结束"上次启动、没退干净"的目标进程。
+    ///
+    /// 这是清理的主路径：命令行匹配在两种情况下会漏 —— 工程记录里的路径大小写与
+    /// 启动时不一致（Windows 路径大小写不敏感，旧实现用的是区分大小写的 Contains），
+    /// 以及目标进程以更高权限运行时读不到命令行。
+    /// PID 会被系统复用，所以必须用启动时刻复核；复核不过就跳过，绝不误杀。
+    /// </summary>
+    public void KillRecorded(int? pid, DateTime? startTime)
+    {
+        if (pid is not { } id || id <= 0) return;
+        try
+        {
+            using var proc = Process.GetProcessById(id);
+            if (proc.HasExited) return;
+            string? name = null;
+            try { name = proc.ProcessName; } catch { /* 权限不足拿不到名字，按复核不过处理 */ }
+            if (!ProbeCleanup.IsSameRecordedProcess(name, SafeStartTime(proc), startTime))
+            {
+                Log($"记录的残留进程 {id} 复核不通过（可能 PID 已被复用），跳过清理");
+                return;
+            }
+            proc.Kill(entireProcessTree: true);
+            Log($"已清理上次启动的残留进程（PID: {id}）");
+        }
+        catch (ArgumentException)
+        {
+            // 进程已经不在：正常情况，不用报错
+        }
+        catch (Exception e)
+        {
+            Log($"清理残留进程失败（可忽略）：{e.Message}");
+        }
+    }
+
+    private static DateTime? SafeStartTime(Process p)
+    {
+        try { return p.StartTime; } catch { return null; }
+    }
+
+    /// <summary>
+    /// 一次查询取回所有 python* 进程的 PID 与命令行（逐个进程查会慢一个数量级）。
+    /// 命令行可能含中文路径，显式按 UTF-8 读输出。
+    /// 注意：这里只负责"取回来"，是否该杀由 <see cref="ProbeCleanup.CommandLineMatches"/>
+    /// 判定 —— 判定逻辑放在 C# 里才可测，也不用担心 shell 引号转义。
+    /// </summary>
+    private static List<(int Pid, string? CommandLine)> QueryPythonProcesses()
+    {
+        var result = new List<(int, string?)>();
+        string script =
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+            "$ErrorActionPreference='SilentlyContinue'; " +
+            "Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | " +
+            "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }";
+        var run = Process.Start(new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        });
+        if (run == null) return result;
+        string output = run.StandardOutput.ReadToEnd();   // 先读完再等退出，避免 stdout 缓冲阻塞
+        run.WaitForExit(5000);
+        foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int bar = line.IndexOf('|');   // 命令行本身可能含 |，只按第一个分隔
+            if (bar <= 0) continue;
+            if (int.TryParse(line[..bar].Trim(), out int pid))
+                result.Add((pid, line[(bar + 1)..]));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 结束可能残留的、同一工程的目标进程（兜底路径：枚举 python* 后在 C# 里按命令行判定）。
+    /// 判定规则见 <see cref="ProbeCleanup.CommandLineMatches"/>；结束整棵进程树，
+    /// 避免目标程序自己拉起子进程后只杀掉父进程。
+    /// </summary>
+    public void KillExisting(string workdir, string entry, string? pythonExe = null)
     {
         try
         {
-            // PowerShell 单引号转义；用 .Contains 做字面子串匹配，
-            // 避免 -like 把工程路径中的 [ ] 等字符当作通配符。
-            // Name LIKE 'python%'：除 python.exe/pythonw.exe 外，也覆盖
-            // python3.13.exe 等带版本号命名的解释器（误伤面极小）。
-            string wd = workdir.Replace("'", "''");
-            string entryName = Path.GetFileName(entry).Replace("'", "''");
-            string ps =
-                $"$procs = Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | " +
-                $"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{wd}') -and $_.CommandLine.Contains('{entryName}') }}; " +
-                $"if ($procs) {{ $procs | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Output $_.ProcessId }} }}";
-            var kill = Process.Start(new ProcessStartInfo
+            string entryName = Path.GetFileName(entry);
+            var killed = new List<int>();
+            foreach (var (pid, commandLine) in QueryPythonProcesses())
             {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{ps}\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            });
-            if (kill == null) return;
-            string output = kill.StandardOutput.ReadToEnd(); // 先读完再等退出，避免 stdout 缓冲阻塞
-            kill.WaitForExit(5000);
-            var pids = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.Trim())
-                .Where(s => s.Length > 0)
-                .ToList();
-            Log(pids.Count > 0
-                ? $"已清理同工程残留进程（PID: {string.Join(", ", pids)}）"
+                if (!ProbeCleanup.CommandLineMatches(commandLine, workdir, entryName, pythonExe)) continue;
+                try
+                {
+                    using var proc = Process.GetProcessById(pid);
+                    proc.Kill(entireProcessTree: true);
+                    killed.Add(pid);
+                }
+                catch { /* 已退出或权限不足：跳过这一个，不影响其它候选 */ }
+            }
+            Log(killed.Count > 0
+                ? $"已清理同工程残留进程（PID: {string.Join(", ", killed)}）"
                 : "无同工程残留进程");
         }
         catch (Exception e)
@@ -122,7 +194,7 @@ public class ProbeSession
     }
 
     public bool Start(string agentDir, string pythonExe, string workdir, string entry,
-                      string? dataDir = null)
+                      string? dataDir = null, int? lastPid = null, DateTime? lastStartTime = null)
     {
         if (IsRunning)
         {
@@ -130,7 +202,9 @@ public class ProbeSession
             return false;
         }
 
-        KillExisting(workdir, entry);
+        // 先按记录精确清理（主路径），再按命令行兜底
+        KillRecorded(lastPid, lastStartTime);
+        KillExisting(workdir, entry, pythonExe);
         DisposeProc();   // 释放上一次会话残留的进程对象
 
         _workdir = workdir;
@@ -203,6 +277,10 @@ public class ProbeSession
             Log($"启动失败：{e.Message}");
             return false;
         }
+
+        // 记下本次 PID 与启动时刻：下次启动靠它精确清理（命令行匹配会漏大小写/权限场景）
+        LaunchedPid = _proc?.Id;
+        LaunchedStartTime = _proc != null ? SafeStartTime(_proc) : null;
 
         Log($"已注入启动：{Path.GetFileName(pythonExe)} {Path.GetFileName(entry)}");
         Log($"工程：{workdir}");

@@ -55,6 +55,13 @@ public sealed class ProjectRecord
     public bool Pinned { get; set; }
     public ProjectUiState Ui { get; set; } = new();
     public ProjectStats Stats { get; set; } = new();
+    /// <summary>
+    /// 上次启动的探针进程 PID 与启动时刻：下次启动时用它精确清理"没退干净的残留"
+    /// （按命令行匹配会在路径大小写不一致、或目标进程权限更高读不到命令行时漏掉）。
+    /// 正常退出/离开工程时会清空，避免长期留着一个可能被系统复用的 PID。
+    /// </summary>
+    public int? LastProbePid { get; set; }
+    public DateTime? LastProbeStart { get; set; }
 
     /// <summary>首页卡片与标题栏显示的名字；没设过就用文件夹名。派生字段，不落盘。</summary>
     [System.Text.Json.Serialization.JsonIgnore]

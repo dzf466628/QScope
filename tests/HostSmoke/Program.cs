@@ -160,6 +160,7 @@ Console.WriteLine("---- 测试改动历史（解析 + 回退）----");
 bool historyOk = RunHistoryRoundTrip();
 bool treeOk2 = RunTreeExpansion();
 bool cssOk = RunWebCssChecks();
+bool cleanupOk = RunProbeCleanupChecks(py);
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -172,9 +173,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -185,6 +186,95 @@ Console.WriteLine($"[smoke] Stop() 耗时 = {swStop.ElapsedMilliseconds} ms" +
 Thread.Sleep(1000);
 return pass ? 0 : 3;
 // ---------------------------------------------------------------------------
+
+// 控件树展开状态的记忆：用户报的"展开一下子又关上、根本选中不了"就出在这里。
+// 起因是只按控件的运行时 id 记展开态，而 id 在控件销毁重建后会变，
+// 于是刚展开的节点在下一次快照里成了陌生节点、被当新节点插入并默认收起。
+static bool RunProbeCleanupChecks(string pythonExe)
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试残留进程清理判据 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    const string wd = @"C:\Work\MyProj";
+    const string py = @"C:\Work\MyProj\.venv\Scripts\python.exe";
+
+    // 命令行匹配必须不区分大小写：Windows 路径大小写不敏感，而工程记录里的
+    // 路径大小写未必与启动时一致（旧实现用区分大小写的 Contains，会漏判）。
+    Check("匹配：工程路径大小写不同也算命中",
+        ProbeCleanup.CommandLineMatches($"\"{py}\" c:\\WORK\\myproj\\main.py", wd, "main.py", py));
+    Check("匹配：只有入口名 + 解释器路径也算命中（相对入口启动的场景）",
+        ProbeCleanup.CommandLineMatches($"\"{py}\" main.py", wd, "main.py", py));
+    Check("匹配：工程路径带尾部反斜杠也能命中",
+        ProbeCleanup.CommandLineMatches($"\"{py}\" C:\\Work\\MyProj\\main.py", wd + "\\", "main.py", py));
+    Check("匹配：入口名对不上就不动（别的 python 进程）",
+        !ProbeCleanup.CommandLineMatches($"\"{py}\" other.py", wd, "main.py", py));
+    Check("匹配：只有入口名、两个路径都不沾 → 不命中（避免误杀）",
+        !ProbeCleanup.CommandLineMatches("python main.py", wd, "main.py", py));
+    Check("匹配：命令行读不到（权限不足）→ 不命中",
+        !ProbeCleanup.CommandLineMatches(null, wd, "main.py", py));
+
+    // PID 复核：名字 + 启动时刻。复核不过绝不结束进程（PID 会被系统复用）。
+    var t0 = new DateTime(2026, 10, 16, 9, 0, 0);
+    Check("复核：python 且启动时刻一致 → 认定同一进程",
+        ProbeCleanup.IsSameRecordedProcess("python", t0, t0));
+    Check("复核：pythonw / python3.13 都算 python 解释器",
+        ProbeCleanup.IsSameRecordedProcess("pythonw", t0, t0)
+        && ProbeCleanup.IsSameRecordedProcess("python3.13", t0, t0));
+    Check("复核：启动时刻差 1 秒内仍认定（计时精度容差）",
+        ProbeCleanup.IsSameRecordedProcess("python", t0.AddSeconds(1), t0));
+    Check("复核：启动时刻差得多 → 视为 PID 复用，不杀",
+        !ProbeCleanup.IsSameRecordedProcess("python", t0.AddMinutes(5), t0));
+    Check("复核：名字不是 python → 不杀",
+        !ProbeCleanup.IsSameRecordedProcess("explorer", t0, t0));
+    Check("复核：拿不到启动时刻 → 保守不杀",
+        !ProbeCleanup.IsSameRecordedProcess("python", null, t0));
+
+    // 真进程验证：能清掉"我们启动的那个"，且拒绝错配的启动时刻。
+    if (File.Exists(pythonExe))
+    {
+        var session = new ProbeSession();
+        var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = pythonExe,
+            Arguments = "-c \"import time; time.sleep(60)\"",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+        });
+        if (child == null)
+        {
+            Check("真进程清理：测试子进程启动失败", false);
+        }
+        else
+        {
+            try
+            {
+                Thread.Sleep(1200);
+                DateTime start = child.StartTime;
+                session.KillRecorded(child.Id, start.AddMinutes(-5));   // 故意错配
+                Thread.Sleep(400);
+                Check("复核不过时不会误杀（PID 复用保护）", !child.HasExited);
+                session.KillRecorded(child.Id, start);                  // 按真实记录
+                Thread.Sleep(800);
+                Check("按记录能真正清掉残留进程", child.HasExited);
+            }
+            finally
+            {
+                try { if (!child.HasExited) child.Kill(true); } catch { /* ignore */ }
+            }
+        }
+    }
+    else
+    {
+        Console.WriteLine("  [skip] 真进程清理验证（未找到 python 解释器）");
+    }
+    return ok;
+}
 
 // 控件树展开状态的记忆：用户报的"展开一下子又关上、根本选中不了"就出在这里。
 // 起因是只按控件的运行时 id 记展开态，而 id 在控件销毁重建后会变，

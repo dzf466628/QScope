@@ -12,6 +12,9 @@
   <ItemGroup>
     <!-- 直接链接主程序的真实源码，测的就是交付代码 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProbeSession.cs" Link="ProbeSession.cs" />
+    <!-- 残留探针清理判据：命令行匹配（大小写不敏感）与 PID 复核（启动时刻），
+         另加一条真进程的清理验证。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ProbeCleanup.cs" Link="ProbeCleanup.cs" />
     <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

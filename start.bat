@@ -201,8 +201,13 @@ if not exist "%SMOKE_EXE%" (
     exit /b 1
 )
 echo [QScope] Running HostSmoke...
+rem 不传工程目录时用仓库自带的 PyQt 夹具工程（tests\fixtures\pyqt_demo），
+rem 这样这条全链路冒烟在任何机器上都能直接跑；想测自己的工程就传目录。
+rem 夹具工程没有自带 venv，解释器用 QScopePython / 自动找到的那个（需带 PyQt6）。
+call :find_python
+if defined PYTHON_EXE set "QSCOPE_TEST_PYTHON=%PYTHON_EXE%"
 if "%~2"=="" (
-    "%SMOKE_EXE%"
+    "%SMOKE_EXE%" "%ROOT%tests\fixtures\pyqt_demo"
 ) else (
     "%SMOKE_EXE%" "%~2"
 )

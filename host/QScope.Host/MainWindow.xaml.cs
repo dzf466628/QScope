@@ -1386,9 +1386,17 @@ public partial class MainWindow : Window
             // 紧邻真正启动处再校验一次，且只传入上面捕获的工程/解释器/入口/dataDir。
             _sessionProjectGeneration = startGeneration;
             bool started = await Task.Run(
-                () => _session.Start(agentDir, pythonExe, workdir, entryPath, dataDir));
+                () => _session.Start(agentDir, pythonExe, workdir, entryPath, dataDir,
+                    startProject.LastProbePid, startProject.LastProbeStart));
             if (!CanContinueStart(startGeneration, startProject)) return;
-            if (!started)
+            if (started)
+            {
+                // 记下本次探针 PID/启动时刻：下次启动靠它精确清理残留（见 ProbeCleanup）
+                startProject.LastProbePid = _session.LaunchedPid;
+                startProject.LastProbeStart = _session.LaunchedStartTime;
+                try { ProjectStore.Save(startProject); } catch { /* 记录写失败不影响启动 */ }
+            }
+            else
             {
                 // 启动失败（已在运行/异常）：解除忙碌，避免进度条一直转动
                 SetBusy(false);
@@ -1452,6 +1460,13 @@ public partial class MainWindow : Window
         // 避免 UI 线程在这段时间内完全冻结。
         BtnStop.IsEnabled = false;
         await System.Threading.Tasks.Task.Run(() => _session.Stop());
+        // 已正常停止：清掉记录的探针 PID，别让一个可能被系统复用的旧 PID 留在记录里
+        if (_current != null && (_current.LastProbePid != null || _current.LastProbeStart != null))
+        {
+            _current.LastProbePid = null;
+            _current.LastProbeStart = null;
+            try { ProjectStore.Save(_current); } catch { /* ignore */ }
+        }
         // 显式复位状态：即使进程在启动后秒退（Exited 事件与启动状态通知
         // 存在竞态），用户点停止后也必定回到可重新启动的干净状态。
         SetRunning(false);
