@@ -596,9 +596,11 @@ public class WebModeController
         _propsPanel.Children.Clear();
 
         // ---- 元素分类 → 段落（OPT-001）----
-        // 段落顺序由 ElementProfile.SectionsFor 决定；**没进清单的段落不会消失**——
-        // 它们进最后的「全部属性（高级）」兜底段（默认折叠），保证分类不会把任何
-        // 可写属性藏起来。
+        // 段落顺序由 ElementProfile.SectionsFor 决定。
+        //
+        // **不变式：每一行编辑器都会被加进某个分组**——要么进它所属的段落分组，
+        // 要么进最后的「全部属性（高级）」兜底段。分类只决定"摆在哪、要不要显眼"，
+        // 绝不决定"能不能改"。这样"兜底承诺"由构造成立，不依赖逐条记得补。
         var facts = WebNodeFacts.Of(n);
         var sections = ElementProfile.SectionsFor(facts);
         bool Has(PanelSection s) => sections.Contains(s);
@@ -614,43 +616,39 @@ public class WebModeController
         AddRow(idGroup, "显示", n.Visible ? "可见" : "隐藏");
 
         // 文字与颜色（文本 / 字体 / 颜色 三段在网页侧合成一组）
-        // 空元素也可添加文本（可含文本的标签才显示编辑器）
-        bool anyTextish = Has(PanelSection.Text) || Has(PanelSection.Font) || Has(PanelSection.Color);
-        var textGroup = anyTextish ? NewGroup("文字与颜色（输入停顿即实时生效）") : advanced;
+        bool textish = Has(PanelSection.Text) || Has(PanelSection.Font) || Has(PanelSection.Color);
+        var textGroup = textish ? NewGroup("文字与颜色（输入停顿即实时生效）") : advanced;
+        // 可含文本的标签才给「文本」编辑器（IMG/BR/… 一律不给）
         if (Has(PanelSection.Text))
             AddRow(textGroup, "文本", MakeEditor(n, n.Text, "text"));
-        if (Has(PanelSection.Font))
-        {
-            AddColorRow(textGroup, n, "文字颜色", n.Style.Color, "color");
-            AddColorRow(textGroup, n, "背景颜色", n.Style.Background, "background-color");
-            AddRow(textGroup, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
-            AddRow(textGroup, "字体", MakeFontBox(n, n.Style.FontFamily));
-            var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
-            styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
-            styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
-            AddRow(textGroup, "字形", styleRow);
-            AddRow(textGroup, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
-        }
+        // 字体类行：进正文段或兜底段（同一份代码，只是目标分组不同）
+        var fontTarget = Has(PanelSection.Font) ? textGroup : advanced;
+        AddColorRow(fontTarget, n, "文字颜色", n.Style.Color, "color");
+        AddColorRow(fontTarget, n, "背景颜色", n.Style.Background, "background-color");
+        AddRow(fontTarget, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
+        AddRow(fontTarget, "字体", MakeFontBox(n, n.Style.FontFamily));
+        var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
+        styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
+        AddRow(fontTarget, "字形", styleRow);
+        AddRow(fontTarget, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
 
-        // 盒模型（html/body 不给盒模型段，给了只会误导）
-        if (Has(PanelSection.BoxModel))
-        {
-            var box = NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）");
-            var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
-            sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
-            sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
-            sizeRow.Children.Add(MakeNum(n, RectAt(n, 3) > 0 ? RectAt(n, 3).ToString() : "", "height", min: 0, max: 8000, width: 70));
-            AddRow(box, "宽 × 高", sizeRow);
-            AddFour(box, n, "外边距", "margin", n.Style);
-            AddFour(box, n, "内边距", "padding", n.Style);
-        }
+        // 盒模型：html/body 不给盒模型段（给了只会误导），但行仍要能改到 → 进兜底段
+        var boxTarget = Has(PanelSection.BoxModel) ? NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）") : advanced;
+        var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
+        sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
+        sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+        sizeRow.Children.Add(MakeNum(n, RectAt(n, 3) > 0 ? RectAt(n, 3).ToString() : "", "height", min: 0, max: 8000, width: 70));
+        AddRow(boxTarget, "宽 × 高", sizeRow);
+        AddFour(boxTarget, n, "外边距", "margin", n.Style);
+        AddFour(boxTarget, n, "内边距", "padding", n.Style);
 
         // 说明
         var note = NewGroup("说明");
         AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"
             + "数值可 ▲▼ 微调（长按连续）；字体可下拉选择或直接输入");
         AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
-            + "（段落按元素类型组织，未列出的属性在下方「全部属性」里）");
+            + "（段落按元素类型组织；本例没有的属性在下方「全部属性」里仍可修改）");
     }
 
     /// <summary>
