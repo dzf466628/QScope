@@ -2246,6 +2246,14 @@ public partial class MainWindow : Window
         if (System.IO.File.Exists(tmpPreview))
             UpdatePreview(tmpPreview);
 
+        // ---- 元素分类 → 段落（OPT-001）----
+        // 文字与字体段按段落清单决定是否出现：没有文字语义的控件（纯容器、
+        // 只放图片的控件）不再摆一个改不动的「文本」框。
+        var facts = UiNodeFacts.Of(n);
+        var sections = ElementProfile.SectionsFor(facts);
+        bool Has(PanelSection s) => sections.Contains(s);
+        bool textish = Has(PanelSection.Text) || Has(PanelSection.Font);
+
         if (n.IsWindow)
         {
             var g = NewGroup("窗口");
@@ -2267,38 +2275,43 @@ public partial class MainWindow : Window
         // 文本和字体属于同一组编辑能力，统一放在一个区域，避免来回找属性。
         bool hasFont = n.Font != null;
         bool hasText = !string.IsNullOrEmpty(n.Name) || n.RichText != null;
+        // 有文字/字体语义的控件才给这一段；纯容器类控件（QWidget/QFrame 等）没有
+        // setText，摆出来也只能被探针拒绝，徒增噪音。
         var textGroup = NewGroup("文字与字体（回车实时改）");
-        if (n.Masked == true)
+        if (textish)
         {
-            // 密码/掩码输入框：探针不回传明文，也不提供编辑（编辑会把占位掩码写回控件）
-            AddRow(textGroup, "文本", "（密码输入框，内容已隐藏）");
-        }
-        else if (!string.IsNullOrWhiteSpace(n.RichText))
-            AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
-        else
-            AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
-        if (hasFont && hasText && n.RichSegments is not { Count: > 0 })
-        {
-            AddRow(textGroup, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
-            var fRow = new StackPanel { Orientation = Orientation.Horizontal };
-            fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
-            fRow.Children.Add(new TextBlock
+            if (n.Masked == true)
             {
-                Text = " pt", VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
-            });
-            AddRow(textGroup, "字号", fRow);
-            var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal };
-            styleRow1.Children.Add(MakeStyleCheck("加粗", n.Font.Bold, "bold", n.Id));
-            styleRow1.Children.Add(MakeStyleCheck("斜体", n.Font.Italic, "italic", n.Id));
-            AddRow(textGroup, "字形", styleRow1);
-            var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal };
-            styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
-            styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
-            AddRow(textGroup, "装饰", styleRow2);
+                // 密码/掩码输入框：探针不回传明文，也不提供编辑（编辑会把占位掩码写回控件）
+                AddRow(textGroup, "文本", "（密码输入框，内容已隐藏）");
+            }
+            else if (!string.IsNullOrWhiteSpace(n.RichText))
+                AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
+            else
+                AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
+            if (hasFont && hasText && n.RichSegments is not { Count: > 0 })
+            {
+                AddRow(textGroup, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
+                var fRow = new StackPanel { Orientation = Orientation.Horizontal };
+                fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
+                fRow.Children.Add(new TextBlock
+                {
+                    Text = " pt", VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 0, 0), Foreground = DimBrush,
+                });
+                AddRow(textGroup, "字号", fRow);
+                var styleRow1 = new StackPanel { Orientation = Orientation.Horizontal };
+                styleRow1.Children.Add(MakeStyleCheck("加粗", n.Font.Bold, "bold", n.Id));
+                styleRow1.Children.Add(MakeStyleCheck("斜体", n.Font.Italic, "italic", n.Id));
+                AddRow(textGroup, "字形", styleRow1);
+                var styleRow2 = new StackPanel { Orientation = Orientation.Horizontal };
+                styleRow2.Children.Add(MakeStyleCheck("下划线", n.Font.Underline, "underline", n.Id));
+                styleRow2.Children.Add(MakeStyleCheck("删除线", n.Font.Strikeout, "strikeout", n.Id));
+                AddRow(textGroup, "装饰", styleRow2);
+            }
         }
 
-        if (n.RichSegments is { Count: > 0 } segments)
+        if (textish && n.RichSegments is { Count: > 0 } segments)
         {
             var segGroup = NewGroup("富文本片段（独立编辑）");
             AddRow(segGroup, "说明", "每个片段单独修改颜色、字号、字体和样式；仍保留为一个 QLabel");
@@ -2618,6 +2631,13 @@ public partial class MainWindow : Window
         {
             AddRow(src, "创建位置", "无（Qt 内部创建，非用户代码）");
         }
+
+        // 说明：告诉用户面板为什么长这样（段落按元素类型组织）
+        var note = NewGroup("说明");
+        AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
+            + "（段落按元素类型组织：没文字语义的控件不再摆改不动的文本框）");
+        AddRow(note, "修改方式", "数值类属性回车实时改；文字停顿 300ms 或回车即提交；"
+            + "颜色/字号等改动会立刻在页面上生效。改错了可以 Ctrl+Z 单步撤销。");
     }
 
     private GroupBox NewGroup(string header)

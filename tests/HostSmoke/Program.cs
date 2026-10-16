@@ -270,6 +270,27 @@ static bool RunElementProfileChecks()
     Check("PyQt：类别与段落都有中文名（面板标题/日志要用）",
         Profile.CategoryLabel(Cat.Media) == "图片媒体"
         && Profile.SectionLabel(Sec.Advanced).Contains("全部属性"));
+
+    // 节点 → 分类信号（UiNodeFacts）：分类逻辑的输入最容易和探针字段对不上，单独钉住。
+    var btnNode = new UiNode { Cls = "QPushButton", Role = "Button", Name = "确定" };
+    var labelNode = new UiNode { Cls = "QLabel", Role = "Label", Name = "标题" };
+    var layoutNode = new UiNode { Cls = "QWidget", Role = "Panel", ChildCount = 3, InLayout = false };
+    var layoutNode2 = new UiNode { Cls = "QWidget", Role = "Panel", ChildCount = 3, InLayout = true };
+    var pixNode = new UiNode { Cls = "QLabel", Role = "Label", HasPixmap = true };
+    Check("facts：QPushButton 有文字、非顶层、自由几何",
+        UiNodeFacts.Of(btnNode).HasText && !UiNodeFacts.Of(btnNode).IsTopLevel
+        && Profile.TraitsOf(UiNodeFacts.Of(btnNode)).HasFlag(Tr.FreeGeometry));
+    Check("facts：QLabel（仅图片）判为含图片、无文字 → 归图片媒体",
+        UiNodeFacts.Of(pixNode).HasImage && !UiNodeFacts.Of(pixNode).HasText
+        && Profile.Dominant(UiNodeFacts.Of(pixNode)) == Cat.Media);
+    Check("facts：布局内的控件没有自由几何特征",
+        Profile.TraitsOf(UiNodeFacts.Of(layoutNode)).HasFlag(Tr.FreeGeometry)
+        && !Profile.TraitsOf(UiNodeFacts.Of(layoutNode2)).HasFlag(Tr.FreeGeometry));
+    Check("facts：QPushButton 的段落含文字/字体，但不含「图片与图标」",
+        Profile.SectionsFor(UiNodeFacts.Of(btnNode)).Contains(Sec.Text)
+        && !Profile.SectionsFor(UiNodeFacts.Of(btnNode)).Contains(Sec.Media));
+    Check("facts：顶层窗口走「窗口」段",
+        Profile.SectionsFor(UiNodeFacts.Of(new UiNode { Cls = "QMainWindow", Role = "Window", IsWindow = true }))[0] == Sec.Window);
     return ok;
 }
 

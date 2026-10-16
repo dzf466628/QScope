@@ -595,6 +595,15 @@ public class WebModeController
     {
         _propsPanel.Children.Clear();
 
+        // ---- 元素分类 → 段落（OPT-001）----
+        // 段落顺序由 ElementProfile.SectionsFor 决定；**没进清单的段落不会消失**——
+        // 它们进最后的「全部属性（高级）」兜底段（默认折叠），保证分类不会把任何
+        // 可写属性藏起来。
+        var facts = WebNodeFacts.Of(n);
+        var sections = ElementProfile.SectionsFor(facts);
+        bool Has(PanelSection s) => sections.Contains(s);
+        var advanced = NewCollapsibleGroup("全部属性（高级）");
+
         // 标识
         var idGroup = NewGroup("元素");
         AddRow(idGroup, "标签", n.Tag);
@@ -604,37 +613,80 @@ public class WebModeController
         AddRow(idGroup, "位置尺寸", n.RectText);
         AddRow(idGroup, "显示", n.Visible ? "可见" : "隐藏");
 
-        // 文字与颜色
-        // 文字与颜色（字体下拉可选可输，输入停顿即实时生效）
-        var textGroup = NewGroup("文字与颜色（输入停顿即实时生效）");
+        // 文字与颜色（文本 / 字体 / 颜色 三段在网页侧合成一组）
         // 空元素也可添加文本（可含文本的标签才显示编辑器）
-        if (CanHaveText(n.Tag))
+        bool anyTextish = Has(PanelSection.Text) || Has(PanelSection.Font) || Has(PanelSection.Color);
+        var textGroup = anyTextish ? NewGroup("文字与颜色（输入停顿即实时生效）") : advanced;
+        if (Has(PanelSection.Text))
             AddRow(textGroup, "文本", MakeEditor(n, n.Text, "text"));
-        AddColorRow(textGroup, n, "文字颜色", n.Style.Color, "color");
-        AddColorRow(textGroup, n, "背景颜色", n.Style.Background, "background-color");
-        AddRow(textGroup, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
-        AddRow(textGroup, "字体", MakeFontBox(n, n.Style.FontFamily));
-        var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
-        styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
-        styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
-        AddRow(textGroup, "字形", styleRow);
-        AddRow(textGroup, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
+        if (Has(PanelSection.Font))
+        {
+            AddColorRow(textGroup, n, "文字颜色", n.Style.Color, "color");
+            AddColorRow(textGroup, n, "背景颜色", n.Style.Background, "background-color");
+            AddRow(textGroup, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
+            AddRow(textGroup, "字体", MakeFontBox(n, n.Style.FontFamily));
+            var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            styleRow.Children.Add(MakeCheck(n, "加粗", n.Style.Bold, "font-weight", "bold", "normal"));
+            styleRow.Children.Add(MakeCheck(n, "斜体", n.Style.Italic, "font-style", "italic", "normal"));
+            AddRow(textGroup, "字形", styleRow);
+            AddRow(textGroup, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
+        }
 
-        // 盒模型
-        // 盒模型（px，▲▼ 微调（长按连续）/ 输入停顿即实时生效）
-        var box = NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）");
-        var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
-        sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
-        sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
-        sizeRow.Children.Add(MakeNum(n, RectAt(n, 3) > 0 ? RectAt(n, 3).ToString() : "", "height", min: 0, max: 8000, width: 70));
-        AddRow(box, "宽 × 高", sizeRow);
-        AddFour(box, n, "外边距", "margin", n.Style);
-        AddFour(box, n, "内边距", "padding", n.Style);
+        // 盒模型（html/body 不给盒模型段，给了只会误导）
+        if (Has(PanelSection.BoxModel))
+        {
+            var box = NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）");
+            var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
+            sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
+            sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
+            sizeRow.Children.Add(MakeNum(n, RectAt(n, 3) > 0 ? RectAt(n, 3).ToString() : "", "height", min: 0, max: 8000, width: 70));
+            AddRow(box, "宽 × 高", sizeRow);
+            AddFour(box, n, "外边距", "margin", n.Style);
+            AddFour(box, n, "内边距", "padding", n.Style);
+        }
 
         // 说明
         var note = NewGroup("说明");
         AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"
             + "数值可 ▲▼ 微调（长按连续）；字体可下拉选择或直接输入");
+        AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
+            + "（段落按元素类型组织，未列出的属性在下方「全部属性」里）");
+    }
+
+    /// <summary>
+    /// 可折叠分组：默认收起，标题点击展开。用于「全部属性（高级）」兜底段——
+    /// 它必须存在（保证没有属性被藏起来），但不该抢走正常段落的注意力。
+    /// </summary>
+    private GroupBox NewCollapsibleGroup(string header, bool expanded = false)
+    {
+        var body = new StackPanel();
+        var toggle = new System.Windows.Controls.Primitives.ToggleButton
+        {
+            Content = (expanded ? "▾ " : "▸ ") + header,
+            IsChecked = expanded,
+            Foreground = WhiteBrush,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(2, 0, 2, 0),
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
+            Cursor = Cursors.Hand,
+        };
+        void Sync()
+        {
+            toggle.Content = (toggle.IsChecked == true ? "▾ " : "▸ ") + header;
+            body.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+        toggle.Checked += (_, _) => Sync();
+        toggle.Unchecked += (_, _) => Sync();
+        body.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        var gb = new GroupBox
+        {
+            Header = toggle,
+            Style = (Style)Application.Current.FindResource("GroupBoxStyle"),
+            Content = body,
+        };
+        _propsPanel.Children.Add(gb);
+        return gb;
     }
 
     private static int RectAt(WebNode n, int idx)

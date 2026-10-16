@@ -19,6 +19,8 @@ public class WebNode : INotifyPropertyChanged
 
     [JsonPropertyName("p")] public string Path { get; set; } = "";       // CSS 路径（元素身份）
     [JsonPropertyName("t")] public string Tag { get; set; } = "";        // 标签名（DIV/H1/...）
+    /// <summary>仅 &lt;input&gt; 有意义：type 属性（text/checkbox/submit…）。分类靠它分流。</summary>
+    [JsonPropertyName("ty")] public string InputType { get; set; } = "";
     [JsonPropertyName("id")] public string IdAttr { get; set; } = "";    // 元素 id 属性
     [JsonPropertyName("c")] public string ClassAttr { get; set; } = "";  // 元素 class 属性
     [JsonPropertyName("a")] public List<HtmlLocator.ElementIdentity> IdentityPath { get; set; } = new();

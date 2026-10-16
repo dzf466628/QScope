@@ -153,6 +153,9 @@
     return {
       p: cssPath(el),
       t: el.tagName,
+      // <input> 的 type：分类要靠它区分 提交按钮 / 文本框 / 勾选框，
+      // 属性面板才能给正确的段落（按钮给文字，勾选框不给字体）
+      ty: (el.tagName === "INPUT") ? (el.getAttribute("type") || "text") : "",
       id: el.getAttribute("id") || "",
       c: el.getAttribute("class") || "",
       a: identityPath(el),

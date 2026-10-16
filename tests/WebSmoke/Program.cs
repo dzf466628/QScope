@@ -7,6 +7,8 @@ using Cat = QScope.Host.Services.ElementCategory;
 using Sec = QScope.Host.Services.PanelSection;
 using Tr = QScope.Host.Services.ElementTraits;
 using NodeFacts = QScope.Host.Services.NodeFacts;
+using WNF = QScope.Host.Web.WebNodeFacts;
+using WN = QScope.Host.Web.WebNode;
 
 // 网页模式端到端冒烟：加载 demo-web 工程，验证 probe.js 的
 // 枚举 / 实时修改 / 定位 / 拾取链路（不测 WPF 窗口 UI，那部分靠人工验收）。
@@ -408,6 +410,23 @@ public static class Program
                 && Profile.SectionsFor(html).Last() == Sec.Advanced);
             Check("分类：任何元素都有「标识」段",
                 Profile.SectionsFor(h1).Contains(Sec.Identity) && Profile.SectionsFor(img).Contains(Sec.Identity));
+
+            // 节点 → 分类信号（WebNodeFacts）：分类逻辑的输入最容易和探针字段对不上，
+            // 所以这一层也要钉住。
+            var h1Node = new WN { Tag = "H1", Text = "标题" };
+            var inputNode = new WN { Tag = "INPUT", InputType = "submit" };
+            var bodyNode = new WN { Tag = "BODY" };
+            Check("facts：<h1> 有文字、非顶层",
+                WNF.Of(h1Node).HasText && !WNF.Of(h1Node).IsTopLevel);
+            Check("facts：input 的 type 进分类信号，且 submit 归按钮类",
+                WNF.Of(inputNode).InputType == "submit"
+                && Profile.Dominant(WNF.Of(inputNode)) == Cat.Button);
+            Check("facts：body 是顶层（不给盒模型段）",
+                WNF.Of(bodyNode).IsTopLevel && !Profile.SectionsFor(WNF.Of(bodyNode)).Contains(Sec.BoxModel));
+            Check("facts：有子节点的 div 带容器特征",
+                Profile.TraitsOf(WNF.Of(new WN { Tag = "DIV",
+                    Kids = new System.Collections.ObjectModel.ObservableCollection<WN> { new WN { Tag = "SPAN" } } }))
+                    .HasFlag(Tr.Container));
         }
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));

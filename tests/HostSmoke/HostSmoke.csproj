@@ -17,6 +17,8 @@
     <Compile Include="..\..\host\QScope.Host\Services\ProbeCleanup.cs" Link="ProbeCleanup.cs" />
     <!-- 元素分类 → 面板段落（OPT-001 第 1 步）：PyQt 侧的 role/类名映射在这里钉住。 -->
     <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
+    <!-- PyQt 节点 → NodeFacts 的翻译（分类逻辑的输入）。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\UiNodeFacts.cs" Link="UiNodeFacts.cs" />
     <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
