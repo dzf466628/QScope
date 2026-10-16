@@ -2,6 +2,11 @@ using System.IO;
 using System.Windows;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
+using Profile = QScope.Host.Services.ElementProfile;
+using Cat = QScope.Host.Services.ElementCategory;
+using Sec = QScope.Host.Services.PanelSection;
+using Tr = QScope.Host.Services.ElementTraits;
+using NodeFacts = QScope.Host.Services.NodeFacts;
 
 // 网页模式端到端冒烟：加载 demo-web 工程，验证 probe.js 的
 // 枚举 / 实时修改 / 定位 / 拾取链路（不测 WPF 窗口 UI，那部分靠人工验收）。
@@ -338,6 +343,72 @@ public static class Program
             up(true, true, true, "原标题", false).Action == QScope.Host.Web.UndoPlan.Action.SetBack);
         Check("撤销：内联过但原值为空 → 放弃（拿不到可靠旧值）",
             up(false, false, false, "", true).Action == QScope.Host.Web.UndoPlan.Action.Skip);
+
+        // ---- 元素分类（OPT-001 第 1 步）：网页侧标签/input type → 类别与段落 ----
+        // 这里钉住的是"网页元素归到哪一类、该显示哪些段落"，
+        // 具体面板怎么摆是后续步骤的事（本步不动 UI）。
+        {
+            string Sections(NodeFacts f) =>
+                string.Join(",", Profile.SectionsFor(f).Select(x => x.ToString()));
+
+            var h1 = new NodeFacts(IsWeb: true, Tag: "H1", HasText: true);
+            Check("分类：<h1> → 文本类，含文本与字体特征，不含图片",
+                Profile.Dominant(h1) == Cat.Text
+                && Profile.TraitsOf(h1).HasFlag(Tr.Text) && Profile.TraitsOf(h1).HasFlag(Tr.Font)
+                && !Profile.TraitsOf(h1).HasFlag(Tr.Image),
+                Sections(h1));
+            Check("分类：<h1> 段落含文字/字体/颜色/盒模型，且以「说明 + 全部属性」收尾",
+                Sections(h1) == "Identity,Text,Font,Color,BoxModel,Note,Advanced", Sections(h1));
+
+            var img = new NodeFacts(IsWeb: true, Tag: "IMG");
+            Check("分类：<img> → 图片媒体，且**不出现**文字/字体段（旧面板会给它字号字体）",
+                Profile.Dominant(img) == Cat.Media && !Profile.TraitsOf(img).HasFlag(Tr.Font)
+                && !Sections(img).Contains("Font") && !Sections(img).Contains("Text"),
+                Sections(img));
+
+            var br = new NodeFacts(IsWeb: true, Tag: "BR");
+            Check("分类：<br> 这种空元素不给文字/字体段",
+                !Profile.TraitsOf(br).HasFlag(Tr.Text) && !Sections(br).Contains("Text"), Sections(br));
+
+            var a = new NodeFacts(IsWeb: true, Tag: "A", HasText: true);
+            Check("分类：<a> 是混合体——主导类别为链接，但仍带文本/字体特征",
+                Profile.Dominant(a) == Cat.Link
+                && Profile.TraitsOf(a).HasFlag(Tr.Text) && Profile.TraitsOf(a).HasFlag(Tr.Font),
+                Sections(a));
+
+            var inputText = new NodeFacts(IsWeb: true, Tag: "INPUT", InputType: "text");
+            var inputCheck = new NodeFacts(IsWeb: true, Tag: "INPUT", InputType: "checkbox");
+            var inputSubmit = new NodeFacts(IsWeb: true, Tag: "INPUT", InputType: "submit");
+            Check("分类：input 按 type 分流（text→表单、checkbox→表单无字体、submit→按钮）",
+                Profile.Dominant(inputText) == Cat.Form && Profile.Dominant(inputCheck) == Cat.Form
+                && Profile.Dominant(inputSubmit) == Cat.Button,
+                $"{Profile.Dominant(inputText)}/{Profile.Dominant(inputCheck)}/{Profile.Dominant(inputSubmit)}");
+            Check("分类：text 型 input 有字体段，checkbox 型没有",
+                Profile.TraitsOf(inputText).HasFlag(Tr.Font) && !Profile.TraitsOf(inputCheck).HasFlag(Tr.Font));
+
+            var html = new NodeFacts(IsWeb: true, Tag: "HTML", IsTopLevel: true);
+            Check("分类：html/body 归窗口根，且不给盒模型段（给了只会误导）",
+                Profile.Dominant(html) == Cat.Root && !Sections(html).Contains("BoxModel"), Sections(html));
+
+            var divKids = new NodeFacts(IsWeb: true, Tag: "DIV", ChildCount: 3);
+            Check("分类：有子节点的 div 带容器特征",
+                Profile.Dominant(divKids) == Cat.Container && Profile.TraitsOf(divKids).HasFlag(Tr.Container));
+
+            var custom = new NodeFacts(IsWeb: true, Tag: "MY-WIDGET");
+            Check("分类：未知标签兜底为容器（容器段最宽松，不会把属性藏掉）",
+                Profile.Dominant(custom) == Cat.Container && Sections(custom).Contains("Advanced"),
+                Sections(custom));
+
+            var svg = new NodeFacts(IsWeb: true, Tag: "SVG");
+            Check("分类：<svg> 归图片媒体且不给字体段",
+                Profile.Dominant(svg) == Cat.Media && !Sections(svg).Contains("Font"), Sections(svg));
+
+            Check("分类：任何元素都保留「全部属性（高级）」兜底段，且排在最后",
+                Profile.SectionsFor(h1).Last() == Sec.Advanced && Profile.SectionsFor(img).Last() == Sec.Advanced
+                && Profile.SectionsFor(html).Last() == Sec.Advanced);
+            Check("分类：任何元素都有「标识」段",
+                Profile.SectionsFor(h1).Contains(Sec.Identity) && Profile.SectionsFor(img).Contains(Sec.Identity));
+        }
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
             !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",

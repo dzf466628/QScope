@@ -34,6 +34,8 @@
     <!-- 撤销决策：内联过就还原原值、没内联过就移除内联（不能把继承值钉成内联）、
          文本被截断就放弃。钉住这三种分流与截断保护。 -->
     <Compile Include="..\..\host\QScope.Host\Web\UndoPlan.cs" Link="UndoPlan.cs" />
+    <!-- 元素分类 → 面板段落（OPT-001 第 1 步）：网页侧的标签/input type 映射在这里钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
     <!-- 字体过滤与数值步进语义：网页/PyQt 两侧的微调按钮与字体下拉共用，
          由测试钉住夹取/规整/半成品/过滤逻辑 -->
     <Compile Include="..\..\host\QScope.Host\Web\PropInput.cs" Link="PropInput.cs" />

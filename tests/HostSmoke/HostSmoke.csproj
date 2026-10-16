@@ -15,6 +15,8 @@
     <!-- 残留探针清理判据：命令行匹配（大小写不敏感）与 PID 复核（启动时刻），
          另加一条真进程的清理验证。 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProbeCleanup.cs" Link="ProbeCleanup.cs" />
+    <!-- 元素分类 → 面板段落（OPT-001 第 1 步）：PyQt 侧的 role/类名映射在这里钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
     <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

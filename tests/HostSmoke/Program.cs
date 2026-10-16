@@ -1,6 +1,10 @@
 using System.IO;
 using QScope.Host.Models;
 using QScope.Host.Services;
+using Profile = QScope.Host.Services.ElementProfile;
+using Cat = QScope.Host.Services.ElementCategory;
+using Sec = QScope.Host.Services.PanelSection;
+using Tr = QScope.Host.Services.ElementTraits;
 
 // 端到端冒烟：直接引用主程序真实的 ProbeSession / UiNode 代码，
 // 启动被测 PyQt 工程（注入探针），收树、发 TREE / SELECT / PICK 命令，验证整条链路。
@@ -161,6 +165,7 @@ bool historyOk = RunHistoryRoundTrip();
 bool treeOk2 = RunTreeExpansion();
 bool cssOk = RunWebCssChecks();
 bool cleanupOk = RunProbeCleanupChecks(py);
+bool profileOk = RunElementProfileChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -173,9 +178,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -186,6 +191,87 @@ Console.WriteLine($"[smoke] Stop() 耗时 = {swStop.ElapsedMilliseconds} ms" +
 Thread.Sleep(1000);
 return pass ? 0 : 3;
 // ---------------------------------------------------------------------------
+
+// 元素分类 → 面板段落（OPT-001 第 1 步）：PyQt 侧 role / 类名 → 类别与段落。
+// 与 WebSmoke 里那组网页断言互补：同一套词汇，两边各自的映射表都要钉住。
+static bool RunElementProfileChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试元素分类（PyQt 侧 role → 类别与段落）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+    string Sections(NodeFacts f) => string.Join(",", Profile.SectionsFor(f).Select(x => x.ToString()));
+
+    var btn = new NodeFacts(IsWeb: false, Tag: "QPushButton", Role: "Button", HasText: true);
+    Check("PyQt：QPushButton → 按钮类，带文本/字体特征",
+        Profile.Dominant(btn) == Cat.Button
+        && Profile.TraitsOf(btn).HasFlag(Tr.Text)
+        && Profile.TraitsOf(btn).HasFlag(Tr.Font),
+        Sections(btn));
+    Check("PyQt：按钮段落含文字/字体/几何/QSS/源码定位，并以高级兜底收尾",
+        Sections(btn) == "Identity,Text,Font,Geometry,Qss,Source,Note,Advanced", Sections(btn));
+
+    var label = new NodeFacts(IsWeb: false, Tag: "QLabel", Role: "Label", HasText: true);
+    Check("PyQt：纯文字 QLabel → 文本类",
+        Profile.Dominant(label) == Cat.Text, Sections(label));
+
+    var labelPix = new NodeFacts(IsWeb: false, Tag: "QLabel", Role: "Label",
+        HasImage: true, HasText: false);
+    Check("PyQt：只放了图片的 QLabel 修正为图片媒体，并出现「图片与图标」段",
+        Profile.Dominant(labelPix) == Cat.Media
+        && Profile.TraitsOf(labelPix).HasFlag(Tr.Image)
+        && Profile.SectionsFor(labelPix).Contains(Sec.Media),
+        Sections(labelPix));
+
+    var win = new NodeFacts(IsWeb: false, Tag: "QMainWindow", Role: "Window", IsTopLevel: true);
+    Check("PyQt：顶层窗口 → 窗口根，且「窗口」段排在最前",
+        Profile.Dominant(win) == Cat.Root
+        && Profile.SectionsFor(win)[0] == Sec.Window, Sections(win));
+
+    var spin = new NodeFacts(IsWeb: false, Tag: "QSpinBox", Role: "SpinBox",
+        HasText: true, HasValue: true);
+    Check("PyQt：QSpinBox → 输入表单，出现「状态」与「输入」段",
+        Profile.Dominant(spin) == Cat.Form
+        && Profile.SectionsFor(spin).Contains(Sec.State)
+        && Profile.SectionsFor(spin).Contains(Sec.Input),
+        Sections(spin));
+
+    var bar = new NodeFacts(IsWeb: false, Tag: "QProgressBar", Role: "Progress", HasValue: true);
+    Check("PyQt：QProgressBar → 进度指示，出现「进度」段",
+        Profile.Dominant(bar) == Cat.Progress
+        && Profile.SectionsFor(bar).Contains(Sec.Progress), Sections(bar));
+
+    var group = new NodeFacts(IsWeb: false, Tag: "QGroupBox", Role: "Group", ChildCount: 4);
+    Check("PyQt：QGroupBox → 容器布局，出现「容器」段",
+        Profile.Dominant(group) == Cat.Container
+        && Profile.SectionsFor(group).Contains(Sec.Container), Sections(group));
+
+    var table = new NodeFacts(IsWeb: false, Tag: "QTableWidget", Role: "Table");
+    Check("PyQt：QTableWidget → 列表表格",
+        Profile.Dominant(table) == Cat.ListTable, Sections(table));
+
+    var custom = new NodeFacts(IsWeb: false, Tag: "MyFancyButton", Role: "Unknown");
+    Check("PyQt：role 未收录时按类名兜底（MyFancyButton → 按钮）",
+        Profile.Dominant(custom) == Cat.Button, Sections(custom));
+
+    var inLayout = new NodeFacts(IsWeb: false, Tag: "QLabel", Role: "Label",
+        HasText: true, InLayout: true);
+    Check("PyQt：布局内的控件没有「自由几何」特征（几何只读）",
+        !Profile.TraitsOf(inLayout).HasFlag(Tr.FreeGeometry));
+
+    Check("PyQt：任何元素都保留「全部属性（高级）」兜底段，且排在最后",
+        Profile.SectionsFor(btn).Last() == Sec.Advanced
+        && Profile.SectionsFor(win).Last() == Sec.Advanced
+        && Profile.SectionsFor(bar).Last() == Sec.Advanced);
+    Check("PyQt：类别与段落都有中文名（面板标题/日志要用）",
+        Profile.CategoryLabel(Cat.Media) == "图片媒体"
+        && Profile.SectionLabel(Sec.Advanced).Contains("全部属性"));
+    return ok;
+}
 
 // 控件树展开状态的记忆：用户报的"展开一下子又关上、根本选中不了"就出在这里。
 // 起因是只按控件的运行时 id 记展开态，而 id 在控件销毁重建后会变，
