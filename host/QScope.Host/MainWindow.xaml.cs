@@ -2113,7 +2113,9 @@ public partial class MainWindow : Window
         _selected = node;
         RenderProps(node);
         BtnSaveAll.IsEnabled = true;
-        if (!_syncingFromProbe)
+        // 菜单项（QAction）不是控件：探针里没有这个 id，发 SELECT 只会得到一条
+        // 「找不到控件」的噪音，也让画面高亮逻辑白跑一趟。
+        if (!_syncingFromProbe && !node.IsAction)
             _session.SendCommand($"SELECT:{node.Id[1..]}"); // 去掉 q 前缀，传 hex id
     }
 
@@ -2174,42 +2176,15 @@ public partial class MainWindow : Window
             ApplyFilter();
     }
 
+    /// <summary>
+    /// PyQt 侧树过滤：判定逻辑全在 <see cref="Services.UiTreeFilter"/>（纯逻辑，HostSmoke 直接测），
+    /// 这里只负责把当前界面的四个条件传过去。这样"关键字/隐藏/内部窗口/类别"叠加的行为
+    /// 才有回归保护——以前它嵌在本文件的局部函数里，测试根本调不到。
+    /// </summary>
     private void ApplyFilter()
     {
-        string kw = TxtSearch.Text.Trim();
-        bool showInternal = _showInternal;
-
-        bool KeywordMatch(UiNode n)
-        {
-            if (kw.Length == 0) return true;
-            return (n.Cls.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || n.ObjectName.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || n.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || (n.WindowTitle?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (n.SrcFile?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false));
-        }
-
-        bool Eval(UiNode n)
-        {
-            bool kidVisible = false;
-            foreach (var k in n.Kids)
-                if (Eval(k)) kidVisible = true;
-            bool self = KeywordMatch(n);
-            // 类别过滤（与网页侧同规则）：只留命中类别的节点自身，祖先仍留作路径
-            if (_selectedCategory != null &&
-                QScope.Host.Services.ElementProfile.Dominant(
-                    QScope.Host.Services.UiNodeFacts.Of(n)) != _selectedCategory)
-                self = false;
-            // 默认不显示隐藏控件（灰色节点），除非它有可见子节点需要展开
-            if (!_showHidden && !n.Visible) self = false;
-            bool visible = self || kidVisible;
-            if (n.IsWindow && n.Internal == true && !showInternal) visible = false;
-            n.UIVisible = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (kidVisible && kw.Length > 0) n.IsExpanded = true;
-            return visible;
-        }
-
-        foreach (var r in _rootList) Eval(r);
+        Services.UiTreeFilter.Apply(_rootList, TxtSearch.Text.Trim(),
+            _showInternal, _showHidden, _selectedCategory);
     }
 
     // ---------------- 属性检查器 ----------------
@@ -2270,10 +2245,51 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 菜单项（QAction）的只读面板。
+    ///
+    /// 为什么没有编辑器：QAction 不是控件，改它的 text()/enabled() 只影响运行时、
+    /// 而且源码里那一行是 `menu.addAction("…")`，回写链路（AST 定位控件创建语句）
+    /// 根本对不上。硬做等于给用户一个"看着能改、保存不了"的假入口，所以这里只读。
+    /// </summary>
+    private void RenderActionProps(UiNode n)
+    {
+        PreviewBorder.Visibility = Visibility.Collapsed;
+
+        var g = NewGroup("菜单项（只读）");
+        if (n.Separator)
+        {
+            AddRow(g, "类型", "分隔线（菜单里的横线）");
+        }
+        else
+        {
+            AddRow(g, "文本", n.Name ?? "");
+            if (!string.IsNullOrEmpty(n.Shortcut)) AddRow(g, "快捷键", n.Shortcut);
+            AddRow(g, "状态", n.Enabled ? "可用" : "已禁用（灰显，点不动）");
+            if (n.Checkable) AddRow(g, "勾选", n.Checked == true ? "已勾选" : "未勾选");
+            if (n.HasSubmenu) AddRow(g, "子菜单", "有（子菜单在窗口列表里单独列出，可点进去看）");
+        }
+        if (!string.IsNullOrEmpty(n.ObjectName)) AddRow(g, "objectName", n.ObjectName);
+
+        var why = NewGroup("说明");
+        AddRow(why, "为什么不能改",
+            "菜单项不是控件：改不了运行时外观，也定位不到源码行。"
+            + "这里只列出文案 / 快捷键 / 是否禁用，用来核对「菜单项选错了」这类问题。");
+    }
+
     private void RenderPropsCore(UiNode n)
     {
         PropsPanel.Children.Clear();
         _propertyCommitters.Clear();
+
+        // 菜单项（QAction）：只读展示。
+        // 它没有可编辑的运行时属性（不是控件），也没有源码行可回写，
+        // 所以不走「分类 → 段落 → 编辑器」那条链路，免得摆一堆点不动的输入框。
+        if (n.IsAction)
+        {
+            RenderActionProps(n);
+            return;
+        }
 
         // ---- 预览区域（XAML 固定元素，不随属性面板重建，避免闪烁） ----
         PreviewBorder.Visibility = Visibility.Visible;

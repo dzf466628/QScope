@@ -102,6 +102,11 @@ class MainWin(QMainWindow):
         bar = QMenuBar(self)
         menu = QMenu("File", bar)
         menu.addAction("New")
+        menu.addSeparator()
+        locked = menu.addAction("Locked")
+        locked.setEnabled(False)
+        sub = menu.addMenu("More")
+        sub.addAction("Deep Item")
         bar.addMenu(menu)
         self.setMenuBar(bar)
 
@@ -326,7 +331,49 @@ def main() -> None:
         print(f"[wsmoke] Qt 内部窗口标记正常：{len(internal)} 个 internal（均无源码位置），"
               f"用户对话框未被误标")
 
-        # ---- 5) 命令链路仍正常（回归保护）----
+        # ---- 5) 菜单项（QAction）：探针要能把菜单"拆开"列出来 ----
+        # 这是 2026-10-20 补的能力：QAction 不是 QWidget，child_widgets() 枚举不到，
+        # 于是菜单在树里是空壳（实测 children 恒为空），用户看不到里面有哪些项。
+        actions = []
+        for w in final["windows"]:
+            actions.extend(n for n in walk(w) if n.get("isAction"))
+        texts = [a.get("name") or "" for a in actions]
+
+        if "New" not in texts:
+            fail(f"菜单项未入树（应有 New）。已枚举到的动作：{texts!r}")
+        new_act = next(a for a in actions if a.get("name") == "New")
+        if not new_act.get("enabled"):
+            fail("菜单项 New 应为可用状态")
+
+        if "Locked" not in texts:
+            fail(f"禁用菜单项未入树：{texts!r}")
+        locked = next(a for a in actions if a.get("name") == "Locked")
+        if locked.get("enabled") is not False:
+            fail("菜单项 Locked 是 setEnabled(False)，应上报 enabled=false")
+
+        if not any(a.get("separator") for a in actions):
+            fail("分隔线未标记（addSeparator 应上报 separator=true）")
+
+        more = next((a for a in actions if a.get("name") == "More"), None)
+        if more is None or not more.get("hasSubmenu"):
+            fail(f"子菜单入口应上报 hasSubmenu=true。动作：{texts!r}")
+        if "Deep Item" not in texts:
+            fail(f"子菜单内的项未入树（应有 Deep Item）：{texts!r}")
+
+        # 菜单项是只读节点：不能带源码位置（带了属性面板就会显示假行号）
+        for a in actions:
+            if a.get("srcPath"):
+                fail(f"菜单项 {a.get('name')!r} 不该有源码位置：{a.get('srcPath')}")
+            if a.get("isWindow"):
+                fail(f"菜单项 {a.get('name')!r} 不该被当成窗口")
+            # visible 必须恒为 True：QAction.isVisible() 反映"菜单此刻弹着没有"，
+            # 照实上报会被宿主默认的「不显示隐藏元素」整片过滤掉（菜单平时都是收起的）。
+            if a.get("visible") is not True or a.get("hidden"):
+                fail(f"菜单项 {a.get('name')!r} 应恒报 visible=true，"
+                     f"实际 visible={a.get('visible')} hidden={a.get('hidden')}")
+        print(f"[wsmoke] 菜单项枚举正常：{len(actions)} 个动作（含分隔线/禁用/子菜单）")
+
+        # ---- 6) 命令链路仍正常（回归保护）----
         for cmd in ("TREE", "PICK_ON", "PICK_OFF", "CLEAR"):
             proc.stdin.write(cmd + "\n")
             proc.stdin.flush()

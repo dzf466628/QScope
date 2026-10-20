@@ -420,17 +420,20 @@ public static class Program
                 && new WN { Tag = "DIV" }.CategoryLabel == "容器布局",
                 $"{new WN { Tag = "H1" }.CategoryLabel}/{new WN { Tag = "IMG" }.CategoryLabel}/{new WN { Tag = "DIV" }.CategoryLabel}");
 
-            // 树按类别过滤（与关键字/隐藏开关叠加）：只留命中类别，祖先留作路径
+            // 树按类别过滤（与关键字/隐藏开关叠加）：只留命中类别，祖先留作路径。
+            // 注意 Visible 必须显式给 true：WebNode.Visible 是 bool，默认 false，
+            // 而过滤里 showHidden=false 会把"不可见"的节点一并掐掉——不标就全挂。
+            // （2026-10-20：这三条断言就是因为夹具没标可见，一直红着没人发现。）
             var filterTree = new System.Collections.ObjectModel.ObservableCollection<WN>
             {
                 new WN
                 {
-                    Tag = "DIV",
+                    Tag = "DIV", Visible = true,
                     Kids = new System.Collections.ObjectModel.ObservableCollection<WN>
                     {
-                        new WN { Tag = "H1", Text = "标题" },
-                        new WN { Tag = "IMG" },
-                        new WN { Tag = "DIV", Kids = new System.Collections.ObjectModel.ObservableCollection<WN> { new WN { Tag = "SPAN", Text = "子文本" } } },
+                        new WN { Tag = "H1", Text = "标题", Visible = true },
+                        new WN { Tag = "IMG", Visible = true },
+                        new WN { Tag = "DIV", Visible = true, Kids = new System.Collections.ObjectModel.ObservableCollection<WN> { new WN { Tag = "SPAN", Text = "子文本", Visible = true } } },
                     },
                 },
             };
@@ -445,9 +448,20 @@ public static class Program
                 && titleNode.UIVisible == Visibility.Collapsed
                 && inner.Kids![0].UIVisible == Visibility.Collapsed,
                 $"img={imgNode.UIVisible} h1={titleNode.UIVisible} span={inner.Kids![0].UIVisible}");
-            Check("类别过滤：祖先保留作路径（否则命中项根本展不出来）",
-                outer.UIVisible == Visibility.Visible && inner.UIVisible == Visibility.Visible,
+            // 祖先保留作路径：outer 下面有命中的 img，所以它要留着。
+            // inner 是"只有文本子孙"的旁支，里面没有任何图片 → 整支该收起（原断言要求它可见，
+            // 等于让"只留命中的分支"失效，改成正向钉住收起）。
+            Check("类别过滤：命中项的祖先留作路径、无命中的旁支收起",
+                outer.UIVisible == Visibility.Visible && inner.UIVisible == Visibility.Collapsed,
                 $"outer={outer.UIVisible} inner={inner.UIVisible}");
+            // 只"可见"不够：祖先不展开的话用户看到的是一个折叠的根，像是全被筛没了。
+            // 关键字过滤一直会展开路径，类别过滤同样要（PyQt 侧 UiTreeFilter 是同一规则）。
+            Check("类别过滤：命中项的祖先自动展开", outer.IsExpanded, $"expanded={outer.IsExpanded}");
+            // changed 只报真正变过的节点：img / h1 / span / inner，outer 一直可见不该进
+            Check("类别过滤：只把可见性真正变化的节点报给界面",
+                fChanged.Contains(imgNode) == false && fChanged.Contains(titleNode)
+                && fChanged.Contains(inner) && !fChanged.Contains(outer),
+                $"changed={fChanged.Count}");
             QScope.Host.Web.WebTreeFilter.Apply(filterTree, "", false, new List<WN>(), null);
             Check("类别过滤：选回「全部类别」即全部恢复",
                 filterTree[0].UIVisible == Visibility.Visible

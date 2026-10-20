@@ -60,7 +60,9 @@ internal static class WebTreeFilter
             n.UIVisible = newVis;
             changed.Add(n);
         }
-        if (kidVisible && kw.Length > 0) n.IsExpanded = true;
+        // 命中项藏在祖先里时必须把路径展开，否则用户只看到一个折叠的根、以为"啥都没了"。
+        // 关键字过滤一直这么做；类别过滤同样要展开——它筛掉的分支更多，不展开更不可用。
+        if (kidVisible && (kw.Length > 0 || category != null)) n.IsExpanded = true;
         return visible;
     }
 }

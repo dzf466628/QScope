@@ -20,9 +20,10 @@
 | OPT-003 | 单步撤销（Ctrl+Z） | 网页模式 | 中 | **已完成（`34c22a4`）** |
 | OPT-004 | 字体选择框宽度策略 | 网页属性面板 | 低 | 待定（需你看一眼实物再定） |
 | OPT-005 | 探针残留进程清理 | PyQt 探针 | 低 | **已完成（`3ff491f`）** |
-| OPT-006 | 类别用于树图标与过滤 | 两模式树 | 低 | **已完成（`abfbef3`；PyQt 侧类别过滤未做，见该条「剩余」）** |
+| OPT-006 | 类别用于树图标与过滤 | 两模式树 | 低 | **已完成（`abfbef3`；2026-10-20 补齐断言与展开行为）** |
 | OPT-007 | PyQt 模式单步撤销 | PyQt 模式 | 中 | **已完成（`079fa21`）** |
 | OPT-008 | 构建闸门：解决方案级编译纳入提交前检查 | 工程卫生 | 高 | **已完成（本次体检修复）** |
+| OPT-009 | 菜单项（QAction）枚举 | PyQt 探针 | 中 | **已完成（2026-10-20）** |
 
 ---
 
@@ -331,11 +332,28 @@ WebSmoke 116 项全过。
   （`CategoryFilter_Changed` → `ApplyCurrentFilter`），空选项表示不过滤。
 - **断言**：`WebSmoke/Program.cs` 新增类别徽标与过滤相关断言（+41 行）。
 
-**剩余（未做）**
+**后续（2026-10-20 补齐）**
 
-- **PyQt 侧类别过滤**：`MainWindow.ApplyCurrentFilter()` 在 `_mode != "web"` 时走的
-  `ApplyFilter()` 还不接收类别，所以下拉在 PyQt 模式**看得见但不生效**。补法是给
-  `ApplyFilter` 加 `category` 形参、按 `UiNodeFacts.Of` 判类，再在 HostSmoke 补断言。
+- **两侧断言已补齐**：WebSmoke 5 条（含"祖先自动展开"、"changed 只报变化"），
+  HostSmoke 新增 11 条（关键字 / 隐藏 / 内部窗口 / 类别 四条件叠加 + 清空恢复）。
+- **PyQt 过滤抽成纯逻辑**：`host/QScope.Host/Services/UiTreeFilter.cs`。原先这段判定是
+  `MainWindow.ApplyFilter()` 里的局部函数，与 3774 行的主窗口绑死，HostSmoke 调不到，
+  四个条件叠加的行为**一条回归都没有**；现在主窗口只传条件，判定全在纯逻辑层，与
+  `WebTreeFilter` 对称。
+- **修掉一个真实可用性缺陷**：类别过滤原先只把祖先"设为可见"、**没有展开**，
+  于是选了「图片媒体」看到的是一个折叠的根，看起来像"全被筛没了"。两侧统一改成
+  "命中项所在路径自动展开"（`kidVisible && (kw.Length > 0 || category != null)`）。
+- **纠一处误判**：过滤本身 PyQt 侧早就实现了（`ApplyFilter()` 直接读 `_selectedCategory`），
+  2026-10-20 体检时按调用签名推断成"没接"是错的 —— 判功能有没有接，要看实现体，不看签名。
+
+**事故记录（重要）**：`abfbef3` 新加的 3 条类别过滤断言**从提交起就是红的**——
+夹具没给 `Visible = true`，而 `WebNode.Visible` 是 `bool` 默认 `false`，
+`showHidden=false` 会把它们全掐掉；第 2 条断言还把"无命中旁支该收起"写成了"该可见"。
+清单和提交信息都没提，直到 2026-10-20 体检真跑才暴露（`WEB_SMOKE FAIL（3 项失败）`）。
+教训：**断言写进代码 ≠ 行为被守住，必须真跑一遍**；而"跑测试"这件事本身也得有人验证。
+
+**待做**
+
 - 树节点上的"类别图标"：目前是文字徽标，不是图标（`ElementProfile` 已能给出类别，
   配图标只需一张映射表 + 字形/几何资源）。
 
@@ -411,3 +429,53 @@ pixmap/icon/svg 属性暂不支持撤销（读不到可靠原值，会如实回�
 
 **教训**：链接式测试工程没有"自动包含新文件"这回事。给共享源码加依赖时，
 必须同时问一句"还有谁链了这份源码"。
+
+---
+
+## OPT-009 菜单项（QAction）枚举
+
+**状态：已完成（2026-10-20）**
+
+**动机（先做了实测，不是猜）**：写了个临时演示程序（主窗口 + `menu.popup()` + 子菜单），
+注入探针后分别在「菜单打开中 / 关闭后」抓树，结果：
+
+```
+[菜单打开中] windows=3   main:vis / menu:vis / menu:hid
+     -> menu children: []        ← 空壳
+[菜单关闭后] windows=3   main:vis / menu:hid / menu:hid
+     -> menu children: []
+```
+
+也就是说：**菜单能进树、能正确标 visible/hidden，但里面一个项都没有**。
+根因很直接：`QAction` 不是 `QWidget`，`child_widgets()` 只认 QWidget，
+所以菜单节点永远是 0 个子节点——用户看不到「这一项文案对不对 / 是不是被禁用了 /
+有没有快捷键」，而这正是查菜单类问题的第一手信息。
+
+**实际做法**
+
+- 探针 `serializer.menu_actions()`：只对 `QMenu` / `QMenuBar` 枚举 `actions()`，
+  每项上报 `text / shortcut / enabled / checkable+checked / separator / hasSubmenu`，
+  节点带 `isAction=True`、`id` 用 `a<hex>` 前缀（与控件的 `q<hex>` 区分）。
+  **只对菜单类枚举**是刻意的：任意 QWidget 都可能有 actions()（右键菜单用），
+  全摊出来会让树凭空多出大量噪音。
+- 宿主 `UiNode` 增加对应字段；`DisplayTitle` 对菜单项特判（分隔线显示为横线、
+  有快捷键就并排显示），`KindGlyph` 用 `▸`，勾选项在状态位显示 `✓`。
+- 属性面板：`RenderPropsCore` 开头分流到 `RenderActionProps()` **只读**面板。
+  为什么不做编辑：QAction 改的是运行时状态，源码里那行是 `menu.addAction("…")`，
+  现有回写链路（AST 定位控件创建语句）对不上，硬做就是"看着能改、保存不了"的假入口。
+- 选中菜单项不再发 `SELECT:`（探针里没有这个 id，只会产生噪音）。
+
+**验收（已通过）**
+
+- `tests/smoke_windows.py` 新增一组断言：`New` 入树、`Locked` 上报 `enabled=false`、
+  分隔线 `separator=true`、`More` 上报 `hasSubmenu=true` 且子菜单里 `Deep Item` 也在、
+  菜单项一律不带 `srcPath`（否则面板会显示假行号）、不被当成窗口。
+  演示程序相应扩成 菜单栏 + 菜单 + 分隔线 + 禁用项 + 子菜单，实测 **6 个动作**全部入树。
+- 全量：Python 回归 21/21、`e2e_injection` PASS、`HostSmoke` PASS、`WebSmoke` PASS、
+  `dotnet build QScope.sln` 0 警告 0 错误。
+
+**已知边界 / 后续**
+
+- 菜单项只读，不支持改文案/启用状态（要支持得先做 `addAction(...)` 的 AST 回写，另立条目）。
+- 普通控件上用 `addAction()` 挂的右键菜单动作**没枚举**（同上：噪音与收益权衡）。
+- 「弹一下就关」的浮层（Tooltip、右键菜单）关闭后不保留快照 —— 见 README §七 待办。

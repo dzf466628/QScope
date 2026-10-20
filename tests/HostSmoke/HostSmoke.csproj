@@ -20,6 +20,9 @@
     <!-- PyQt 节点 → NodeFacts 的翻译（分类逻辑的输入）。 -->
     <Compile Include="..\..\host\QScope.Host\Services\UiNodeFacts.cs" Link="UiNodeFacts.cs" />
     <Compile Include="..\..\host\QScope.Host\Models\UiNode.cs" Link="UiNode.cs" />
+    <!-- PyQt 树过滤（关键字/隐藏/内部窗口/类别）：从 MainWindow 抽出的纯逻辑，
+         四个条件叠加的行为靠这里的断言钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\UiTreeFilter.cs" Link="UiTreeFilter.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />

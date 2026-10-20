@@ -56,6 +56,15 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("ownerWindowTitle")] public string? OwnerWindowTitle { get; set; }
     [JsonPropertyName("internal")] public bool? Internal { get; set; }
 
+    // ---- 菜单项（QAction）专用：探针 serializer.menu_actions() 上报 ----
+    /// <summary>这一节点是菜单项而不是控件。QAction 不是 QWidget，改不了外观、也定位不到源码行，
+    /// 宿主据此显示只读面板、并且不对它发 SELECT/SET。</summary>
+    [JsonPropertyName("isAction")] public bool IsAction { get; set; }
+    [JsonPropertyName("shortcut")] public string Shortcut { get; set; } = "";
+    [JsonPropertyName("separator")] public bool Separator { get; set; }
+    [JsonPropertyName("hasSubmenu")] public bool HasSubmenu { get; set; }
+    [JsonPropertyName("checkable")] public bool Checkable { get; set; }
+
     [JsonPropertyName("sizeHint")] public SizeInfo? SizeHint { get; set; }
     [JsonPropertyName("sizePolicy")] public SizePolicyInfo? SizePolicy { get; set; }
     [JsonPropertyName("font")] public FontInfo? Font { get; set; }
@@ -115,16 +124,24 @@ public class UiNode : INotifyPropertyChanged
                 string title = string.IsNullOrEmpty(WindowTitle) ? Cls : WindowTitle!;
                 return title;
             }
-            string label = !string.IsNullOrEmpty(ObjectName) ? ObjectName!
+            // 菜单项（QAction）：显示文案 + 快捷键，分隔线单独标出来，
+            // 否则一堆空文本的 QAction 在树上完全分不清谁是谁。
+            if (IsAction)
+            {
+                if (Separator) return "────── 分隔线 ──────";
+                string label = string.IsNullOrEmpty(Name) ? "（无文本项）" : Name!;
+                return string.IsNullOrEmpty(Shortcut) ? label : $"{label}   {Shortcut}";
+            }
+            string label2 = !string.IsNullOrEmpty(ObjectName) ? ObjectName!
                 : !string.IsNullOrEmpty(Name) ? Name! : "";
-            string display = string.IsNullOrEmpty(label) ? Cls : $"{Cls}  {label}";
+            string display = string.IsNullOrEmpty(label2) ? Cls : $"{Cls}  {label2}";
             // 长文本（富文本/长标题）截断，避免把树节点撑爆
             if (display.Length > 60) display = display[..60] + "…";
             return display;
         }
     }
 
-    public string KindGlyph => IsWindow ? WindowKind switch
+    public string KindGlyph => IsAction ? "▸" : IsWindow ? WindowKind switch
     {
         "main" => "◉",
         "dialog" => "◆",
@@ -140,6 +157,7 @@ public class UiNode : INotifyPropertyChanged
             if (IsWindow && Modal == true) return "模态";
             if (!Visible) return "隐藏";
             if (Enabled == false) return "禁用";
+            if (IsAction && Checked == true) return "✓";   // 菜单项勾选态（可勾选项才有）
             return "";
         }
     }

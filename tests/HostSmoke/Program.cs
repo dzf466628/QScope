@@ -1,6 +1,7 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.IO;
+using System.Windows;
 using QScope.Host.Models;
 using QScope.Host.Services;
 using Profile = QScope.Host.Services.ElementProfile;
@@ -174,6 +175,7 @@ bool treeOk2 = RunTreeExpansion();
 bool cssOk = RunWebCssChecks();
 bool cleanupOk = RunProbeCleanupChecks(py);
 bool profileOk = RunElementProfileChecks();
+bool filterOk = RunUiTreeFilterChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -186,9 +188,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -830,6 +832,100 @@ static bool RunWebCssChecks()
             Check("Children 为 null 的节点参与合并不抛异常", false, ex.Message);
         }
     }
+
+    return ok;
+}
+
+// ---------------------------------------------------------------------------
+// PyQt 树过滤（UiTreeFilter）：关键字 / 隐藏 / 内部窗口 / 类别 四个条件叠加。
+//
+// 这段逻辑原先是 MainWindow.ApplyFilter() 里的局部函数，测试调不到，
+// 所以四个条件叠加后的行为一条回归都没有 —— 抽成纯逻辑层后在这里钉住。
+// 与 WebSmoke 的 WebTreeFilter 断言成对：两边语义必须一致，
+// 否则「同一个下拉在两种工程上表现不同」，这正是本项目最怕的那类不一致。
+static bool RunUiTreeFilterChecks()
+{
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    static UiNode Ui(string cls, string text = "", bool visible = true, bool hasPixmap = false,
+        bool isWindow = false, bool? internalWin = null, params UiNode[] kids)
+    {
+        var n = new UiNode { Cls = cls, Name = text, Visible = visible, HasPixmap = hasPixmap,
+            IsWindow = isWindow, Internal = internalWin };
+        foreach (var k in kids) n.Kids.Add(k);
+        return n;
+    }
+
+    // ---- 1) 关键字：命中项自己可见，祖先保留作路径（否则展不开）----
+    var btn = Ui("QPushButton", "确定");
+    var lbl = Ui("QLabel", "说明");
+    var panel = Ui("QWidget", "", true, false, false, null, btn, lbl);
+    UiTreeFilter.Apply(new[] { panel }, "确定", showInternal: false, showHidden: false);
+    Check("关键字：命中项可见、未命中项隐藏",
+        btn.UIVisible == Visibility.Visible && lbl.UIVisible == Visibility.Collapsed,
+        $"btn={btn.UIVisible} lbl={lbl.UIVisible}");
+    Check("关键字：命中项的祖先保留并自动展开",
+        panel.UIVisible == Visibility.Visible && panel.IsExpanded,
+        $"panel={panel.UIVisible} expanded={panel.IsExpanded}");
+
+    // ---- 2) 隐藏控件：默认不显示，开了开关才显示 ----
+    var hidden = Ui("QLabel", "藏起来", visible: false);
+    var host = Ui("QWidget", "", true, false, false, null, hidden);
+    UiTreeFilter.Apply(new[] { host }, "", showInternal: false, showHidden: false);
+    // 注意语义：隐藏的是那个控件自己，**不牵连祖先**。host 自身可见且没有关键字过滤，
+    // 所以它继续显示（整片区域变空是用户预期内的结果）；祖先只为"可见子孙"保留。
+    Check("隐藏控件：默认不显示，且不牵连自身可见的祖先",
+        hidden.UIVisible == Visibility.Collapsed && host.UIVisible == Visibility.Visible,
+        $"hidden={hidden.UIVisible} host={host.UIVisible}");
+    UiTreeFilter.Apply(new[] { host }, "", showInternal: false, showHidden: true);
+    Check("隐藏控件：勾选「显示隐藏」后可见", hidden.UIVisible == Visibility.Visible);
+
+    // ---- 3) 内部窗口：默认整支收起，开了开关才显示 ----
+    var innerChild = Ui("QLabel", "内部子控件");
+    var internalWin = Ui("QWindow", "", true, false, true, true, innerChild);
+    UiTreeFilter.Apply(new[] { internalWin }, "", showInternal: false, showHidden: true);
+    Check("内部窗口：默认整支收起（即使它有可见子控件）",
+        internalWin.UIVisible == Visibility.Collapsed
+        && innerChild.UIVisible == Visibility.Visible,
+        $"win={internalWin.UIVisible} kid={innerChild.UIVisible}");
+    UiTreeFilter.Apply(new[] { internalWin }, "", showInternal: true, showHidden: true);
+    Check("内部窗口：勾选「内部」后可见", internalWin.UIVisible == Visibility.Visible);
+
+    // ---- 4) 类别：只看图片媒体时，图片留住、文字收起、旁支收起 ----
+    var pix = Ui("QLabel", "", true, hasPixmap: true);      // 只有 pixmap → 图片媒体
+    var text = Ui("QLabel", "一段文字");                     // 有文字 → 文本
+    var sideDiv = Ui("QWidget", "", true, false, false, null, Ui("QLabel", "旁支文字"));
+    var root = Ui("QWidget", "", true, false, false, null, pix, text, sideDiv);
+    UiTreeFilter.Apply(new[] { root }, "", showInternal: false, showHidden: false,
+        category: ElementCategory.Media);
+    Check("类别过滤：命中类别可见、同类之外收起",
+        pix.UIVisible == Visibility.Visible && text.UIVisible == Visibility.Collapsed,
+        $"pix={pix.UIVisible} text={text.UIVisible}");
+    Check("类别过滤：命中项的祖先留作路径并自动展开（否则用户只看到折叠的根）",
+        root.UIVisible == Visibility.Visible && root.IsExpanded,
+        $"root={root.UIVisible} expanded={root.IsExpanded}");
+    Check("类别过滤：无命中的旁支整体收起",
+        sideDiv.UIVisible == Visibility.Collapsed && sideDiv.Kids[0].UIVisible == Visibility.Collapsed);
+
+    // ---- 5) changed 只报真正变过的节点，界面不用整树刷新 ----
+    var changed = new List<UiNode>();
+    UiTreeFilter.Apply(new[] { root }, "", showInternal: false, showHidden: false,
+        category: ElementCategory.Media, changed: changed);
+    Check("可见性变化只报变过的节点（已有状态重复应用不再上报）",
+        changed.Count == 0, $"changed={changed.Count}");
+
+    // ---- 6) 清空类别后全部恢复 ----
+    UiTreeFilter.Apply(new[] { root }, "", showInternal: false, showHidden: false, category: null);
+    Check("清空类别后全部恢复可见",
+        root.UIVisible == Visibility.Visible
+        && pix.UIVisible == Visibility.Visible
+        && text.UIVisible == Visibility.Visible
+        && sideDiv.UIVisible == Visibility.Visible);
 
     return ok;
 }

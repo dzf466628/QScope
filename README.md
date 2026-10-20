@@ -196,7 +196,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `qscope_probe/__init__.py` | 包标识与版本号。 |
 | `qscope_probe/bootstrap.py` | **注入起点**。monkey-patch `QWidget.__init__`：控件诞生时用 `traceback.extract_stack()` 抓调用栈，定位到工程内源码的 `file:line`（存进 WeakKeyDictionary，控件销毁自动清）；patch `QApplication.__init__`：App 就绪后 new 一个 `ProbeRuntime` 并启动。 |
 | `qscope_probe/runtime.py` | **运行时核心**。命令分发、多窗口发现与定时对账、`SELECT`/`SET`/`PATCH`/`PATCH_ALL`/`APPLY` 处理、实时改属性（几何/文本/颜色/字号/加粗/布局）、拾取（含 ≤3px 薄元素邻域吸附）、高亮 overlay、事件过滤器、stdin 线程与三个定时器。 |
-| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存并拆成 `richSegments`）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。 |
+| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存并拆成 `richSegments`）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。另由 `menu_actions()` **单独枚举菜单项**：QAction 不是 QWidget、`child_widgets()` 看不到，不补这一层菜单在树里就是空壳（文案/快捷键/禁用/勾选/分隔线/子菜单入口都在这里上报，节点带 `isAction`）。 |
 | `qscope_probe/source_patch.py` | **源码回写**。用 AST 把运行时改动映射回源码行：文本（含多行拼接整块替换）、绝对定位几何、颜色/字号/加粗（改/插 `setStyleSheet`）、布局（由 `布局.addWidget(控件)` 反推归属，改边距/间距/拉伸，缺语句则补行）。按字节处理中文列偏移，按行倒序落盘，写前校验；编码自动识别并保持（UTF-8 含 BOM / GBK / GB18030）。 |
 
 ### 主壳 `host/QScope.Host/`（WPF / .NET 8）
@@ -274,6 +274,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | Qt 内部窗口 | 保留并标 `internal`，默认隐藏，可勾选显示 |
 | 从未实例化过的对话框类 | 运行时不存在，抓不到；**打开一次后即入树**（运行时探测的固有边界） |
 | 动态 new 的控件 | 抓得到对象与属性；创建调用栈在工程内就有源码位置 |
+| 菜单 / 菜单栏里的项（QAction） | 抓得到：菜单节点下逐个列出**文案 / 快捷键 / 是否禁用 / 是否勾选 / 分隔线 / 是否有子菜单**。菜单项不是控件，属性面板是**只读**（改不了外观、无源码行可回写）；子菜单是独立 QMenu，在窗口列表里单独列出 |
 | 布局定义与控件创建在**不同源文件** | 当前由 `addWidget` 反推的方案在同一文件内最可靠；跨文件会提示「无法自动回写」 |
 
 ### 可实时修改并回写的属性
@@ -303,6 +304,12 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
   【保存修改到源码】可正确生成差异并落盘。
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
+- **2026-10-20 实测基线**（数字是跑出来的，不是估的）：Python 回归 **21/21**；
+  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**95 项 PASS**；
+  `WebSmoke`（demo-web + WebView2）**150 项 PASS**；
+  `WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，CSS 分流到 style.css，
+  HTML 标签数守恒、大括号配平）；`dotnet build QScope.sln` **0 警告 0 错误**。
+  改动其中任何一条断言/规则后，请按这几个数字重新对齐，别让基线悄悄漂。
 
 ### 真实工程验收结果
 
@@ -328,7 +335,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 > 长期待办统一维护在 **[docs/optimization-backlog.md](docs/optimization-backlog.md)**（编号制，
 > 只增不改，含动机 / 方案 / 验收 / 待定问题）。下面这份是历史遗留的简述，新增条目请写进清单。
 
-- 右键菜单 / Tooltip 弹出瞬间的快照保留。
+- 右键菜单 / Tooltip 弹出瞬间的快照保留（**菜单项本身已可枚举**，缺的是"弹一下就关"的浮层在关闭后仍留一份快照供事后查）。
 - 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。

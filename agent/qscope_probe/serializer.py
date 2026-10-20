@@ -854,6 +854,62 @@ def child_widgets(w, include_windows: bool = False):
     return out
 
 
+def menu_actions(w):
+    """枚举 QMenu / QMenuBar 上的菜单项（QAction）。
+
+    为什么要单独补这一层：**QAction 不是 QWidget**，child_widgets() 只认 QWidget，
+    所以菜单在树里永远是「0 个子节点」——用户看不到菜单里到底有哪些项，
+    而「这一项为什么是灰的 / 文案是不是选错了 / 有没有快捷键」恰恰是排查菜单问题的
+    第一手信息。实测（2026-10-20）：弹出的 QMenu 能进树、能标 visible，
+    但 children 恒为空，等于只看到一个空壳。
+
+    设计约束：
+    · 只对 QMenu / QMenuBar 枚举。任意 QWidget 都可能有 actions()（右键菜单用），
+      全都摊出来会让树凭空多出大量噪音；真有需要再单独开一个开关。
+    · 只读。QAction 不是控件，改不了运行时外观，也定位不到源码行，
+      所以节点带 isAction=True，宿主据此显示只读面板、不发 SET/SELECT。
+    · 子菜单本身是 QMenu（QWidget），会作为独立窗口出现在窗口列表里；
+      这里给 hasSubmenu 标记，避免用户以为子菜单项"点不开"。
+    """
+    out = []
+    try:
+        if not (_safe(lambda: w.inherits("QMenu"), False)
+                or _safe(lambda: w.inherits("QMenuBar"), False)):
+            return out
+    except Exception:
+        return out
+
+    for act in _safe(lambda: w.actions(), []) or []:
+        try:
+            text = act.text() or ""
+            checkable = bool(act.isCheckable())
+            out.append({
+                "id": f"a{id(act):x}",
+                "cls": "QAction",
+                "role": "Action",
+                "objectName": act.objectName() or "",
+                "name": text,
+                # 刻意恒为 True：QAction.isVisible() 反映的是「菜单此刻弹着没有」，
+                # 菜单一收起就全变 False。若照实上报，宿主的「不显示隐藏元素」默认开关
+                # 会把整个菜单的项全过滤掉 —— 而菜单绝大多数时间都是收起状态，
+                # 等于这个能力在默认视图里根本看不见。菜单本身的显示/隐藏看窗口节点。
+                "visible": True,
+                "hidden": False,
+                "enabled": bool(act.isEnabled()),
+                "checked": bool(act.isChecked()) if checkable else None,
+                "checkable": checkable,
+                "separator": bool(act.isSeparator()),
+                "shortcut": _safe(lambda: act.shortcut().toString(), "") or "",
+                "hasSubmenu": _safe(lambda: act.menu() is not None, False),
+                "isWindow": False,
+                "isAction": True,
+                "x": 0, "y": 0, "w": 0, "h": 0,
+            })
+        except Exception:
+            continue   # 单个动作取不到就跳过，不能让整棵树挂掉
+    return out
+
+
 def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   pixmap_paths_from_icon: dict | None = None,
                   widget_pixmap_paths: dict | None = None,
@@ -890,6 +946,8 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
             cn = walk(c, depth + 1)
             if cn is not None:
                 kids.append(cn)
+        # 菜单项不是控件，只能单独补：否则菜单在树里永远是空壳
+        kids.extend(menu_actions(w))
         node["children"] = kids
         node["childCount"] = len(kids)
         return node
