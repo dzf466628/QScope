@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """测试图片替换流程：新图复制到原目录，文件名用新图自己的名字，源码改文件名。"""
 import os, sys, tempfile
 sys.path.insert(0, r"C:\Users\Administrator\Desktop\QScope\agent")

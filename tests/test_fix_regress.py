@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """源码回写修复回归：f-string 字节偏移 / GBK 编码 / SVG 归属 / BOM 保留。
 
 不依赖 Qt：直接驱动 source_patch 的 AST 逻辑，用临时文件验证写回结果。

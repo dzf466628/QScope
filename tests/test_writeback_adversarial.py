@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """回写对抗性测试：不只看语法，而是执行回写后的源码，验证「用户看到的改动」真的落地。
 
 为什么需要这个：现有回归只断言「edit 生成成功 / 落盘后能 py_compile」，但能编译不等于

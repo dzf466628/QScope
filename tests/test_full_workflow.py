@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """完整回写工作流端到端测试（模拟 RepoPulse 场景）。
 
 生成一个带布局 + 多行 HTML 标签的真实 PyQt 程序，注入探针后：

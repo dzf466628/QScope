@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """探针安装器：在用户代码创建任何 Qt 控件之前打好补丁。
 
 补丁 1：QWidget.__init__ —— 每个控件诞生瞬间抓调用栈，定位到用户工程源码 file:line。

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """测试 QIcon.pixmap() 间接路径追踪。"""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))

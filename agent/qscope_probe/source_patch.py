@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """源码回写：把运行时改到的属性，映射回创建该控件的源码行。
 
 能改什么（按属性）：

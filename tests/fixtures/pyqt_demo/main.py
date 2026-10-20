@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """HostSmoke / acceptance_pyqt_project.py 的被测夹具工程。
 
 刻意覆盖探针的各类分支：顶层窗口、布局内的几何只读控件、文本与富文本、

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """自绘控件文本适配器测试：HeadRestTailAdapter 的读取、回写、版本保留与不匹配兜底。"""
 import os
 import sys

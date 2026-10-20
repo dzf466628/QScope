@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 import sys, os, tempfile
 sys.path.insert(0, r"C:\Users\Administrator\Desktop\QScope\agent")
 from qscope_probe.source_patch import build_patch, apply_patch

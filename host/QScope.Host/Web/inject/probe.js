@@ -1,3 +1,5 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
 /* QScope 网页探测脚本（注入到被测页面，随每次导航自动执行）。
  *
  * 设计约束：

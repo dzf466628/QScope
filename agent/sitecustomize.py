@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """QScope 探针自动入口（sitecustomize 机制）。
 
 Host 启动目标程序时，把本文件所在的 agent 目录追加到 PYTHONPATH，

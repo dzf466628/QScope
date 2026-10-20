@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """纯 Python 回归：SET 负载空白保留与 APPLY 改动集清理。"""
 import io
 import os

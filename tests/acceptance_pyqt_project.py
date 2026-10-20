@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """真实 PyQt 工程验收：把 QScope 的完整链路在指定工程上跑一遍。
 
 用法：

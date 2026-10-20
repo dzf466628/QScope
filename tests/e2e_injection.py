@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """QScope 端到端冒烟（不依赖 RepoPulse）：
 
 在临时目录生成一个最小 PyQt6 演示程序，完全模拟 Host 的注入方式启动它

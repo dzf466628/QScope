@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """控件序列化：把活的 QWidget 树翻译成纯 JSON 数据。"""
 from __future__ import annotations
 from PyQt6 import sip

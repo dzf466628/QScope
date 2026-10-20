@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """测试多行字符串整块替换（不创建 Qt widget，直接测 AST 逻辑）。"""
 import os, sys, tempfile, ast
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))

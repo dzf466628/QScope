@@ -1,0 +1,34 @@
+# 行尾与文本归一：文本走 LF，Windows 脚本走 CRLF
+# 为什么必须有这个文件：本机 core.autocrlf=true，而项目 .editorconfig 要求 LF。
+# 没有 .gitattributes 时 git 每次都会警告「LF will be replaced by CRLF」，
+# 检出的行尾完全取决于各机器的 git 配置 —— 同一份源码在不同电脑上 diff 不一致。
+* text=auto
+
+# 这几个不在下面的扩展名清单里，必须单独写死，否则仍按 core.autocrlf 检出成 CRLF
+.gitattributes text eol=lf
+.editorconfig  text eol=lf
+.gitignore     text eol=lf
+*.txt          text eol=lf
+
+*.md        text eol=lf
+*.py        text eol=lf
+*.json      text eol=lf
+*.cs        text eol=lf
+*.xaml      text eol=lf
+*.csproj    text eol=lf
+*.sln       text eol=lf
+*.js        text eol=lf
+*.html      text eol=lf
+*.css       text eol=lf
+*.iss       text eol=lf
+*.template  text eol=lf
+
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.ps1       text eol=crlf
+
+# 二进制：不要做任何行尾/编码转换
+*.png       binary
+*.ico       binary
+*.exe       binary
+*.dll       binary

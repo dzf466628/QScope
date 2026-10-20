@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PyQt 探针撤销：UNSET 逐步回退，且改动记录同步（PATCH 不会写回已撤销的改动）。
 
 覆盖三件容易做错的事：

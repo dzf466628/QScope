@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """退出链路回归：注入状态下目标进程的退出码语义。
 
 1) 目标程序崩溃（main 内未捕获异常）→ 退出码保持非零，不被探针的

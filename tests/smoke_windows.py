@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 dudu <https://duadu.cc>
+# SPDX-License-Identifier: GPL-3.0-or-later
 """QScope 探针回归：多窗口捕获（自包含，不依赖任何外部工程）。
 
 在临时目录生成一个 PyQt6 演示程序，同样以「PYTHONPATH + QSCOPE_* 环境变量」注入，

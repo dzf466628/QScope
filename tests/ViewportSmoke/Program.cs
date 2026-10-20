@@ -1,3 +1,5 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 视口缩放冒烟：把真实内嵌浏览器放进一个**已知宽度**的预览区，
 // 套用主壳的缩放算法（WebViewport.ComputeZoom）与设备模拟参数，
 // 再用量出来的几何结果判断"右边会不会看不全"。
