@@ -971,6 +971,15 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                 except Exception:
                     user_cls = False
                 n["internal"] = no_id and not user_cls
+                # 浮层类（菜单/提示）恒报"可见"并打 transient 标记。
+                # 原因：菜单 99% 时间是收起的，QAction.isVisible() 也跟着变 False；
+                # 若照实上报 visible=False，宿主默认的「不显示隐藏元素」会把整棵菜单
+                # 连同菜单项一起过滤掉，用户永远看不到这个能力。
+                # 真正"已关闭/已销毁"的浮层由 runtime 的快照补回（节点带 snapshot=True）。
+                if n.get("windowKind") in ("menu", "tooltip"):
+                    n["visible"] = True
+                    n["hidden"] = False
+                    n["transient"] = True
                 windows.append(n)
 
     # 窗口排序：主窗口在前，其次对话框，其余按标题

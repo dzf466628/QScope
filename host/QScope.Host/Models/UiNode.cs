@@ -65,6 +65,14 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("hasSubmenu")] public bool HasSubmenu { get; set; }
     [JsonPropertyName("checkable")] public bool Checkable { get; set; }
 
+    // ---- 浮层快照：探针 runtime._merge_snapshots() 补回的"已关闭/已销毁"的菜单、提示 ----
+    /// <summary>这一节点是快照：控件对象已经不存在，内容取自它关闭前的最后一次抓取。
+    /// 宿主据此标注、不发 SELECT（id 已失效），也不显示预览。</summary>
+    [JsonPropertyName("snapshot")] public bool Snapshot { get; set; }
+    [JsonPropertyName("snapshotNote")] public string? SnapshotNote { get; set; }
+    /// <summary>浮层类（菜单/提示）：收起状态没有意义，探针恒报可见。</summary>
+    [JsonPropertyName("transient")] public bool Transient { get; set; }
+
     [JsonPropertyName("sizeHint")] public SizeInfo? SizeHint { get; set; }
     [JsonPropertyName("sizePolicy")] public SizePolicyInfo? SizePolicy { get; set; }
     [JsonPropertyName("font")] public FontInfo? Font { get; set; }
@@ -122,7 +130,7 @@ public class UiNode : INotifyPropertyChanged
             if (IsWindow)
             {
                 string title = string.IsNullOrEmpty(WindowTitle) ? Cls : WindowTitle!;
-                return title;
+                return Snapshot ? $"{title}（快照）" : title;
             }
             // 菜单项（QAction）：显示文案 + 快捷键，分隔线单独标出来，
             // 否则一堆空文本的 QAction 在树上完全分不清谁是谁。
@@ -155,6 +163,7 @@ public class UiNode : INotifyPropertyChanged
         get
         {
             if (IsWindow && Modal == true) return "模态";
+            if (Snapshot) return "快照";
             if (!Visible) return "隐藏";
             if (Enabled == false) return "禁用";
             if (IsAction && Checked == true) return "✓";   // 菜单项勾选态（可勾选项才有）

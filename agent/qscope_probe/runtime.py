@@ -171,6 +171,9 @@ class ProbeRuntime:
         self._patch_defer = 0
         # 可见薄元素（宽/高 <=3px）缓存，随 dump 刷新；拾取热路径不再每次全树遍历
         self._thin_cache: list = []
+        # 已关闭/已销毁的浮层（菜单、提示）的最后一份快照，见 _merge_snapshots()
+        self._snapshots: dict = {}
+        self._snapshot_order: list = []
         import weakref
         self._style_overrides = weakref.WeakKeyDictionary()
         self._orig_stylesheet = weakref.WeakKeyDictionary()
@@ -365,9 +368,66 @@ class ProbeRuntime:
                 pass
         return ids
 
+    # 浮层快照：只留这两类（菜单/提示）
+    SNAPSHOT_KINDS = ("menu", "tooltip")
+    SNAPSHOT_KEEP = 3
+
+    def _merge_snapshots(self, live: list) -> list:
+        """把「已经关掉 / 对象已销毁」的浮层，用最后一次抓到的快照补回树里。
+
+        为什么需要：工具提示和右键菜单往往弹一下就关。关闭（或被 GC 销毁）之后，
+        它们从 topLevelWidgets() 里消失，树里也就没了——用户想回头核对
+        「刚才那个菜单项到底叫什么 / 为什么是灰的」时无从下手。
+        这里在每次 dump 时缓存菜单/提示类窗口的最后一份快照，消失后仍列出来，
+        节点带 snapshot=True，宿主显示为「快照」，也不对它发 SELECT/SET。
+
+        分寸（为什么不是无脑缓存所有窗口）：
+        · 只缓存 menu / tooltip。对话框关掉就消失是预期行为（用户能重新打开），
+          缓存它只会在树里堆一堆历史窗口，反而更难用。
+        · 最多 SNAPSHOT_KEEP 份（3），新的挤掉最旧的；同一 id 还活着就始终用实时节点。
+        · 快照里 visible 恒为 True：否则宿主的「不显示隐藏元素」默认开关会把它过滤掉。
+        """
+        live_ids = {str(n.get("id")) for n in live}
+
+        # 1) 实时节点刷新缓存（浮层类才进缓存）
+        for n in live:
+            if n.get("windowKind") in self.SNAPSHOT_KINDS:
+                nid = str(n.get("id"))
+                if nid in self._snapshots and nid in self._snapshot_order:
+                    self._snapshot_order.remove(nid)
+                self._snapshots[nid] = n
+                self._snapshot_order.append(nid)
+
+        # 2) 已经不在缓存类型里的 id（例如某窗口从 menu 变成 dialog）清掉
+        for nid in list(self._snapshots):
+            if nid in live_ids and nid not in self._snapshot_order:
+                self._snapshots.pop(nid, None)
+
+        while len(self._snapshot_order) > self.SNAPSHOT_KEEP:
+            old = self._snapshot_order.pop(0)
+            self._snapshots.pop(old, None)
+
+        # 3) 补回已经消失的快照（深拷贝：绝不能把标记写进缓存本体）
+        out = list(live)
+        for nid in reversed(self._snapshot_order):
+            if nid in live_ids:
+                continue
+            try:
+                snap = json.loads(json.dumps(self._snapshots[nid], ensure_ascii=False))
+            except Exception:
+                continue
+            snap["snapshot"] = True
+            snap["snapshotNote"] = "已关闭 · 这是关闭前的最后一份快照"
+            snap["visible"] = True
+            snap["hidden"] = False
+            out.append(snap)
+        return out
+
     def dump(self, reason: str = "") -> None:
         try:
             data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, self.icon_paths, self.widget_icon_paths, exclude_ids=self._overlay_ids())
+            # 已经关闭/销毁的浮层用快照补回（菜单、提示），否则用户看不到它们的最后状态
+            windows = self._merge_snapshots(data["windows"])
             # 树已全量遍历，顺手刷新薄元素拾取缓存
             self._thin_cache = self._collect_thin()
             self.tree_ver += 1
@@ -378,14 +438,14 @@ class ProbeRuntime:
                 "capturedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "pid": os.getpid(),
                 "workdir": os.getcwd(),
-                "windows": data["windows"],
+                "windows": windows,
                 "count": data["count"],
             }
             _atomic_write(self.tree_file, json.dumps(payload, ensure_ascii=False))
             # changed=N：还没回写到源码的控件数。宿主用它决定「切工程/回首页」时
             # 要不要拦一下（提醒改动只在目标进程内存里，停进程就没了）。
             self._notify("tree",
-                         f"ver={self.tree_ver} windows={len(data['windows'])} "
+                         f"ver={self.tree_ver} windows={len(windows)} "
                          f"count={data['count']} changed={len(self._user_changes)}")
             # 全量重抓已包含最新状态，清掉脏标记避免 _tick 在 1 秒后再重复 dump 一次
             self._dirty = False

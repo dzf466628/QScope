@@ -2115,7 +2115,8 @@ public partial class MainWindow : Window
         BtnSaveAll.IsEnabled = true;
         // 菜单项（QAction）不是控件：探针里没有这个 id，发 SELECT 只会得到一条
         // 「找不到控件」的噪音，也让画面高亮逻辑白跑一趟。
-        if (!_syncingFromProbe && !node.IsAction)
+        // 快照节点同理：控件对象已经销毁，id 更不可能还在。
+        if (!_syncingFromProbe && !node.IsAction && !node.Snapshot)
             _session.SendCommand($"SELECT:{node.Id[1..]}"); // 去掉 q 前缀，传 hex id
     }
 
@@ -2292,7 +2293,8 @@ public partial class MainWindow : Window
         }
 
         // ---- 预览区域（XAML 固定元素，不随属性面板重建，避免闪烁） ----
-        PreviewBorder.Visibility = Visibility.Visible;
+        // 快照节点没有活控件可截：留着上一张预览图会让人以为这就是它现在的样子。
+        PreviewBorder.Visibility = n.Snapshot ? Visibility.Collapsed : Visibility.Visible;
         PreviewLabel.Text = $"{n.Cls}  {n.ObjectName}";
         var tmpPreview = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"QSCOPE_preview_{_session.Session}.png");
         if (System.IO.File.Exists(tmpPreview))
@@ -2316,6 +2318,8 @@ public partial class MainWindow : Window
             if (!string.IsNullOrEmpty(n.OwnerWindowTitle) || !string.IsNullOrEmpty(n.OwnerWindowId))
                 AddRow(g, "归属窗口", n.OwnerWindowTitle ?? n.OwnerWindowId ?? "");
             if (n.Internal == true) AddRow(g, "备注", "Qt 内部顶层窗口（非用户代码创建）");
+            if (n.Snapshot) AddRow(g, "备注", n.SnapshotNote ?? "已关闭（快照）");
+            if (n.Transient && !n.Snapshot) AddRow(g, "备注", "浮层（菜单/提示）：收起时也列出，方便核对内容");
         }
 
         var idGroup = NewGroup("标识");

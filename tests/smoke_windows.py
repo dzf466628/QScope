@@ -112,6 +112,21 @@ class MainWin(QMainWindow):
 
         # 持有引用，避免被 GC 提前回收（真实工程里通常由 self 持有）
         self._dlgs = []
+        self._eph = None
+
+    def open_ephemeral(self):
+        """模拟"弹一下就关"的右键菜单：弹层 + 一个菜单项，稍后销毁。"""
+        m = QMenu(self)
+        m.addAction("Ephemeral Item")
+        m.popup(self.mapToGlobal(self.rect().center()))
+        self._eph = m
+
+    def kill_ephemeral(self):
+        """关闭并销毁浮层：之后它不在 topLevelWidgets 里，只能靠快照看。"""
+        if self._eph is not None:
+            self._eph.close()
+            self._eph.deleteLater()
+            self._eph = None
 
     def open_dialogs(self):
         for cls in (SettingsDialog, ProjectDialog):
@@ -128,6 +143,8 @@ app = QApplication(sys.argv)
 win = MainWin()
 win.show()
 QTimer.singleShot(900, win.open_dialogs)
+QTimer.singleShot(1200, win.open_ephemeral)
+QTimer.singleShot(3000, win.kill_ephemeral)
 
 
 def tick():
@@ -372,6 +389,42 @@ def main() -> None:
                 fail(f"菜单项 {a.get('name')!r} 应恒报 visible=true，"
                      f"实际 visible={a.get('visible')} hidden={a.get('hidden')}")
         print(f"[wsmoke] 菜单项枚举正常：{len(actions)} 个动作（含分隔线/禁用/子菜单）")
+
+        # ---- 5.5) 浮层快照：弹一下就关的菜单，关闭销毁后仍要能查到 ----
+        # 演示程序在 1200ms 弹一个 "Ephemeral Item" 菜单，3000ms close + deleteLater。
+        # 销毁后它不在 topLevelWidgets 里，只能靠探针缓存的快照补回。
+        snap = None
+        deadline = time.time() + 10
+        while time.time() < deadline and snap is None:
+            proc.stdin.write("TREE\n")
+            proc.stdin.flush()
+            read_until(lambda s: s.startswith("QSCOPE=tree"), 5)
+            data = load_tree()
+            if not data:
+                continue
+            for w in data.get("windows", []):
+                if not w.get("snapshot"):
+                    continue
+                names = [n.get("name") for n in walk(w) if n.get("isAction")]
+                if "Ephemeral Item" in names:
+                    snap = w
+                    break
+            if snap is None:
+                time.sleep(0.4)
+
+        if snap is None:
+            live_names = []
+            for w in (load_tree() or {}).get("windows", []):
+                live_names.extend(n.get("name") for n in walk(w) if n.get("isAction"))
+            fail(f"已销毁的浮层没有补回快照（应含 Ephemeral Item）。当前动作：{live_names!r}")
+        if snap.get("windowKind") != "menu":
+            fail(f"快照的 windowKind 应为 menu，实际 {snap.get('windowKind')!r}")
+        if snap.get("visible") is not True:
+            fail("快照节点必须恒为可见，否则会被默认过滤掉")
+        if not snap.get("snapshotNote"):
+            fail("快照节点缺少 snapshotNote，界面无法说明它是什么")
+        print(f"[wsmoke] 浮层快照正常：{snap.get('cls')} 的子项 "
+              f"{[n.get('name') for n in walk(snap) if n.get('isAction')]}")
 
         # ---- 6) 命令链路仍正常（回归保护）----
         for cmd in ("TREE", "PICK_ON", "PICK_OFF", "CLEAR"):

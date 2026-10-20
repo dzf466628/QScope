@@ -24,6 +24,7 @@
 | OPT-007 | PyQt 模式单步撤销 | PyQt 模式 | 中 | **已完成（`079fa21`）** |
 | OPT-008 | 构建闸门：解决方案级编译纳入提交前检查 | 工程卫生 | 高 | **已完成（本次体检修复）** |
 | OPT-009 | 菜单项（QAction）枚举 | PyQt 探针 | 中 | **已完成（2026-10-20）** |
+| OPT-010 | 浮层快照（菜单/提示关闭后仍可查） | PyQt 探针 | 中 | **已完成（2026-10-20）** |
 
 ---
 
@@ -479,3 +480,49 @@ pixmap/icon/svg 属性暂不支持撤销（读不到可靠原值，会如实回�
 - 菜单项只读，不支持改文案/启用状态（要支持得先做 `addAction(...)` 的 AST 回写，另立条目）。
 - 普通控件上用 `addAction()` 挂的右键菜单动作**没枚举**（同上：噪音与收益权衡）。
 - 「弹一下就关」的浮层（Tooltip、右键菜单）关闭后不保留快照 —— 见 README §七 待办。
+
+---
+
+## OPT-010 浮层快照（菜单 / 提示关闭后仍可查）
+
+**状态：已完成（2026-10-20）**
+
+**动机**：工具提示和右键菜单往往**弹一下就关**。关闭之后有两种消失方式：
+
+1. 对象还在、只是隐藏 —— 树里仍在，但 `visible=False`，被宿主默认的
+   「不显示隐藏元素」整片过滤掉，等于看不见；
+2. 对象被销毁（局部 QMenu、`exec()` 返回后失引用）—— 直接从 `topLevelWidgets()`
+   消失，树里连节点都没了，用户想回头核对「刚才那一项叫什么」完全无从下手。
+
+**实际做法（两层，缺一层都不完整）**
+
+- **探针 serializer**：`windowKind` 为 `menu` / `tooltip` 的窗口恒报
+  `visible=True` + `transient=True`。理由：菜单 99% 时间是收起的，
+  `QAction.isVisible()` 也跟着变 False，照实上报就永远被过滤掉。
+  这与 OPT-009 里"菜单项恒报可见"是同一条口径。
+- **探针 runtime**：`_merge_snapshots()` 在每次 dump 时缓存浮层类窗口的最后一份快照；
+  某个 id 从实时列表消失后（被销毁），把快照补回窗口列表，节点带
+  `snapshot=True` / `snapshotNote`，`visible` 强制为 True。
+  - 只缓存 `menu` / `tooltip`：对话框关掉就消失是预期行为（能重新打开），
+    缓存它只会在树里堆历史窗口。
+  - 最多 3 份，新的挤最旧的；同一 id 还活着始终用实时节点；深拷贝后再标记，
+    绝不把 `snapshot` 写进缓存本体（否则下一轮会"快照套快照"）。
+- **宿主**：`UiNode` 增 `Snapshot / SnapshotNote / Transient`；标题加「（快照）」、
+  状态位显示「快照」、窗口组加备注；**快照节点不发 SELECT**（id 已失效）、
+  **不显示预览图**（控件没了，留着上一张图会误导）。
+
+**验收（已通过）**
+
+- `tests/smoke_windows.py`：演示程序在 1200ms 弹一个含 `Ephemeral Item` 的菜单，
+  3000ms `close()` + `deleteLater()`；测试轮询发 TREE 直到快照出现，断言
+  快照存在、`windowKind=menu`、`visible=True`、`snapshotNote` 非空、
+  子项里仍有 `Ephemeral Item`。实测通过。
+- 全量：Python 回归 21/21、`e2e_injection` PASS、`HostSmoke` PASS、`WebSmoke` PASS、
+  `smoke_windows` PASS、`dotnet build QScope.sln` 0 警告 0 错误。
+
+**已知边界**
+
+- 快照只是"最后一次看到的样子"，不会跟着再更新；同一时间最多 3 份。
+- QToolTip 的上报依赖它作为窗口出现在 `topLevelWidgets()`；某些平台/样式下
+  tooltip 由平台直接绘制、没有 QWidget，这种情况抓不到（运行时探测的固有边界）。
+- 快照节点不可改、不可截，只用于核对内容。
