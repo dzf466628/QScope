@@ -171,12 +171,12 @@ public class WebModeController
     public bool ConfirmDetach()
     {
         if (_changes.Count == 0) return true;
-        var r = MessageBox.Show(_owner,
+        bool detach = QScope.Host.Views.ThemedDialog.Confirm(_owner, "QScope · 网页工程",
             $"当前网页工程有 {_changes.Count} 处未保存改动。\n" +
             "切换到其他工程会丢弃这些改动，源码不会被修改。\n\n" +
             "确定要放弃这些改动并切换吗？",
-            "QScope · 网页工程", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-        return r == MessageBoxResult.OK;
+            okText: "放弃并切换", danger: true);
+        return detach;
     }
 
     /// <summary>
@@ -223,9 +223,8 @@ public class WebModeController
         var entry = WebBridge.FindEntry(folder);
         if (entry == null)
         {
-            MessageBox.Show(_owner,
-                $"该文件夹内没有找到入口文件：\n{string.Join(" / ", WebBridge.EntryCandidates)}",
-                "QScope · 网页工程", MessageBoxButton.OK, MessageBoxImage.Warning);
+            QScope.Host.Views.ThemedDialog.Warn(_owner, "QScope · 网页工程",
+                $"该文件夹内没有找到入口文件：\n{string.Join(" / ", WebBridge.EntryCandidates)}");
             return;
         }
 
@@ -248,10 +247,10 @@ public class WebModeController
         {
             StateOk?.Invoke(false);
             StateText?.Invoke("打开失败");
-            MessageBox.Show(_owner,
-                "内嵌浏览器初始化失败：" + ex.Message +
-                "\n\n请确认已安装 Microsoft WebView2 Runtime（多数 Windows 10/11 已内置）。",
-                "QScope · 网页工程", MessageBoxButton.OK, MessageBoxImage.Error);
+            QScope.Host.Views.ThemedDialog.Error(_owner, "QScope · 网页工程",
+                "内嵌浏览器初始化失败。\n\n"
+                + "请确认已安装 Microsoft WebView2 Runtime（多数 Windows 10/11 已内置）。",
+                detail: ex.Message);
             Log?.Invoke("打开失败：" + ex.Message);
         }
     }
@@ -266,13 +265,16 @@ public class WebModeController
         // 此时点「保存」仍会把改动写进源码。必须让用户显式选择去留，防误写。
         if (_changes.Count > 0)
         {
-            var r = MessageBox.Show(_owner,
-                $"页面即将刷新并恢复为源码中的状态。当前有 {_changes.Count} 处未保存改动：\n\n" +
-                "是 —— 保留改动记录（刷新后点「保存修改」仍会写回源码）\n" +
-                "否 —— 丢弃这些改动（页面与源码保持一致）",
-                "QScope · 网页工程", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-            if (r == MessageBoxResult.Cancel) return false;
-            if (r == MessageBoxResult.No) DiscardChanges();
+            var choice = QScope.Host.Views.ThemedDialog.Ask(_owner, "QScope · 网页工程",
+                $"页面即将刷新并恢复为源码中的状态。当前有 {_changes.Count} 处未保存改动：\n\n"
+                + "「保留改动」—— 刷新后点「保存修改」仍会写回源码\n"
+                + "「丢弃改动」—— 页面与源码保持一致",
+                QScope.Host.Views.DialogKind.Warn, null,
+                ("保留改动", QScope.Host.Views.DialogChoice.Yes, true),
+                ("丢弃改动", QScope.Host.Views.DialogChoice.No, false),
+                ("取消", QScope.Host.Views.DialogChoice.Cancel, false));
+            if (choice == QScope.Host.Views.DialogChoice.Cancel) return false;
+            if (choice == QScope.Host.Views.DialogChoice.No) DiscardChanges();
             else Log?.Invoke($"注意：已保留 {_changes.Count} 处改动记录，保存时将写入源码");
         }
         // 「刷新」= 重新加载页面（导航完成后自动重抓树），与用户直觉一致

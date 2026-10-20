@@ -91,7 +91,8 @@ echo [QScope] Using dotnet: %DOTNET%
 "%DOTNET%" build "%PROJ%" -c Debug --nologo -v minimal
 if errorlevel 1 (
     echo.
-    echo [QScope] Build failed. Send the errors above to Doubao.
+    echo [QScope] Build failed. See the errors above. If it keeps failing, copy this
+    echo          folder's path and the errors when reporting the problem.
     pause
     exit /b 1
 )

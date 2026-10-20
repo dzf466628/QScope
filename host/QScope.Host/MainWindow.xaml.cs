@@ -223,9 +223,9 @@ public partial class MainWindow : Window
         _web.BrowserFatal += _ => Dispatcher.Invoke(() =>
         {
             BtnPick.IsChecked = false;
-            MessageBox.Show(this,
-                "内嵌浏览器进程已退出，页面不可用。\n请重新选择工程打开。",
-                "QScope · 网页工程", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Views.ThemedDialog.Warn(this,
+                "QScope · 网页工程",
+                "内嵌浏览器进程已退出，页面不可用。\n请重新选择工程打开。");
         });
 
         // ---- 树的类别过滤下拉（网页与 PyQt 共用；类别由 ElementProfile 现算）----
@@ -387,11 +387,11 @@ public partial class MainWindow : Window
         var kind = DetectKind(dlg.FolderName, out var entry);
         if (kind == null)
         {
-            MessageBox.Show(this,
+            Views.ThemedDialog.Warn(this,
+                "QScope · 添加工程",
                 "这个文件夹既没有 PyQt 入口 main.py，也没有网页入口"
                 + "（index.html / default.html / home.html / main.html）。\n\n"
-                + "QScope 只探测已存在的工程，不会替你创建工程。",
-                "QScope · 添加工程", MessageBoxButton.OK, MessageBoxImage.Warning);
+                + "QScope 只探测已存在的工程，不会替你创建工程。");
             return;
         }
         AddAndOpenProject(dlg.FolderName, kind, entry);
@@ -425,10 +425,9 @@ public partial class MainWindow : Window
         var kind = DetectKind(folder, out var entry);
         if (kind == null)
         {
-            MessageBox.Show(this,
+            Views.ThemedDialog.Info(this, "QScope",
                 "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html）。\n" +
-                "请确认选择了正确的工程文件夹。",
-                "QScope");
+                "请确认选择了正确的工程文件夹。");
             return;
         }
         AddAndOpenProject(folder, kind, entry);
@@ -624,10 +623,10 @@ public partial class MainWindow : Window
     {
         if (!Directory.Exists(rec.Path))
         {
-            MessageBox.Show(this,
+            Views.ThemedDialog.Warn(this,
+                "QScope · 工程库",
                 $"工程目录不存在：\n{rec.Path}\n\n"
-                + "可能已被移动或删除。可以在卡片上右键「从库中移除（不删文件）」。",
-                "QScope · 工程库", MessageBoxButton.OK, MessageBoxImage.Warning);
+                + "可能已被移动或删除。可以在卡片上右键「从库中移除（不删文件）」。");
             return;
         }
         // 已经打开着的就是它，不重复处理
@@ -769,12 +768,13 @@ public partial class MainWindow : Window
 
         if (_changedCount > 0)
         {
-            var r = MessageBox.Show(this,
+            bool discard = Views.ThemedDialog.Confirm(this,
+                "QScope · 返回工程库",
                 $"目标程序里有 {_changedCount} 个控件还没保存到源码。\n\n"
                 + "返回工程库会停止目标程序，这些改动会丢失（源码不受影响）。\n\n"
                 + "建议先点【保存修改到源码】再返回。确定要放弃这些改动吗？",
-                "QScope · 返回工程库", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-            return r == MessageBoxResult.OK;
+                okText: "放弃并返回", danger: true);
+            if (!discard) return false;
         }
         return true;
     }
@@ -842,12 +842,13 @@ public partial class MainWindow : Window
     private void CardMenu_Remove(object sender, RoutedEventArgs e)
     {
         if (CardOf(sender) is not { } c) return;
-        var r = MessageBox.Show(this,
+        bool remove = Views.ThemedDialog.Confirm(this,
+            "QScope · 工程库",
             $"从工程库移除「{c.Name}」？\n\n"
             + "只删除 QScope 里的这条记录（含缩略图）。\n"
             + "你的工程文件、源码、以及 QScope 的备份目录都不会被改动。",
-            "QScope · 工程库", MessageBoxButton.OKCancel, MessageBoxImage.Question);
-        if (r != MessageBoxResult.OK) return;
+            okText: "移除");
+        if (!remove) return;
         ProjectStore.Delete(c.Record.Path);
         if (_inLibrary && _current != null && _current.SameAs(c.Record.Path)) _current = null;
         RefreshLibrary();
@@ -1326,17 +1327,20 @@ public partial class MainWindow : Window
         if (_mode != "pyqt" || _current == null) return;
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
         {
-            MessageBox.Show(this, "请先选择工程文件夹", "QScope");
+            Views.ThemedDialog.Info(this, "QScope", "请先选择工程文件夹");
             return;
         }
         if (string.IsNullOrEmpty(_pythonExe) || !File.Exists(_pythonExe))
         {
-            MessageBox.Show(this, "未找到可用的 python.exe，请点「更改」选择", "QScope");
+            Views.ThemedDialog.Warn(this, "QScope", "未找到可用的 python.exe，请点「更改」选择");
             return;
         }
         if (string.IsNullOrEmpty(_agentDir))
         {
-            MessageBox.Show(this, "agent 探针目录缺失", "QScope");
+            Views.ThemedDialog.Error(this, "QScope · 启动注入",
+                "agent 探针目录缺失，无法注入。\n\n"
+                + "如果是自己拷贝出来的版本，请确认 exe 旁边（或上几层目录）有 agent\\sitecustomize.py；"
+                + "用 start.bat publish 生成的目录会自动带上它。");
             return;
         }
         // 跨 await 的启动流必须只使用此刻的工程快照，不能在恢复后重新读取全局字段。
@@ -1350,8 +1354,9 @@ public partial class MainWindow : Window
         string dataDir = ProjectStore.DataDirFor(workdir);
         if (!File.Exists(entryPath))
         {
-            if (MessageBox.Show(this, $"未找到入口 {_entry}，是否仍要启动？", "QScope",
-                    MessageBoxButton.OKCancel) != MessageBoxResult.OK)
+            bool goOn = Views.ThemedDialog.Confirm(this, "QScope",
+                $"未找到入口 {_entry}，是否仍要启动？", okText: "仍要启动");
+            if (!goOn)
                 return;
         }
         SetBusy(true);
@@ -1386,10 +1391,10 @@ public partial class MainWindow : Window
             if (!CanContinueStart(startGeneration, startProject)) return;
             if (!syntaxOk)
             {
-                MessageBox.Show(this,
-                    $"入口文件有语法错误，启动可能失败：\n\n{syntaxErr}\n" +
-                    $"请先修复源码中的语法错误再启动。",
-                    "QScope · 语法检查", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Views.ThemedDialog.Warn(this, "QScope · 语法检查",
+                    "入口文件有语法错误，启动可能失败。\n"
+                    + "请先修复源码中的语法错误再启动。",
+                    detail: syntaxErr);
             }
 
             AppendLog($"启动前清理完成：树/选中/临时文件已重置"
@@ -1553,12 +1558,13 @@ public partial class MainWindow : Window
         if (_mode != "web") return;
         int n = _web.ChangesCount;
         if (n == 0) return;
-        var r = MessageBox.Show(this,
+        bool discard = Views.ThemedDialog.Confirm(this,
+            "QScope · 网页工程",
             $"确定要放弃这 {n} 处未保存改动吗？\n" +
             "页面会保持当前外观，但这些改动不会再写回源码。\n" +
             "如需恢复源码状态，可点「重抓/刷新」。",
-            "QScope · 网页工程", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-        if (r != MessageBoxResult.OK) return;
+            okText: "放弃改动", danger: true);
+        if (!discard) return;
         _web.DiscardChanges();
     }
 
@@ -3566,7 +3572,7 @@ public partial class MainWindow : Window
             catch { /* 启动失败则落到剪贴板兜底 */ }
         }
 
-        MessageBox.Show("未找到 VSCode（code 命令不可用），路径已复制到剪贴板", "QScope");
+        Views.ThemedDialog.Info(null, "QScope", "未找到 VSCode（code 命令不可用），路径已复制到剪贴板");
         try { Clipboard.SetText(srcPath); } catch { /* ignore */ }
     }
 

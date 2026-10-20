@@ -69,6 +69,17 @@
 另外抓缩略图这类可能不返回的第三方调用都带了**时间上限**，超时就跳过，
 不会把「回工程库」卡死。
 
+### 提示与报错（全部是自绘弹窗）
+
+界面里**没有系统弹窗**：提示 / 确认 / 报错全部是软件自己的深色圆角弹窗（色点区分信息、
+警告、错误、询问）。有两点值得知道：
+
+- **详情折叠**：技术细节（语法错误行号、WebView2 报错原文、异常堆栈）收在「显示详情」里，
+  默认不吓人；需要复制时展开即可选中。
+- **崩溃提示有限流**：万一某个操作触发未处理异常，程序不会退出（只坏掉当前这一下），
+  提示里给出**日志路径**（`%APPDATA%\QScope\crash.log`）方便反馈；
+  同一个异常 30 秒内最多弹一次，其余次数会合并成「另有 N 次同类错误」，不会连环刷屏。
+
 ### 工程库（首页）
 
 - **多工程**：不再只记一个 PyQt / 一个网页工程，数量不限；置顶的排前面
@@ -212,6 +223,9 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
 | `Services/AppSettings.cs` | **设置持久化**：记住上次工程目录、Python、窗口位置、是否显示内部窗口；存 `%APPDATA%\QScope\settings.json`，读写失败静默降级。 |
 | `Views/ColorPickerDialog.cs` | **取色弹窗**：深色风格，40 个预设色板 + R/G/B 滑杆 + 实时预览；小白点色块即可，无需懂颜色编码。 |
+| `Views/ThemedDialog.cs` | **全部提示/确认/报错弹窗**（替代系统 MessageBox）：代码构建的深色圆角窗，Info / Warn / Error / Question 四语义 + `Confirm` + 三态 `Ask`；详情折叠可复制、Esc 取消、回车走主按钮。**自绘失败只写日志，绝不回退系统框。** |
+| `Services/AppLog.cs` | **落盘日志**（崩溃追溯）：`%APPDATA%\QScope\crash.log`，超 1MB 重写；写盘失败一律吞掉（记日志不能再抛）。 |
+| `Services/CrashPopupThrottle.cs` | **崩溃弹窗限流**：纯时间逻辑，30 秒内最多一次，被压掉的次数在下次弹窗里合并说明；HostSmoke 直接喂时间戳验证。 |
 | `Assets/QScope.png` / `QScope.ico` | 软件 Logo（根目录 `QScope.png` 生成）：ico 含 16/24/32/48/64/128/256 多尺寸，用于 exe、任务栏、标题栏及界面展示。 |
 
 ### 根目录
@@ -306,10 +320,11 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
 - **2026-10-20 实测基线**（数字是跑出来的，不是估的）：Python 回归 **21/21**；
-  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**95 项 PASS**；
+  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**103 项 PASS**；
   `WebSmoke`（demo-web + WebView2）**150 项 PASS**；
   `WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，CSS 分流到 style.css，
-  HTML 标签数守恒、大括号配平）；`dotnet build QScope.sln` **0 警告 0 错误**。
+  HTML 标签数守恒、大括号配平）；`smoke_windows` **PASS**（含菜单项与浮层快照）；
+  `dotnet build QScope.sln` **0 警告 0 错误**。
   改动其中任何一条断言/规则后，请按这几个数字重新对齐，别让基线悄悄漂。
 
 ### 真实工程验收结果

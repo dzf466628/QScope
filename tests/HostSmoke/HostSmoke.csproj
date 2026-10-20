@@ -23,6 +23,11 @@
     <!-- PyQt 树过滤（关键字/隐藏/内部窗口/类别）：从 MainWindow 抽出的纯逻辑，
          四个条件叠加的行为靠这里的断言钉住。 -->
     <Compile Include="..\..\host\QScope.Host\Services\UiTreeFilter.cs" Link="UiTreeFilter.cs" />
+    <!-- 弹窗与崩溃兜底：限流是纯时间逻辑（可喂时间戳）；自绘弹窗要能构造出来，
+         否则 ThemedDialog 会静默失败——用户看不到任何提示，只留一行日志。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\CrashPopupThrottle.cs" Link="CrashPopupThrottle.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\AppLog.cs" Link="AppLog.cs" />
+    <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />

@@ -41,13 +41,13 @@ public partial class HistoryDialog : Window
     private void BtnRevert_Click(object sender, RoutedEventArgs e)
     {
         var fileList = string.Join("\n", _entry.Files.Select(f => "  · " + f.FileName));
-        var r = MessageBox.Show(this,
+        bool go = Views.ThemedDialog.Confirm(this, "QScope · 回退改动",
             $"将把下列文件恢复到 {_entry.Time:yyyy-MM-dd HH:mm} 这次保存**之前**的状态：\n\n"
             + fileList + "\n\n"
             + "注意：这些文件在此之后的改动也会被一起覆盖（不只是在这次之后的手工修改，"
             + "也包括本工具后续几次保存）。\n\n确定要回退吗？",
-            "QScope · 回退改动", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-        if (r != MessageBoxResult.OK) return;
+            okText: "回退", danger: true);
+        if (!go) return;
 
         var result = ProjectStore.RevertToDetailed(_entry);
         var recordText = result.HistoryRecorded
@@ -57,19 +57,17 @@ public partial class HistoryDialog : Window
                 : "没有文件被覆盖，源码保持不变。";
         if (result.Errors.Count > 0)
         {
-            MessageBox.Show(this,
+            Views.ThemedDialog.Warn(this, "QScope · 回退改动",
                 $"已回退 {result.Reverted} 个文件（均已先备份当前内容），{result.Errors.Count} 项未完成：\n\n"
-                + string.Join("\n", result.Errors.Take(10)) + "\n\n" + recordText,
-                "QScope · 回退改动", MessageBoxButton.OK, MessageBoxImage.Warning);
+                + string.Join("\n", result.Errors.Take(10)) + "\n\n" + recordText);
         }
         else
         {
-            MessageBox.Show(this,
+            Views.ThemedDialog.Info(this, "QScope · 回退改动",
                 $"已把 {result.Reverted} 个文件回退到这次改动之前的状态。\n\n"
                 + recordText + "\n\n"
                 + "如果目标程序正在运行，它内存里还是改动后的状态 —— "
-                + "需要重新点【启动注入】才能看到回退后的效果。",
-                "QScope · 回退改动", MessageBoxButton.OK, MessageBoxImage.Information);
+                + "需要重新点【启动注入】才能看到回退后的效果。");
         }
         DialogResult = result.Reverted > 0;
         Close();

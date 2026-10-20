@@ -177,8 +177,7 @@ public class WebPatchDialog : Window
             {
                 btnApply.Content = "保存失败（可重试）";
                 btnApply.IsEnabled = true;
-                MessageBox.Show(this, msg, "QScope · 网页源码回写",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                QScope.Host.Views.ThemedDialog.Warn(this, "QScope · 网页源码回写", msg);
             }
         };
         btnCancel.Click += (_, _) => Close();

@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using QScope.Host.Models;
 using QScope.Host.Services;
+using QScope.Host.Views;
 using Profile = QScope.Host.Services.ElementProfile;
 using Cat = QScope.Host.Services.ElementCategory;
 using Sec = QScope.Host.Services.PanelSection;
@@ -176,6 +177,7 @@ bool cssOk = RunWebCssChecks();
 bool cleanupOk = RunProbeCleanupChecks(py);
 bool profileOk = RunElementProfileChecks();
 bool filterOk = RunUiTreeFilterChecks();
+bool dialogOk = RunDialogChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -188,9 +190,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -926,6 +928,71 @@ static bool RunUiTreeFilterChecks()
         && pix.UIVisible == Visibility.Visible
         && text.UIVisible == Visibility.Visible
         && sideDiv.UIVisible == Visibility.Visible);
+
+    return ok;
+}
+
+// ---------------------------------------------------------------------------
+// 弹窗与崩溃兜底
+//
+// 两件事必须钉住：
+// 1) 崩溃限流是纯时间逻辑 —— 不限制的话，渲染回调里的异常会连环弹窗刷屏；
+// 2) 自绘弹窗能真的构造出来 —— ThemedDialog 失败时只写日志（规则允许的唯一兜底），
+//    如果不测，弹窗坏了就是"用户什么都看不到"，比弹错更糟。
+static bool RunDialogChecks()
+{
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // ---- 限流：30 秒窗口 ----
+    var throttle = new CrashPopupThrottle(TimeSpan.FromSeconds(30));
+    var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
+    Check("限流：第一次崩溃立刻弹窗", throttle.ShouldShow(t0, out int m0) && m0 == 0, $"merged={m0}");
+    Check("限流：30 秒内不再弹", !throttle.ShouldShow(t0.AddSeconds(5)));
+    Check("限流：被压掉的次数会累计", throttle.Suppressed == 1, $"suppressed={throttle.Suppressed}");
+    Check("限流：再来一次仍不弹（累计 2）", !throttle.ShouldShow(t0.AddSeconds(10))
+        && throttle.Suppressed == 2, $"suppressed={throttle.Suppressed}");
+    Check("限流：超过 30 秒重新弹，并把合并次数带出来",
+        throttle.ShouldShow(t0.AddSeconds(31), out int m3) && m3 == 2, $"merged={m3}");
+    Check("限流：重弹后计数清零", throttle.Suppressed == 0);
+
+    // ---- 自绘弹窗构造（WPF Window 必须在 STA 线程上建）----
+    Exception? err = null;
+    bool built = false;
+    string shape = "";
+    var th = new System.Threading.Thread(() =>
+    {
+        try
+        {
+            var w = new ThemedDialogWindow(null, "QScope 测试", "正文一行\n第二行",
+                DialogKind.Warn, "detail line 1\ndetail line 2",
+                new[] { ("取消", DialogChoice.Cancel, false), ("确定", DialogChoice.Ok, true) });
+            built = w.Content is System.Windows.Controls.Border;
+            shape = w.Content?.GetType().Name ?? "null";
+            w.Close();
+        }
+        catch (Exception e) { err = e; }
+    });
+    th.SetApartmentState(System.Threading.ApartmentState.STA);
+    th.Start();
+    if (!th.Join(10000)) err = new TimeoutException("构造超时");
+    Check("自绘弹窗能在 STA 线程构造出来（否则提示会静默消失）",
+        built && err == null, err?.ToString() ?? $"content={shape}");
+
+    // ---- AppLog：必须能写（崩溃时唯一的追溯手段）----
+    try
+    {
+        AppLog.Write("[hostsmoke] 日志写入自检");
+        Check("崩溃日志可写", System.IO.File.Exists(AppLog.LogPath));
+    }
+    catch (Exception e)
+    {
+        Check("崩溃日志可写", false, e.Message);
+    }
 
     return ok;
 }
