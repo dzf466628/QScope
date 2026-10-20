@@ -35,6 +35,9 @@
     <!-- 网页 DOM 树模型与增量合并：新增节点的 Parent 链决定「展开祖先 + 定位」是否可用，
          纯逻辑，可脱离浏览器验证。 -->
     <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
+    <!-- WebNode.CategoryLabel 依赖 WebNodeFacts → ElementProfile（OPT-006 树上类别徽标）。
+         链接主壳源码时这里必须同步加，漏了就是 CS0103，整个 HostSmoke 编不出来。 -->
+    <Compile Include="..\..\host\QScope.Host\Web\WebNodeFacts.cs" Link="WebNodeFacts.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
   </ItemGroup>
 

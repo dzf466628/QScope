@@ -20,8 +20,9 @@
 | OPT-003 | 单步撤销（Ctrl+Z） | 网页模式 | 中 | **已完成（`34c22a4`）** |
 | OPT-004 | 字体选择框宽度策略 | 网页属性面板 | 低 | 待定（需你看一眼实物再定） |
 | OPT-005 | 探针残留进程清理 | PyQt 探针 | 低 | **已完成（`3ff491f`）** |
-| OPT-006 | 类别用于树图标与过滤 | 两模式树 | 低 | 待定（依赖 OPT-001） |
+| OPT-006 | 类别用于树图标与过滤 | 两模式树 | 低 | **已完成（`abfbef3`；PyQt 侧类别过滤未做，见该条「剩余」）** |
 | OPT-007 | PyQt 模式单步撤销 | PyQt 模式 | 中 | **已完成（`079fa21`）** |
+| OPT-008 | 构建闸门：解决方案级编译纳入提交前检查 | 工程卫生 | 高 | **已完成（本次体检修复）** |
 
 ---
 
@@ -309,6 +310,8 @@ WebSmoke 116 项全过。
 
 ## OPT-006 类别用于树图标与过滤
 
+**状态：已完成（`abfbef3`）；PyQt 侧类别过滤留作剩余项**
+
 **动机**：DOM / 控件树现在只有文本标签。有了 OPT-001 的类别后，可以在树节点上显示
 类别图标/徽标，并支持"只看图片""只看文本"这类类别过滤——长页面里找元素会快很多。
 
@@ -317,7 +320,27 @@ WebSmoke 116 项全过。
 **方案要点**：树模板加一个小的类别色点/字形；搜索框旁加类别下拉（多选）。
 过滤复用现有 `WebTreeFilter` / `ApplyFilter` 的 `UIVisible` 机制。
 
-**待定**：是否值得做（属于"锦上添花"，优先级低于 OPT-001/002/003）。
+**实际做法**
+
+- **徽标（两模式都有）**：`WebNode.CategoryLabel` 与 `UiNode.CategoryLabel` 都是
+  **现算、不落快照**（`ElementProfile.CategoryLabel(Dominant(...Facts.Of(node)))`），
+  改分类规则时树上的徽标与属性面板的段落自动同步，不会出现"树上是新类别、过滤还是老规则"。
+  样式：`FontSize=10` + `TextDimBrush`，紧跟标题、在状态字形之前（两个树模板各一处）。
+- **类别过滤（仅网页）**：`WebTreeFilter.Apply` 增加 `category` 参数，命中与否按
+  `ElementProfile.Dominant` 现算；界面是搜索框左侧的 `CmbCategory` 下拉
+  （`CategoryFilter_Changed` → `ApplyCurrentFilter`），空选项表示不过滤。
+- **断言**：`WebSmoke/Program.cs` 新增类别徽标与过滤相关断言（+41 行）。
+
+**剩余（未做）**
+
+- **PyQt 侧类别过滤**：`MainWindow.ApplyCurrentFilter()` 在 `_mode != "web"` 时走的
+  `ApplyFilter()` 还不接收类别，所以下拉在 PyQt 模式**看得见但不生效**。补法是给
+  `ApplyFilter` 加 `category` 形参、按 `UiNodeFacts.Of` 判类，再在 HostSmoke 补断言。
+- 树节点上的"类别图标"：目前是文字徽标，不是图标（`ElementProfile` 已能给出类别，
+  配图标只需一张映射表 + 字形/几何资源）。
+
+**已知边界**：类别不落快照，每次渲染现算——节点多时有 CPU 成本，
+但换来"改规则不改数据"的一致性，且 `ElementProfile` 全是纯函数、无 IO。
 
 ---
 
@@ -357,3 +380,34 @@ pixmap/icon/svg 属性暂不支持撤销（读不到可靠原值，会如实回�
 **验收（已通过）**：新增 `tests/test_undo.py` 17 项——无残留还原、多步回退、
 字体与 QSS 双还原、改动记录同步、回写后历史作废、不支持属性不进历史；
 `run_all` 21/21；WebSmoke 116 项全过。
+
+---
+
+## OPT-008 构建闸门：解决方案级编译纳入提交前检查
+
+**状态：已完成（2026-10-20 体检修复）**
+
+**动机（真实事故，不是假设）**：`abfbef3` 给 `WebNode.cs` 加了 `CategoryLabel`，
+它依赖 `ElementProfile` 与 `WebNodeFacts`。测试工程是**链接主壳真实源码**编译的，
+链接清单没跟着加文件 —— 于是 `HostSmoke` / `WebAcceptance` 直接 CS0103 / CS0234，
+`start.bat smoke` 与 `start.bat accept-web` 两条验收入口失效。而 `WebSmoke` 两个文件都链了，
+它的 100+ 项断言一直是绿的，**把问题盖住了**。提交前只编了主壳（`QScope.Host.csproj`），
+没编整个解决方案，所以没发现。
+
+**方案**：把"解决方案级编译"变成一个一键命令，并写进提交前清单。
+
+- `start.bat build-all`：`dotnet build QScope.sln -c Debug`，任一项失败即非零退出。
+  与 `start.bat` 的其它子命令一致（纯 ASCII、错误给人话）。
+- 提交前清单（`docs/dev-workflow.md` 的同类要求延伸到本项目）：
+  **改了 `host/` 下任何被测试工程链接的源码 → 必须跑 `build-all`**，因为
+  "链同一份源码"意味着主壳能编 ≠ 测试工程能编。
+
+**本次同时修掉的**：`HostSmoke` / `WebAcceptance` 补齐三个 `Compile Include`
+（`Services\ElementProfile.cs`、`Web\WebNodeFacts.cs`）；`HostSmoke` 入参支持相对路径
+（此前 `root` 相对时会被 ProbeSession 拼两次，报 `root\root\main.py` 不存在）。
+
+**验收（已通过）**：`dotnet build QScope.sln` **0 警告 0 错误**（5 个项目全出 dll）；
+`HostSmoke tests\fixtures\pyqt_demo`（相对路径）**PASS**（树 7 次 / history / css / cleanup / profile 全 ok）。
+
+**教训**：链接式测试工程没有"自动包含新文件"这回事。给共享源码加依赖时，
+必须同时问一句"还有谁链了这份源码"。

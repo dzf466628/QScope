@@ -25,6 +25,7 @@ rem start.bat web-smoke          build and run the web mode smoke test
 rem start.bat accept-pyqt DIR    full-chain acceptance on a real PyQt project
 rem start.bat accept-web DIR     full-chain acceptance on a real web project
 rem start.bat publish [DIR]      build a distributable folder (host + agent probe)
+rem start.bat build-all          build the WHOLE solution (host + every test project)
 rem start.bat open-tests         open the tests folder in Explorer
 rem start.bat help               show this help
 if /i "%~1"=="test" goto :test_all
@@ -44,6 +45,8 @@ if /i "%~1"=="accept-web" goto :accept_web
 if /i "%~1"=="--accept-web" goto :accept_web
 if /i "%~1"=="publish" goto :publish
 if /i "%~1"=="--publish" goto :publish
+if /i "%~1"=="build-all" goto :build_all
+if /i "%~1"=="--build-all" goto :build_all
 if /i "%~1"=="open-tests" goto :open_tests
 if /i "%~1"=="--open-tests" goto :open_tests
 if /i "%~1"=="help" goto :help
@@ -201,9 +204,9 @@ if not exist "%SMOKE_EXE%" (
     exit /b 1
 )
 echo [QScope] Running HostSmoke...
-rem 不传工程目录时用仓库自带的 PyQt 夹具工程（tests\fixtures\pyqt_demo），
-rem 这样这条全链路冒烟在任何机器上都能直接跑；想测自己的工程就传目录。
-rem 夹具工程没有自带 venv，解释器用 QScopePython / 自动找到的那个（需带 PyQt6）。
+rem With no argument, use the bundled PyQt fixture project (tests\fixtures\pyqt_demo)
+rem so this full-chain smoke runs on any machine; pass a directory to test your own.
+rem The fixture ships without a venv, so the interpreter is QScopePython / the detected one (needs PyQt6).
 call :find_python
 if defined PYTHON_EXE set "QSCOPE_TEST_PYTHON=%PYTHON_EXE%"
 if "%~2"=="" (
@@ -357,6 +360,30 @@ echo           Python + PyQt6           (in the project you want to inspect, not
 pause
 exit /b 0
 
+:build_all
+rem Why this exists: the test projects COMPILE-LINK the host sources (Compile Include
+rem of ..\..\host\...). Adding a dependency to a shared source file (e.g. WebNode.cs
+rem using ElementProfile) breaks those projects while the host still builds fine.
+rem That happened in abfbef3 and silently killed `smoke` / `accept-web`.
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK: https://dotnet.microsoft.com/download/dotnet/8.0
+    pause
+    exit /b 1
+)
+echo [QScope] Building the whole solution...
+"%DOTNET%" build "%ROOT%QScope.sln" -c Debug --nologo -v minimal
+if errorlevel 1 (
+    echo.
+    echo [QScope] Solution build FAILED. Fix the errors above before committing.
+    pause
+    exit /b 1
+)
+echo [QScope] Solution build OK (0 errors).
+pause
+exit /b 0
+
 :open_tests
 start "" explorer.exe "%ROOT%tests"
 exit /b 0
@@ -377,6 +404,7 @@ echo   start.bat web-smoke   Build and run the web mode smoke test
 echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
 echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
 echo   start.bat publish [DIR]   Build a distributable folder (host + agent probe)
+echo   start.bat build-all   Build the whole solution (host + every test project)
 echo   start.bat open-tests  Open the tests folder
 echo.
 pause

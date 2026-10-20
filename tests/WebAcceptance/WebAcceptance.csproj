@@ -21,6 +21,10 @@
     <Compile Include="..\..\host\QScope.Host\Web\WebPatcher.cs" Link="WebPatcher.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
+    <!-- WebNode.CategoryLabel 用到的分类层：ElementProfile（纯逻辑）+ WebNodeFacts（节点翻译）。
+         WebSmoke 早就链了这两个，本工程漏了，于是 abfbef3 之后 accept-web 直接编不过。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
+    <Compile Include="..\..\host\QScope.Host\Web\WebNodeFacts.cs" Link="WebNodeFacts.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\BrowserFailureThrottle.cs" Link="BrowserFailureThrottle.cs" />
   </ItemGroup>
 

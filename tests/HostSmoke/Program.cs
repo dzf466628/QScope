@@ -1,3 +1,5 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
 using System.IO;
 using QScope.Host.Models;
 using QScope.Host.Services;
@@ -23,6 +25,12 @@ if (string.IsNullOrEmpty(root))
     };
     root = guesses.FirstOrDefault(Directory.Exists);
 }
+
+// 入参可能是相对路径（例如 `HostSmoke tests\fixtures\pyqt_demo`）：必须先转成绝对路径。
+// ProbeSession 把 root 同时当作子进程工作目录与入口基址，相对路径会被拼两次
+// （root\root\main.py），目标进程起不来，看起来像"注入失败"。
+if (!string.IsNullOrEmpty(root) && Directory.Exists(root))
+    root = Path.GetFullPath(root);
 
 if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
 {
