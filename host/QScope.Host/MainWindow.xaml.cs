@@ -2901,10 +2901,28 @@ public partial class MainWindow : Window
         // 圆角：走 QSS border-radius（与颜色/字号同一条注入通道，回写进源码 setStyleSheet）
         AddRow(look, "圆角", MakeNumericEditor(n.Radius, "radius", n.Id, min: 0, max: 500, step: 1, width: 80));
 
+        // 悬浮态（QSS :hover 伪状态）：有文字的控件才给（按钮/标签类最有意义）
+        if (hasText)
+        {
+            AddColorEditable(look, "悬浮文字", string.IsNullOrEmpty(n.HoverFg) ? "#FFFFFF" : n.HoverFg!, "hoverFg", n.Id);
+            AddColorEditable(look, "悬浮背景", string.IsNullOrEmpty(n.HoverBg) ? "#2A2A34" : n.HoverBg!, "hoverBg", n.Id);
+        }
+
         // 文字对齐（有 alignment 的控件，如 QLabel/QPushButton）
         if (n.Alignment.HasValue)
         {
             AddRow(look, "文字对齐", MakeAlignmentCombo(n.Alignment, n.Id));
+        }
+
+        // 滚动条样式（滚动区容器/滚动条本身）：QScrollBar 子控件 QSS
+        if (n.Cls.Contains("Scroll") || n.Cls.Contains("TextEdit") || n.Cls.Contains("TableView")
+            || n.Cls.Contains("ListView") || n.Cls.Contains("TreeView") || n.Cls.Contains("PlainText"))
+        {
+            var sbGroup = NewGroup("滚动条样式（QSS 子控件）");
+            AddRow(sbGroup, "宽度", MakeNumericEditor("", "scrollbarWidth", n.Id, min: 4, max: 40, step: 1, width: 80));
+            AddColorEditable(sbGroup, "滑块颜色", "#555560", "scrollbarHandle", n.Id);
+            AddColorEditable(sbGroup, "轨道颜色", "#1B1B1F", "scrollbarGroove", n.Id);
+            PropsPanel.Children.Add(sbGroup);
         }
 
         // 工具提示（所有控件）

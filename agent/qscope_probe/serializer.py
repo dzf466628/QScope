@@ -893,6 +893,18 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     node["radius"] = _safe(
         lambda: re.search(r"border-radius\s*:\s*(\d+(?:\.\d+)?)px",
                           node["styleSheet"]).group(1), "") or ""
+    # 悬浮态回显：从 QSS 的 :hover 规则块里提取 color / background-color
+    def _parse_hover():
+        m = re.search(r":hover\s*\{([^}]*)\}", node["styleSheet"])
+        if not m:
+            return "", ""
+        body = m.group(1)
+        c = re.search(r"(?<![-\w])color\s*:\s*([^;]+)", body)
+        b = re.search(r"background-color\s*:\s*([^;]+)", body)
+        return (c.group(1).strip() if c else "", b.group(1).strip() if b else "")
+    hover_fg, hover_bg = _safe(lambda: _parse_hover(), ("", "")) or ("", "")
+    node["hoverFg"] = hover_fg
+    node["hoverBg"] = hover_bg
 
     # 图片 / 图标（只读展示，运行时改图片路径走源码回写）
     pm = _safe(lambda: w.pixmap())

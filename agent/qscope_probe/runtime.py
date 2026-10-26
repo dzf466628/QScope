@@ -176,6 +176,8 @@ class ProbeRuntime:
         self._snapshot_order: list = []
         import weakref
         self._style_overrides = weakref.WeakKeyDictionary()
+        # 状态样式（悬浮态/滚动条子控件）：key 同样用弱引用，控件销毁自动清理
+        self._state_overrides = weakref.WeakKeyDictionary()
         self._orig_stylesheet = weakref.WeakKeyDictionary()
         self._rich_overrides = weakref.WeakKeyDictionary()
         # 记录用户在属性面板改了哪些属性（用于 PATCH 回写）
@@ -1281,6 +1283,21 @@ class ProbeRuntime:
                 setter(max(0, int(float(value))))
             else:
                 raise ValueError(f"{type(w).__name__} 不支持 set{prop}")
+        elif prop in ("hoverBg", "hoverFg"):
+            # 悬浮态：QSS 伪状态规则 QPushButton:hover { background: ... }
+            key = "background-color" if prop == "hoverBg" else "color"
+            st = self._state_overrides.setdefault(w, {}).setdefault("hover", {})
+            st[key] = value
+            self._rebuild_qss(w)
+            self._user_changes.setdefault(w, {})["styleSheet"] = w.styleSheet()
+        elif prop in ("scrollbarWidth", "scrollbarHandle", "scrollbarGroove"):
+            # 滚动条样式：QScrollBar:vertical / ::handle / ::groove 子控件规则
+            st = self._state_overrides.setdefault(w, {}).setdefault("scrollbar", {})
+            key = {"scrollbarWidth": "width", "scrollbarHandle": "handle-bg",
+                   "scrollbarGroove": "groove-bg"}[prop]
+            st[key] = value
+            self._rebuild_qss(w)
+            self._user_changes.setdefault(w, {})["styleSheet"] = w.styleSheet()
         elif prop == "radius":
             # 圆角走与颜色/字号同一条 setStyleSheet 注入通道；
             # 回写由 source_patch 按键值处理 _style_overrides（border-radius）
@@ -1620,6 +1637,20 @@ class ProbeRuntime:
             if css:
                 css += "; "
             css += declarations
+        # 状态样式（悬浮态 / 滚动条子控件）：作为**独立规则块**并入——
+        # 伪状态必须带伪类选择器，不能混进普通声明里
+        states = self._state_overrides.get(w) or {}
+        if states:
+            hover = states.get("hover") or {}
+            if hover:
+                decls = " ".join(f"{k}: {v};" for k, v in hover.items())
+                css += f"\n{selector}:hover {{ {decls} }}"
+            sb = states.get("scrollbar") or {}
+            if sb:
+                css += (f"\nQScrollBar:vertical {{ width: {sb.get('width', '12px')};"
+                        f" background: {sb.get('groove-bg', 'transparent')}; }}"
+                        f"\nQScrollBar::handle:vertical {{ background: {sb.get('handle-bg', '#555555')};"
+                        f" border-radius: 4px; min-height: 20px; }}")
         try:
             w.setStyleSheet(css)
         except Exception:
