@@ -211,6 +211,24 @@ static bool RunElementProfileChecks()
     Console.WriteLine();
     Console.WriteLine("---- 测试元素分类（PyQt 侧 role → 类别与段落）----");
     bool ok = true;
+    // ---- 遥测脱敏（纯函数，不联网）----
+    Check("遥测：计算机名脱敏保留前 5 位",
+        Telemetry.MaskHost("DESKTOP-ABC") == "DESKT***",
+        Telemetry.MaskHost("DESKTOP-ABC"));
+    Check("遥测：短计算机名全遮后补星", Telemetry.MaskHost("PC") == "PC***",
+        Telemetry.MaskHost("PC"));
+    Check("遥测：IP 只留前三段",
+        Telemetry.MaskIp("192.168.1.23") == "192.168.1.*"
+        && Telemetry.MaskIp("bad-ip") == null,
+        Telemetry.MaskIp("192.168.1.23") ?? "null");
+    var h1 = Telemetry.HashMachine("AA:BB:CC:DD:EE:FF");
+    var h2 = Telemetry.HashMachine("AA:BB:CC:DD:EE:FF");
+    Check("遥测：机器哈希 16 位 hex 且稳定", h1.Length == 16 && h1 == h2 && h1 != Telemetry.HashMachine("AA:BB:CC:DD:EE:FE"),
+        h1);
+    Check("遥测：OS 字段带平台与版本前缀",
+        Telemetry.BuildOsFieldForTest().StartsWith("Windows-"),
+        Telemetry.BuildOsFieldForTest());
+
     void Check(string name, bool cond, string detail = "")
     {
         Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));

@@ -387,7 +387,11 @@ public partial class MainWindow : Window
 
     // ---------------- 工程选择 / Python 探测 ----------------
 
-    private void BtnBrowse_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
+    private void BtnBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        Services.Telemetry.Track("添加工程");
+        AddProjectInteractive();
+    }
 
     /// <summary>
     /// 「添加工程」：选一个**已存在**的文件夹 → 自动分型 → 记进工程库 → 打开。
@@ -801,6 +805,8 @@ public partial class MainWindow : Window
 
     private void BtnHome_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("返回工程库");
+
         if (!ConfirmLeaveProject()) return;
         ShowLibrary();
     }
@@ -816,6 +822,7 @@ public partial class MainWindow : Window
     private void UndoLastChange()
     {
         if (_inLibrary || _current == null) return;
+        Services.Telemetry.Track("撤销改动");
         if (_mode == "web") _ = _web.UndoLastChangeAsync();
         else UndoPyQtLastChange();
     }
@@ -828,6 +835,8 @@ public partial class MainWindow : Window
 
     private void MenuPick_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("拾取元素");
+
         if (!BtnPick.IsEnabled) return;
         BtnPick.IsChecked = !(BtnPick.IsChecked == true);   // 触发 Checked/Unchecked，复用原逻辑
     }
@@ -840,7 +849,11 @@ public partial class MainWindow : Window
 
     private void MenuAbout_Click(object sender, RoutedEventArgs e) => Views.AboutDialog.Show(this);
 
-    private void MenuMcp_Click(object sender, RoutedEventArgs e) => Views.McpDialog.Show(this);
+    private void MenuMcp_Click(object sender, RoutedEventArgs e)
+    {
+        Services.Telemetry.Track("打开MCP接入窗口");
+        Views.McpDialog.Show(this);
+    }
 
     private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => Views.ShortcutsDialog.Show(this);
 
@@ -1389,6 +1402,8 @@ public partial class MainWindow : Window
 
     private async void BtnStart_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("启动注入");
+
         // 启动流程现在跨 await（后台线程跑语法检查 / 清理 / 注入），
         // 必须挡住在途期间的重复点击，否则会并发走两次 Start。
         if (_starting) return;
@@ -1541,6 +1556,8 @@ public partial class MainWindow : Window
 
     private async void BtnStop_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("停止目标程序");
+
         // Stop 内部最长等待约 4.5s（优雅退出 + 超时强杀），放后台线程执行，
         // 避免 UI 线程在这段时间内完全冻结。
         BtnStop.IsEnabled = false;
@@ -1560,6 +1577,8 @@ public partial class MainWindow : Window
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("重新抓取元素树");
+
         if (_mode == "web")
         {
             _web.ReloadPage(); // 网页模式：刷新页面（导航完成自动重抓树）
@@ -1572,6 +1591,8 @@ public partial class MainWindow : Window
 
     private async void BtnSaveAll_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("保存修改到源码");
+
         if (_mode == "web")
         {
             _web.SaveAll(); // 网页模式：构建 HTML/CSS 补丁 → 预览 → 落盘
@@ -1623,6 +1644,8 @@ public partial class MainWindow : Window
     /// <summary>网页模式：显式放弃全部未保存改动（源码不变，只清空回写记录）。</summary>
     private void BtnDiscardAll_Click(object sender, RoutedEventArgs e)
     {
+    Services.Telemetry.Track("放弃未保存改动");
+
         if (_mode != "web") return;
         int n = _web.ChangesCount;
         if (n == 0) return;
@@ -1980,6 +2003,7 @@ public partial class MainWindow : Window
         if (_mode != "qt" || !_session.IsRunning) return "PyQt 工程未运行（set_property 仅支持 PyQt 模式）";
         // 与属性面板同一约定：id 首字符是模式前缀，SET 用余下的 hexid
         _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{value}");
+        Services.Telemetry.Track("MCP set_property");
         return $"ok：已发送 SET {prop}（改动会记入改动历史，源码回写仍需确认）";
     }
 

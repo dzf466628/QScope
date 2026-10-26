@@ -27,6 +27,7 @@
          否则 ThemedDialog 会静默失败——用户看不到任何提示，只留一行日志。 -->
     <Compile Include="..\..\host\QScope.Host\Services\CrashPopupThrottle.cs" Link="CrashPopupThrottle.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\AppLog.cs" Link="AppLog.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\Telemetry.cs" Link="Telemetry.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

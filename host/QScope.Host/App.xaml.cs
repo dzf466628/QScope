@@ -36,6 +36,13 @@ public partial class App : Application
             return;
         }
         new MainWindow().Show();
+        Telemetry.Start();   // 匿名使用统计（HTSJ_DISABLE=1 可关；失败全部静默）
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Telemetry.Exit();    // 最后一次机会上报会话时长与功能计数（同步，最多 5 秒）
+        base.OnExit(e);
     }
 
     /// <summary>
