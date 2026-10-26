@@ -1845,6 +1845,39 @@ public partial class MainWindow : Window
 
         SetBusy(false);
 
+        // MCP 快照导出（OPT-025）：树每次刷新都落一份 JSON 到 %TEMP%\qscope-mcp\tree.json，
+        // MCP 服务端（agent/mcp_server.py）是独立进程，靠读这个文件拿到最新树——
+        // 不开端口、不加管道，文件协议就是家族 B/C 的既有口径。
+        ExportMcpSnapshot(snap);
+    }
+
+    /// <summary>
+    /// 把树快照写成 MCP 服务端可读的 JSON。失败一律静默：MCP 是附加能力，
+    /// 不能因为导出问题影响主界面（写文件用「临时文件 + rename」防读到半份）。
+    /// </summary>
+    private void ExportMcpSnapshot(TreeSnapshot snap)
+    {
+        try
+        {
+            // 开关读盘而不是用 _settings：MCP 窗口里改开关后，下一次抓树就生效
+            if (!Services.AppSettings.Load().McpEnabled) return;
+            if (snap.Windows == null || snap.Windows.Count == 0) return;
+
+            var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp");
+            Directory.CreateDirectory(dir);
+            var final = Path.Combine(dir, "tree.json");
+            var tmp = final + ".tmp";
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(snap,
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = false,
+                    // LinkNode 会建 Parent 回指（Kids/Parent 循环），忽略循环引用只写树本身
+                    ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles,
+                }));
+            if (File.Exists(final)) File.Delete(final);
+            File.Move(tmp, final);
+        }
+        catch { /* MCP 是附加能力，导出失败静默 */ }
     }
 
     private ScrollViewer? FindTreeScrollViewer()

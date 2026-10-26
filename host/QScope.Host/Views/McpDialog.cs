@@ -33,8 +33,8 @@ public static class McpDialog
 {
   "mcpServers": {
     "qscope": {
-      "command": "QScope.exe",
-      "args": ["--mcp"]
+      "command": "python",
+      "args": ["C:////QScope////agent////mcp_server.py"]
     }
   }
 }
@@ -73,8 +73,9 @@ public static class McpDialog
             Padding = new Thickness(10, 8, 10, 8),
             Child = new TextBlock
             {
-                Text = "⚠ 服务端尚未实现。下面的开关和配置可以先设好（会记住），"
-                     + "但服务端落地之前，客户端不会连上。",
+                Text = "✅ 只读服务已实现：get_tree / get_node / get_meta 可以直接用"
+                     + "（数据来自主壳每次抓树后落盘的快照）。"
+                     + "写回类工具（set_property / save_patch）尚未实现。",
                 Foreground = text,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
@@ -100,7 +101,7 @@ public static class McpDialog
         body.Children.Add(enableCheck);
         body.Children.Add(new TextBlock
         {
-            Text = "开关状态存在本机 settings.json；服务端实现后，这里就是“允许 AI 调用本工具”的总开关。",
+            Text = "总开关存在本机 settings.json。关掉后主壳不再导出树快照，MCP 客户端就读不到新数据。",
             Foreground = dim,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,

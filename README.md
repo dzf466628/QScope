@@ -395,8 +395,8 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
 - 「撤销上次回写」的一键还原 UI（目前备份已落盘，需手动从备份目录取回）。
-- **MCP 服务端**（OPT-023 已做好接入窗口与开关存储）：stdio server + 五个工具
-  （get_tree / get_node / set_property / screenshot / save_patch），复用现有能力，需要先定与主壳的 IPC。
+- **MCP 写回类工具**（OPT-025：只读服务端 `agent/mcp_server.py` 已实现——get_tree / get_node /
+  get_meta 走文件协议；set_property / save_patch 需要主壳轮询反向通道，待定）。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
 - pytest 测试入口（当前 22 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
 - 网页 Shadow DOM / 同源 iframe 里的内容不进树（见 OPT-016）。
