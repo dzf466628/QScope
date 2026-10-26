@@ -612,7 +612,10 @@ public class WebModeController
         var facts = WebNodeFacts.Of(n);
         var sections = ElementProfile.SectionsFor(facts);
         bool Has(PanelSection s) => sections.Contains(s);
-        var advanced = NewCollapsibleGroup("全部属性（高级）");
+        // append:false —— 兜底段必须**排在最后**（见方法末尾的添加）。
+        // 以前它在方法开头就被加进面板，于是出现在最上面，与「说明」里写的
+        // "在下方「全部属性」里仍可修改"自相矛盾，也不符合"兜底段不该抢注意力"的设计。
+        var advanced = NewCollapsibleGroup("全部属性（高级）", append: false);
 
         // 标识
         var idGroup = NewGroup("元素");
@@ -622,13 +625,40 @@ public class WebModeController
         AddRow(idGroup, "CSS 路径", n.Path);
         AddRow(idGroup, "位置尺寸", n.RectText);
         AddRow(idGroup, "显示", n.Visible ? "可见" : "隐藏");
+        // 表单/媒体状态（探针 stateOf 上报）。PyQt 侧一直在「状态」组里显示这些，
+        // 网页侧以前一条都没有 —— 于是"按钮为什么点不动""这张图是不是破的"
+        // 这类问题在网页模式里根本查不出来。
+        if (n.State.Disabled) AddRow(idGroup, "可用性", "已禁用（点不动、也不参与表单提交）");
+        if (n.State.ReadOnly) AddRow(idGroup, "只读", "是（能选中但不能改）");
+        if (n.State.Checked.HasValue)
+            AddRow(idGroup, "勾选", n.State.Checked.Value ? "已勾选" : "未勾选");
+        if (!string.IsNullOrEmpty(n.State.Value)) AddRow(idGroup, "当前值", n.State.Value);
+        if (!string.IsNullOrEmpty(n.State.Selected)) AddRow(idGroup, "选中项", n.State.Selected);
+        if (n.State.Open.HasValue) AddRow(idGroup, "展开状态", n.State.Open.Value ? "已展开" : "已收起");
+        if (!string.IsNullOrEmpty(n.State.Src)) AddRow(idGroup, "资源地址", n.State.Src);
+        if (n.State.Broken) AddRow(idGroup, "图片", "加载失败（破图：有 src，却解码不出尺寸）");
 
         // 文字与颜色（文本 / 字体 / 颜色 三段在网页侧合成一组）
         bool textish = Has(PanelSection.Text) || Has(PanelSection.Font) || Has(PanelSection.Color);
         var textGroup = textish ? NewGroup("文字与颜色（输入停顿即实时生效）") : advanced;
         // 可含文本的标签才给「文本」编辑器（IMG/BR/… 一律不给）
         if (Has(PanelSection.Text))
-            AddRow(textGroup, "文本", MakeEditor(n, n.Text, "text"));
+        {
+            if (!string.IsNullOrEmpty(n.Text))
+                AddRow(textGroup, "文本", MakeEditor(n, n.Text, "text"));
+            else if (!string.IsNullOrEmpty(n.DescendantText))
+            {
+                // 文字写在子元素里（`<button><span>保存</span></button>` 是最常见的写法）。
+                // setText 改的是**直接**文本节点，所以这段改不了 —— 这里只读展示，
+                // 并写明来源，避免用户改完发现"文本没变"。
+                AddRow(textGroup, "文本（来自子元素，只读）", new TextBlock
+                {
+                    Text = n.DescendantText,
+                    Foreground = WhiteBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+        }
         // 字体类行：进正文段或兜底段（同一份代码，只是目标分组不同）
         var fontTarget = Has(PanelSection.Font) ? textGroup : advanced;
         AddColorRow(fontTarget, n, "文字颜色", n.Style.Color, "color");
@@ -655,13 +685,26 @@ public class WebModeController
         var note = NewGroup("说明");
         AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"
             + "数值可 ▲▼ 微调（长按连续）；字体可下拉选择或直接输入");
-        AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
-            + "（段落按元素类型组织；本例没有的属性在下方「全部属性」里仍可修改）");
+        // 「元素类别」这行的后半句取决于兜底段最后到底有没有内容，先留个可更新的引用
+        var categoryLine = new TextBlock { Foreground = DimBrush, TextWrapping = TextWrapping.Wrap };
+        AddRow(note, "元素类别", categoryLine);
 
         // ---- 类别专属段（OPT-001 第 3 步）----
         // 这些是**HTML 属性**而不是样式：placeholder / alt / href / target。
         // 走 ApplyAttr 通道（探针 setAttr + 回写进标签），与样式属性的 ApplySet 分开。
         AddCategoryAttrRows(n, advanced);
+
+        // 兜底段：**只有真有属性落进来才显示**。
+        //
+        // 以前它无条件挂在最后，而像 <h1> 这种元素的每个属性都有固定归属，兜底段
+        // 就是个空壳：标题能点、展开后一片空白——用户只会觉得"这个点不开"。
+        // 空的兜底段没有存在价值（它本来是为了"够不到"的属性），不如不显示。
+        bool hasAdvanced = advanced.Content is Panel { Children.Count: > 0 };
+        categoryLine.Text = ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
+            + (hasAdvanced
+                ? "（段落按元素类型组织；本例没有固定归属的属性在下方「全部属性」里仍可修改）"
+                : "（段落按元素类型组织；这个元素的属性都在上方段落里，没有需要兜底的）");
+        if (hasAdvanced && advanced.Parent == null) _propsPanel.Children.Add(advanced);
     }
 
     /// <summary>属性名 → 是否走属性通道（而不是样式通道）。</summary>
@@ -758,7 +801,7 @@ public class WebModeController
     /// 可折叠分组：默认收起，标题点击展开。用于「全部属性（高级）」兜底段——
     /// 它必须存在（保证没有属性被藏起来），但不该抢走正常段落的注意力。
     /// </summary>
-    private GroupBox NewCollapsibleGroup(string header, bool expanded = false)
+    private GroupBox NewCollapsibleGroup(string header, bool expanded = false, bool append = true)
     {
         var body = new StackPanel();
         var toggle = new System.Windows.Controls.Primitives.ToggleButton
@@ -786,7 +829,7 @@ public class WebModeController
             Style = (Style)Application.Current.FindResource("GroupBoxStyle"),
             Content = body,
         };
-        _propsPanel.Children.Add(gb);
+        if (append) _propsPanel.Children.Add(gb);
         return gb;
     }
 
