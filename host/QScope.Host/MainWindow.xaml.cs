@@ -1942,6 +1942,7 @@ public partial class MainWindow : Window
             new System.Text.Json.JsonSerializerOptions
             {
                 WriteIndented = false,
+                MaxDepth = 256,   // 深层嵌套的 UI 树（复杂对话框 50+ 层）不能在默认 64 上截断
                 // LinkNode / WebTreeMerge 会建 Parent 回指，忽略循环引用只写树本身
                 ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles,
             }));

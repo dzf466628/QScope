@@ -84,6 +84,7 @@ internal static class Telemetry
         var payload = BuildPayload(eventType, extra);
         var task = SendAsync(Endpoint, payload);
         if (wait) { try { task.Wait(SendTimeoutMs); } catch { } }
+        else task.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);   // 显式吞掉未观察异常
     }
 
     internal static int SendTimeoutMs = 5000;

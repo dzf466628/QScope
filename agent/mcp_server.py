@@ -226,8 +226,8 @@ def _render_summary(windows, depth: int, limit: int,
     if (cls or text) and not truncated:
         lines.append(f"— 匹配 {filtered + total} 个，超出部分可用 get_node 精确取")
     if truncated:
-        lines.append(f"— ⚠ 超过 limit，已截断。可用 cls/text 过滤缩小范围，"
-                     f"或 get_node 精确取，或 full=true 强制全量")
+        lines.append("— ⚠ 超过 limit，已截断。可用 cls/text 过滤缩小范围，"
+                     "或 get_node 精确取，或 full=true 强制全量")
     return "\n".join(lines)
 
 
@@ -366,6 +366,13 @@ def write(text: str) -> None:
 
 
 def main() -> None:
+    # Windows 管道默认编码可能是 GBK：中文工具描述/树摘要会直接 UnicodeEncodeError。
+    # MCP stdio 约定 UTF-8，显式重配，绝不依赖运行环境的默认值。
+    for stream in (sys.stdout, sys.stdin):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, OSError):
+            pass
     for line in sys.stdin:
         line = line.strip()
         if not line:

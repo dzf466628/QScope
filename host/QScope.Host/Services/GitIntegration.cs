@@ -144,12 +144,17 @@ internal static class GitIntegration
         };
         using var p = Process.Start(psi);
         if (p == null) return (-1, "无法启动 git 进程");
-        var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        // 经典死锁规避：stdout/stderr 顺序 ReadToEnd 时，若 stderr 缓冲先塞满而
+        // stdout 还没读完，子进程会卡在写入上。stderr 用异步任务先排空。
+        var errTask = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEnd();
         if (!p.WaitForExit(timeoutMs))
         {
             try { p.Kill(true); } catch { }
             return (-1, "git 执行超时");
         }
+        output += errTask.GetAwaiter().GetResult();
         return (p.ExitCode, output);
+        output += errTask.GetAwaiter().GetResult();
     }
 }
