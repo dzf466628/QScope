@@ -26,6 +26,19 @@
 | OPT-009 | 菜单项（QAction）枚举 | PyQt 探针 | 中 | **已完成（2026-10-20）** |
 | OPT-010 | 浮层快照（菜单/提示关闭后仍可查） | PyQt 探针 | 中 | **已完成（2026-10-20）** |
 | OPT-011 | 自绘弹窗替换系统 MessageBox（含崩溃限流） | 宿主 UI | 高 | **已完成（2026-10-20）** |
+| OPT-012 | 数据项枚举（列表行 / 表格单元格 / 下拉选项 / 页签 / 表头段） | PyQt 探针 | 高 | **已完成（2026-10-26）** |
+| OPT-013 | 控件文本取值与角色覆盖（MRO 兜底 + 只读/可写标记） | PyQt 探针 | 高 | **已完成（2026-10-26）** |
+| OPT-014 | 网页表单/媒体状态位（disabled / value / checked / src / 破图） | 网页模式 | 中 | **已完成（2026-10-26）** |
+| OPT-015 | 回归可靠性：脚本退出码 + 孤儿回归入口 | 工程卫生 | 高 | **已完成（2026-10-26）** |
+| OPT-016 | 网页 Shadow DOM / iframe 内容枚举 | 网页模式 | 中 | 待定 |
+| OPT-017 | 全功能离屏检查（57 项断言 + 35 张截图） | 工程卫生 | 高 | **已完成（2026-10-26）** |
+| OPT-018 | 窗口与属性面板密度（低频段折叠 + 尺寸夹取） | 宿主 UI | 高 | **已完成（2026-10-26）** |
+| OPT-019 | 空兜底段不显示 + 返回/放弃入口挪进图标栏 | 宿主 UI | 高 | **已完成（2026-10-26）** |
+| OPT-020 | 工程卡片缩略图圆角（Image → ImageBrush 背景） | 宿主 UI | 中 | **已完成（2026-10-26）** |
+| OPT-021 | 去掉键盘聚焦虚线（FocusVisualStyle 逐类型置空） | 宿主 UI | 中 | **已完成（2026-10-26）** |
+| OPT-022 | 全面检查 + 界面离屏检查落地为 tests/UiSmoke | 工程卫生 | 高 | **已完成（2026-10-26）** |
+| OPT-023 | 菜单栏 + 关于/MCP/快捷键窗口（MCP 仅界面） | 宿主 UI | 高 | **已完成（2026-10-26）** |
+| OPT-024 | 第二轮全面检查 + 数字框宽度修正 | 工程卫生 | 高 | **已完成（2026-10-26）** |
 
 ---
 
@@ -576,3 +589,508 @@ dudu-craft 硬规则明确「**禁止系统报错弹窗**：所有提示/确认/
 
 **顺带修掉**：`start.bat` 构建失败提示里的 "Send the errors above to Doubao."
 改为面向用户的说明（产品文案里出现某个助理名不合适）。
+
+---
+
+## OPT-012 数据项枚举（列表行 / 表格单元格 / 下拉选项 / 页签 / 表头段）
+
+**状态：已完成（2026-10-26）**
+
+**动机（先实测，不是猜）**：构造一个带 `QListWidget` / `QTableWidget` / `QTreeWidget` /
+`QComboBox` / `QTabWidget` 的窗口，注入后抓树，结果是：
+
+```
+QListWidget   name=''  children=2   → 只有 qt_scrollarea_hcontainer / vcontainer
+QTableWidget  name=''  children=5   → 两个无文本 QHeaderView + 3 个内部容器
+QComboBox     name=''  children=0   → 三个选项、当前选中值全丢
+QTabWidget    name=''  children=0   → "设置"/"关于"两个页签全丢
+QHeaderView   role=Unknown           → 表头文字（列A/列B）看不到
+```
+
+与 OPT-009 完全是同一个病：**这些对象都不是 QWidget**，`child_widgets()` 只认 QWidget。
+菜单那一层补了 `menu_actions()`，model/view 与页签这层从来没补。后果很具体——
+"第三行那格数据对不对""这个下拉选中的是哪一项""这个页签叫什么"，工具全都答不上来，
+而 README 却写着"启动即抓全部控件层级"。
+
+**实际做法**
+
+- `serializer.data_items()`：按控件类型分流枚举，节点带 `isItem=True`；
+  另给 `QTableWidget` 上报 `rowCount/columnCount`、`QTabWidget/QComboBox` 上报
+  `currentIndex`、各类上报 `itemCount`。
+- **表格按"行"组织**：每行一个节点，标题就是该行的内容（`第 1 行：A1 | B1`）——
+  一眼能扫"哪一行的数据不对"；列数 ≤ 8 时再把单元格展开成子节点。
+- **限量**：表格前 20 行 × 12 列、列表/树/下拉前 50 条、树深度 3 层；
+  被截断时附一条 `itemNote=truncated` 节点写明"共 N 项，仅显示前 M 项"。
+  不限量的话，后台那种几千行表格会把树和 JSON 一起撑爆。
+- **`QTabWidget` 内部的 `QTabBar` 不重复枚举**（页签由 `QTabWidget` 统一报），
+  否则同一组页签在树上出现两遍。
+- 宿主：`UiNode.IsItem` → 走 `RenderItemProps()` 只读面板（与菜单项同一形状），
+  选中不发 `SELECT`（id 是"控件 id + 位置"拼的，探针里查不到）。
+- `ElementProfile` 新增 `ElementCategory.Item`：不单独给类别的话，`QTableRow` 会被
+  类名兜底猜成"列表表格"、`QComboBoxItem` 猜成"输入表单"，徽标与类别筛选都指错。
+  顺带修掉一个旧误判：`QAction`（菜单项）的 role 是 `Action`，此前没进类别表，
+  被类名兜底猜成「容器布局」——现在映射到「按钮」（命令语义）。
+
+**验收（已通过）**：`tests/test_serializer_coverage.py` 覆盖列表/树/表格/下拉/页签/表头
+的枚举、当前项标记、行标题拼接、20 行与宽表限量；`HostSmoke` +5 项（数据项类别、
+不给文字特征、内部子控件过滤）。实测树输出里行/单元格/页签/表头文字全部可见。
+
+**已知边界**
+
+- 只读：数据项的写入在业务代码里（`addItem`/`setItem`/`setTabText`），
+  没有可安全定位的源码行，硬做就是"看着能改、保存不了"的假入口。
+- 单元格合并、排序后的显示顺序、`QTableWidget` 的自定义 delegate 渲染内容都不体现。
+- `QListView`/`QTableView` + 自定义 model（非 Widget 版）**没有枚举**——取数据要走
+  `model.index()`，与 `Q*WidgetItem` 是两套 API，需要单独一条（暂未做）。
+
+---
+
+## OPT-013 控件文本取值与角色覆盖
+
+**状态：已完成（2026-10-26）**
+
+**动机（实测 57 个控件实例）**
+
+1. `widget_text()` 只认 `text()`，于是 **16 个常见控件在树上没有名字**：
+   QTextEdit / QPlainTextEdit / QComboBox / QLCDNumber / QListWidget / QTreeWidget /
+   QTableWidget / QTabWidget / QTabBar / QGroupBox / QToolBox / QProgressDialog /
+   QWizardPage / QMenu / QMenuBar / QStatusBar。用户没法区分"哪个是哪个"。
+2. `role_of()` 只按**精确类名**查表，实测 **17 个常见控件是 `Unknown`**：
+   QDateTimeEdit 族、QCalendarWidget、QKeySequenceEdit、QToolBox、QDialogButtonBox、
+   QHeaderView、QGraphicsView、QMdiArea、QColorDialog、QFontDialog、QProgressDialog、
+   QWizardPage、QSplashScreen、QSizeGrip、QRubberBand。**自定义子类也一律 Unknown**
+   （`class MyButton(QPushButton)`），全靠 `ElementProfile` 按类名字符串猜，
+   `QToolBox` 被猜成"输入表单"、`QCalendarWidget` 猜成"容器布局"。
+
+**实际做法**
+
+- `control_text()`：按控件类型取"能代表它"的那段文字（currentText / toPlainText /
+  title / tabText / itemText / currentMessage / labelText / 菜单栏 action 拼接 /
+  数值 / 条数摘要），并截断到 200 字（文本域可能有几十万字，全塞进 JSON 会让
+  每 1~2 秒一次的 dump 变慢）。
+- `role_of()` 支持**实例入参并沿 MRO 往上找**：自定义子类与未收录派生类都能落到已有角色；
+  字符串入参保持旧行为（日志与测试在用）。映射表补了日期时间族、日历、折叠面板、
+  表头、图形视图、MDI、对话框族，以及抽象基类（`QAbstractButton`/`QAbstractItemView` 等，
+  给 MRO 兜底用）。实测 `Unknown` 从 17 个降到 **0**。
+- **可写性标记**（关键，避免"看着能改、改了就报错"）：探针上报 `textEditable` /
+  `valueEditable`。下拉框的值是 `currentText`、分组框走 `setTitle`、页签走
+  `setTabText(i)`、状态栏是 `showMessage` —— 它们**有文字但没有 setText**，
+  面板据此给只读行而不是编辑器（`QLCDNumber` 有 `value()` 却没有 `setValue`，同理）。
+
+**验收（已通过）**：`test_serializer_coverage.py` 41 项（文本取值 8 项、截断、密码框
+不回明文、MRO 与字符串入参 6 项、可写性 5 项、条数/当前页 3 项）。`HostSmoke` 108 项 PASS。
+
+**已知边界**：`QMenuBar` 的标题是"菜单栏：编辑 / 视图"这种拼接（它自己没有文字）；
+表头段标题取 `headerData`，自定义 delegate 画的表头取不到。
+
+---
+
+## OPT-014 网页表单/媒体状态位
+
+**状态：已完成（2026-10-26）**
+
+**动机**：网页侧元素枚举本身是完整的（SVG 折叠、节点上限、truncated 提示都有），
+但**状态位一条都不报**。于是"按钮为什么点不动""这张图是不是破的""输入框里现在填的什么"
+在网页模式里根本查不出来 —— 而 PyQt 侧一直有 `enabled` / `value` / `checked`，
+同一个问题在两种工程上能查到的信息完全不同。
+
+**实际做法**
+
+- `probe.js` 新增 `stateOf()`：`disabled`（含 `aria-disabled`）、`readonly`、
+  `checkbox/radio` 的 `checked`、输入框当前值（**密码框只给掩码**，与 PyQt 探针同一口径：
+  树界面与 `%TEMP%` JSON 都可能被旁观）、`select` 当前选中项、`img/video/audio` 的 `src`、
+  **破图判定**（有 src、已加载完、`naturalWidth === 0`）、`details.open`。
+- `ownText()` 只取第一个直接文本节点，于是 `<button><span>保存</span></button>`
+  （图标+文字按钮的标准写法）在树上是个没名字的 BUTTON。新增 `tx`：直接文本为空时才取
+  子元素文字，**只用于树标题与只读提示** —— setText 改的是直接文本节点，这段改不了，
+  面板必须标明"来自子元素，只读"。
+- `WebNode` 增 `State`(WebStateInfo) / `DescendantText`；树上 `StatusGlyph` 显示「禁用」「破图」；
+  面板在「元素」组补只读状态行；`WebTreeFilter` 的关键字命中加上 `DescendantText`
+  （否则"树上有字却搜不到"比不显示更让人困惑）。
+- `WebTreeMerge.NodeChanged` 必须比较新字段：漏了的话用户点了复选框、禁用了按钮，
+  重抓时节点不刷新，树上的「选中/禁用/破图」标记会僵在旧值上。
+- `demo-web/index.html` 新增「表单与嵌套文字」区块（禁用按钮、只读框、勾选、密码框、
+  select、故意缺失的图片、span 文字按钮、details），让这条链路有真实场景可测。
+
+**验收（已通过）**：`WebSmoke` +10 项（勾选 / 当前值 / 密码掩码 / 只读 / 选中项 /
+禁用 / 资源地址 / 破图 / 嵌套文字回退），160 项全过。
+
+**已知边界**：伪元素（`::before/::after`）内容不报；`contenteditable` 的当前内容不报；
+`<canvas>` 无内容可报。
+
+---
+
+## OPT-015 回归可靠性：脚本退出码 + 孤儿回归入口
+
+**状态：已完成（2026-10-26）**
+
+**动机（两条都属于"绿着但其实没守住"）**
+
+1. `run_all.py` 只看子进程 `returncode`，而 **4 个脚本只 `print("... FAIL")`、
+   从不 `raise SystemExit`**（`test_set` / `test_undo` / `test_richtext` /
+   `test_custom_text`）。它们断言红了退出码仍是 0 —— 汇总照样报"21/21 全过"。
+   这和 OPT-006 记下的事故同源：**断言写进代码 ≠ 行为被守住**。
+2. `tests/ViewportSmoke/`（340 行，真实 WebView2 + CDP 量几何）在解决方案里、
+   实测 PASS，但 `start.bat` 与 README **完全没有入口与记载** —— 写了却没人跑，
+   改视口逻辑时它拦不住任何东西（OPT-008 的教训）。
+
+**实际做法**
+
+- 4 个脚本补 `raise SystemExit(0 if ok else 1)`；`run_all.py` 再加一道兜底：
+  **退出码非零 或 输出里出现 `\bFAIL\b`** 都判失败，并对"打了 FAIL 但退出码是 0"
+  的脚本单独提示（新脚本忘了写退出码也拦得住）。父子两端统一 `PYTHONIOENCODING=utf-8`，
+  否则中文断言名在管道里按 cp936 解、乱码后连 FAIL 都认不出。
+- `start.bat vp-smoke`：编译并跑 `ViewportSmoke`，与其他子命令同一形状（纯 ASCII、CRLF）。
+- README：文件表补 `ViewportSmoke` 与 `test_serializer_coverage`；§五 能力边界补
+  数据项、控件文本、内部件三行；§六 基线更新为 2026-10-26 的实测数字并保留旧基线对照。
+
+**验收（已通过）**：`start.bat vp-smoke` → `VIEWPORT_SMOKE PASS`；
+`run_all` 22/22；`HostSmoke` 108 / `WebSmoke` 160 / `WebAcceptance` PASS（节点 46、
+源码可定位 46、3 处改动 / 1 文件、CSS 分流 style.css）/ `smoke_windows` PASS。
+
+**已知边界**：`\bFAIL\b` 是启发式——脚本若把 FAIL 当普通文案打印会被误判为失败
+（当前没有任何脚本这么做）。真正的根治是每个脚本都写退出码，兜底只是防漏。
+
+---
+
+## OPT-016 网页 Shadow DOM / iframe 内容枚举
+
+**状态：待定**
+
+**动机**：`probe.js` 只走 `el.children`（light DOM），于是**整片内容抓不到**：
+Web Components 的 shadow root 内部、同源 iframe 的子文档。现代组件库（以及任何用
+`<iframe>` 嵌报表/播放器的页面）在树里只剩一个空壳宿主元素，且**没有任何提示**
+说明"这里面还有内容，只是没枚举"——这比看不到更糟，用户会以为页面就这么点东西。
+
+**方案要点（未想清楚的部分已标注）**
+
+- shadow root：`el.shadowRoot`（open 才有；closed 拿不到，这是浏览器边界）。
+  枚举时把 shadow 子节点并进同一棵树，节点需带 `shadow=true` 标记，CSS 路径要区分
+  （`host >>> .inner` 之类），否则**回写定位会错**——`HtmlLocator` 与 `CssPatcher`
+  都按 CSS 路径找元素。
+- iframe：同源可 `contentDocument`，需要拼接 iframe 内的路径；跨域拿不到（明确提示）。
+- 风险：路径语法的改动会牵动回写链路（`WebPatcher`/`HtmlLocator`/`CssPatcher` 三处
+  必须同时改，否则"看得见改不了"）。可能更划算的做法是**先只做"可见"**：
+  枚举 shadow/iframe 内容并标记为只读，不参与回写。
+- 待定问题：① 只读展示够不够用？② 路径语法用 `>>>` 还是"分段 + 段内路径"结构？
+  ③ 节点上限怎么算（`MAX_NODES` 要不要按 shadow 子树单独计）？
+
+**验收方式（想清楚后再写）**：demo-web 加一个 open shadow root + 同源 iframe 的用例，
+断言内容进树、标记正确、跨域 iframe 给出明确提示、现有 160 项 WebSmoke 不回归。
+
+---
+
+## OPT-017 全功能离屏检查（57 项断言 + 35 张逐界面截图）
+
+**状态：已完成（2026-10-26）；附带 5 条待优化项，见文末**
+
+**动机**：这个项目一直有个没解决的问题——**界面效果只能靠人眼看**。单元测试和冒烟能证明
+"数据对"，但证明不了"面板真的长这样"：某一组是不是没摆出来、只读行有没有变成输入框、
+兜底段跑到最上面、弹窗按钮被裁掉，这些只有渲染一次才知道。而靠人眼看又意味着每次改动都要
+人工过一遍，且容易漏。
+
+**做法（不显示窗口的离屏渲染，不干扰用户桌面）**
+
+建一个临时 harness（`ProjectReference` 指向主壳）：
+
+1. `new App(); app.InitializeComponent();` 只加载 `App.xaml` 的深色样式资源，**不 Run**，
+   因此不会去抢单实例锁，也不会弹主窗口；
+2. `new MainWindow()` 只构造不 Show；
+3. 反射拿私有的 `RenderPropsCore` / `RenderTree` / `PropsPanel` / `_web`，
+   塞进构造好的 `UiNode` / `WebNode` / `TreeSnapshot`；
+4. `Measure → Arrange → UpdateLayout → RenderTargetBitmap.Render(元素)` 存 PNG。
+
+**关键坑（值得记住）**
+
+- 必须**直接 `Render(元素)`**，不要先画到 `DrawingVisual` + `VisualBrush`：后者会把
+  CheckBox 的勾、ComboBox 的选中值这类"视觉状态"丢掉，很容易把渲染假象误判成功能缺陷。
+- 离屏仍然画不出的只有 `CheckBox` 的勾（视觉状态依赖 Loaded），这种要用**读值**核对，
+  不能看像素：`CheckBox 启用 IsChecked=True` 才是可信结论。
+- 分组标题是 `GroupBox.Header`（可能是字符串、TextBlock，或可折叠段的 ToggleButton），
+  只查 `TextBlock` 会漏。
+- `Tree` 的 `Height` 是 NaN（由父容器给），不能走"按内容高度"那条路。
+
+**覆盖范围（57 项断言 / 35 张图，全部通过）**
+
+| 范围 | 场景 |
+|---|---|
+| PyQt 属性面板 | 按钮（可改文本/QSS/源码定位）、窗口根、表格（只读文本+数据组）、下拉框（只读+当前项）、数据项三类（表格行/下拉项/表头段）、菜单项、富文本+片段、密码框、图片、布局内控件、进度条、纯容器、SVG |
+| 网页属性面板 | h1、img（alt+破图）、input（占位符+当前值）、a（href/target）、html（无盒模型）、嵌套文字按钮、div 容器、checkbox |
+| 树与过滤 | 树的字形/徽标/状态字/菜单项/内部件/数据行；关键字·隐藏·内部件·类别四条件叠加 |
+| 弹窗 | 信息 / 警告 / 错误 / 确认 / 三态 / 错误详情展开；取色器；改动历史；回写预览 |
+| 主界面 | 工程库首页、工作区空态（工具栏、两栏、状态栏） |
+
+**顺带修掉（实现与设计不符）**：网页属性面板的「全部属性（高级）」兜底段原本在
+`RenderPropsCore` 开头就 `_propsPanel.Children.Add`，于是**排在整个面板最上面**——
+与设计说明（"兜底段永远在最后"）和「说明」组里那句"在下方「全部属性」里仍可修改"
+直接矛盾。改成 `append:false` 创建、方法末尾再挂到末尾，并补一条断言钉住位置。
+
+**待优化（本轮只记录，未改）**
+
+1. 取色器内容左边距为 0：「预设色板」「R/G/B」标签贴着窗口左边缘（`ThemedDialog` 有
+   `Margin(20,16)`，取色器没有）。
+2. 回写预览窗内容少时（1~2 处改动），按钮区与内容之间留大片空白——窗口高度是固定的。
+3. 数据行默认折叠：用户第一眼看到的是 `QTableWidget 3 行 × 3 列`，不知道点开有内容。
+   建议父节点标题带个数（如"3 行 × 3 列（6 项，点开查看）"），比默认展开更安全。
+4. 树里 `QMenu` 的类别徽标显示「容器布局」（`Role=Menu` 映射到 Container）；
+   可考虑单独给「菜单」类别，与菜单项（已映射为「按钮」）区分。
+5. 分隔线节点也带 `▸` 字形（`IsAction` 一律加 ▸），而分隔线既不可展开也不是命令。
+
+---
+
+## OPT-018 窗口与属性面板的密度（别把用不到的段落一直摊开）
+
+**状态：已完成（2026-10-26）**
+
+**动机（用户直接反馈 + 实测）**：用户截图反馈"窗口用不到那么多，拉这么长干嘛"。
+量了一下（离屏量 `GroupBox.ActualHeight`）：
+
+```
+按钮节点   面板总高 1064px   窗口可视约 600px   → 要滚 460px
+表格节点   面板总高 1032px
+富文本     面板总高 1021px
+```
+
+三段低频只读内容各占 90+ px，每次都摊在最下面：**说明**（讲解文字，看一遍就够）、
+**源码定位**（多数时候只想瞄一眼行号）、**容器自身布局**（布局参数定一次就不动）。
+常用的文字/颜色/几何被它们顶上去，反而要先滚。
+
+**做法**
+
+1. 给 PyQt 侧补 `NewCollapsibleGroup`（网页侧早就有，两边此前不一致）：
+   `▸ 标题` 收起/`▾ 标题` 展开，一行属性都不少，只是默认收起。
+2. 三段低频改为折叠：容器自身布局 / 源码定位 / 说明。
+3. 窗口默认尺寸 `780×700` → `780×660`，最小 `760×650` → `720×560`。
+4. **尺寸恢复改成双面夹取**：以前只 `Math.Max(650, h)` 夹下限，记住的尺寸过大
+   （或换了小屏/投影）时窗口会超出可用桌面、底部状态栏被挤到屏幕外。现在上限取
+   `WorkArea.Height * 0.85`、宽度 `WorkArea.Width - 40`。
+
+**实测效果**
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 按钮 | 1064px | **898px** |
+| 表格 | 1032px | **866px** |
+| 下拉框 | 1026px | **855px** |
+| 富文本 | 1021px | **947px**（片段编辑器本身占 300px） |
+| 主窗口 / 纯容器 / 图片 / 进度条 | 740~920px | 628~759px，**一屏放下** |
+
+**验收**：`AllCheck` 57 项断言全过（折叠组的标题是 ToggleButton，`HasGroup` 要认
+`ContentControl`）；`run_all` 22/22、`HostSmoke` PASS、`WebSmoke` PASS、
+`dotnet build` 0 警告 0 错误。
+
+**已知边界**：富文本（含多片段）与带大量属性行的控件仍需滚动——属性本来就多，
+继续压只能靠折叠「标识」「几何」，那会让改布局时多一步展开。暂不做。
+
+---
+
+## OPT-019 空的「全部属性（高级）」+ 返回/放弃入口挪进图标栏
+
+**状态：已完成（2026-10-26）**
+
+### 1. 「全部属性（高级）」点了没反应（用户反馈）
+
+**复现**：离屏取该折叠组的 `ToggleButton`，设 `IsChecked = true` → 状态确实变成 true、
+`body.Visibility` 也确实变成 `Visible`，**但组高度 48px 一动不动**。
+
+**根因**：兜底段是**空的**。像 `<h1>` 这种元素，每个属性都有固定归属（文字/字体/颜色/盒模型），
+没有任何一行会落进兜底段。于是它是一个"标题能点、展开后一片空白"的空壳——
+用户当然会觉得"点不开"。更糟的是「说明」里还写着"本例没有的属性在下方「全部属性」里仍可修改"，
+指向一个空段。
+
+**做法**
+
+- 兜底段改为**有内容才显示**（`advanced.Content is Panel { Children.Count: > 0 }`），空则不挂进面板。
+- 「说明 → 元素类别」的后半句改成按实际情况出：
+  有兜底段时"…在下方「全部属性」里仍可修改"，没有时"…这个元素的属性都在上方段落里，没有需要兜底的"。
+  （该行先建空的 `TextBlock` 引用，末尾再填文本——因为它要等兜底段填完才知道结论。）
+
+**验收（补断言钉住）**：`<h1>` → 不摆空兜底段、说明文案一致；`checkbox` → 有兜底段、
+排在最后、**点开后高度 48 → 215px**。`AllCheck` 60 项全过。
+
+**PyQt 侧为什么没有这一段**：PyQt 面板里每个属性都有固定位置（文本/颜色/几何/外观…），
+不存在"够不到"的属性，所以不需要兜底段。网页侧需要，是因为 HTML 属性太杂（任意 `data-*`、
+`aria-*`、位置属性），固定段落装不下。
+
+### 2. 返回工程库 / 放弃改动 挪进左侧图标栏（用户反馈）
+
+标题栏里那个 `◀ 工程库 · 工程名` 的方框按钮太抢眼，而且"返回"和右侧一堆操作按钮混在同一行；
+「放弃改动」更是被甩在标题栏最右端，离「保存修改」（左栏）很远，两个成对的动作被拆在两头。
+
+**做法**
+
+- 标题栏只留 `工程名` 纯文字（`TxtProjectName`，不可点），删掉包着它的 `BtnHome`。
+- 左侧图标栏顶部新增「◀ 工程库」（`IconHome`，`Click="BtnHome_Click"`）。
+- 「✕ 放弃改动」（`IconDiscard`）放在「💾 保存修改」正下方，成对；仍只在网页模式出现
+  （PyQt 模式靠 Ctrl+Z 单步撤销，不需要整批丢弃）。
+- 代码里 3 处 `BtnDiscardAll.*` 引用改到 `IconDiscard`，XAML 里旧按钮删除。
+
+**验收**：`AllCheck` 的 `main-02-工作区空态` 截图中标题栏已是 `QS cope  未打开工程`，
+左栏依次为 工程库 / 选择工程 / 启动注入 / 停止 / 重抓 / 拾取 / 保存修改（放弃改动在非网页模式隐藏）。
+
+**已知边界**：改完没能编译进 `bin\Debug`——用户的 QScope 进程（PID 29732）正开着，锁着
+`QScope.exe`/`QScope.dll`。语法与逻辑已用临时输出目录编译 + 离屏渲染验证（60 项全过），
+但**运行实例要等用户关掉程序、重新 build 后才会更新**。
+
+---
+
+## OPT-020 工程卡片缩略图的圆角被直角盖掉（用户反馈）
+
+**状态：已完成（2026-10-26）**
+
+**现象**：卡片本身有 8px 圆角，但**顶部两个角是直的**——缩略图把圆角切成了直角，
+在浅色缩略图（网页工程那种白底）上尤其明显。
+
+**根因**：缩略图是 `Border` 里的**子元素** `Image`，而 `ClipToBounds="True"` 只会裁剪到
+**矩形**边界，不认 `CornerRadius`。所以 `Border` 自己的背景是圆角的，里面的 `Image` 却从
+四个角溢了出去，把圆角盖住。这是 WPF 的固定行为（`Border` 不裁剪子元素），不是样式没设。
+
+**做法**：把 `Image` 换成 `Border.Background` 上的 `ImageBrush`（`Stretch=UniformToFill`，
+`BitmapScalingMode=HighQuality`）——**背景会被 `CornerRadius` 裁剪**，子元素不会。
+无缩略图时 `ImageSource` 为 null，仍显示底色 + 首字母占位，行为不变。
+
+**验收**：离屏渲染工程库首页后，把卡片左上/右上角放大 5 倍看像素——两角都跟随卡片圆角
+（`corner-left.png` / `corner-right.png`）。`AllCheck` 60 项断言全过。
+
+**同一类坑（供以后参考）**：任何"图片/色块要塞进圆角容器"的地方都要用背景画（`ImageBrush` /
+`VisualBrush`）或显式 `Clip` 成 `RectangleGeometry`，别指望 `ClipToBounds`。
+
+---
+
+## OPT-021 去掉键盘聚焦虚线（用户反馈）
+
+**状态：已完成（2026-10-26）**
+
+**动机**：Tab 键切换焦点时，控件外侧会画一个点数很多的**虚线矩形**（`FocusVisualStyle`）。
+深色界面里这一圈虚框非常抢眼，而且本工具以鼠标操作为主，键盘导航是次要路径。
+
+**做法（关键点：这东西不是继承属性）**
+
+`FocusVisualStyle` 是 `Control` 上的依赖属性，**不会从 `Window` 往下传**。所以在 Window 上
+设一次是无效的，只能按控件类型逐个给。改了两处：
+
+1. `App.xaml` 里已有的 13 个样式（含 Keyed 的 `Btn` / `AccentBtn` / `TogglePick` /
+   `IconToolBtn` / `GroupBoxStyle`，以及隐式的 `TextBox` / `CheckBox` / `ComboBox` /
+   `ComboBoxItem` / `TreeViewItem` / `RadioButton` 等）各补一条
+   `<Setter Property="FocusVisualStyle" Value="{x:Null}"/>`；
+2. 界面用到、但此前**没有隐式样式**的类型（`Button` / `ToggleButton` / `ListBoxItem` /
+   `TabItem` / `Slider` / `RepeatButton` / `MenuItem`）新增"只设这一条"的隐式样式，
+   其余外观仍走主题默认（隐式样式没设 `Template`，不会改变控件长相）。
+
+`TextBox` 获得焦点时的**粉色下划线动画**（模板里 `FocusLine` 的 `ScaleX` 动效）是有意设计
+的焦点反馈，保留不动——要去的只是那圈虚框。
+
+**验收**：离屏把控件真的建出来、走一次 `Measure/Arrange` 让样式解析，再读
+`FocusVisualStyle` 是否为 `null`：`Button` / `ToggleButton` / `TextBox` / `CheckBox` /
+`ComboBox` / `Slider` / `ListBoxItem` **全部为 null**。`AllCheck` 67 项断言全过；
+`run_all` 22/22、`HostSmoke` PASS、`WebSmoke` PASS、`build` 0 警告 0 错误。
+
+**已知例外**：`RadioButton` 的隐式样式里确实写了这条 Setter，但运行时读到的仍是主题默认值
+（原因未查明，疑似主题样式优先级）。界面上**没有任何 `RadioButton`**（`grep` 为 0），
+实际影响为零，故未深挖；若以后用到单选框，需要在实例上直接写
+`FocusVisualStyle="{x:Null}"`。
+
+---
+
+## OPT-022 全面检查（并把界面离屏检查落到仓库里）
+
+**状态：已完成（2026-10-26）**
+
+### 检查结果
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build -c Release` | **0 警告 0 错误**（此前只验证过 Debug，而发布用 Release——这是个盲区） |
+| `run_all` | 22/22 |
+| `HostSmoke` | PASS |
+| `WebSmoke` | PASS |
+| `ViewportSmoke` | PASS |
+| `WebAcceptance` | PASS（节点 46 / 源码可定位 46） |
+| 调试残留（`Console.WriteLine` / `MessageBox` / `TODO` / `FIXME`） | 无 |
+| 悬空引用（`BtnHome` / `BtnDiscardAll`） | 无（`BtnHome_Click` 被新入口复用） |
+| 行尾一致性 | 工作区 CRLF / 仓库 LF（`.gitattributes` 的 `* text=auto`），与未改动文件一致，**不是污染** |
+
+### 顺带解决：验证资产没落地
+
+前几轮做的"离屏渲染全部界面"的检查工具一直放在 `%TEMP%`，等于**只有我知道它存在**，
+下次谁改界面都不会跑到它。已迁移到 `tests/UiSmoke/`：
+
+- `UiSmoke.csproj` 引用主壳；`Program.cs`（渲染/断言框架）、`ScenesQt.cs`（PyQt 面板与树）、
+  `ScenesWeb.cs`（网页面板与弹窗）、`Measure.cs`（分组高度测量）；
+- 已加入 `QScope.sln`；
+- `start.bat ui-smoke` 入口（纯 ASCII + CRLF，与其它子命令同形）；
+- README 文件表与基线补上（67 项 PASS / 35 张图）。
+
+**它守的是什么**：单元测试只能证明"数据对"，证明不了"面板长这样"。这一轮它抓到的都是
+后者——空的兜底段、兜底段排在最前、只读行变成输入框、卡片圆角被直角盖掉。
+
+### 发现但未修的（按严重程度）
+
+1. **8 个 `Visibility="Collapsed"` 的死按钮**（`BtnBrowse` / `TxtWorkdir` / `TxtPython` /
+   `BtnStart` / `BtnStop` / `BtnRefresh` / `BtnPick` / `BtnSaveAll`）：早期标题栏工具栏方案
+   的遗留，实际交互早已搬到左侧图标栏，但代码里的 `SyncModeButtons` 仍在同步它们的
+   `IsEnabled`。不显示、不影响功能，但读代码的人会困惑"到底哪个按钮是真的"。
+   **清理需要动状态同步那一批代码，风险大于收益，留待单独一轮。**
+2. **数字输入框偏窄**（宽度 70）：`600 ▲` 这种四位数就开始挤，`1280` 更明显。
+3. **空值输入框没有占位提示**：`字体` 行为空时只剩一条很淡的下划线，看起来像"控件没出来"
+   （实测像素确认控件在，只是深色主题下空框不显眼）。
+
+### 待办（不属本轮）
+
+版本号仍是 `1.0.0`（本轮是能力新增，发布前应升 `1.1.0`）；`dist/` 还是 10-13 的旧包；
+23 个文件未提交；真实工程验收（`accept-pyqt`）在本次改动后尚未跑过。
+
+---
+
+## OPT-023 标题栏下方的菜单栏 + 关于 / MCP / 快捷键三个窗口
+
+**状态：已完成（2026-10-26）；MCP 仅界面，服务端待实现**
+
+**动机**：功能全散在左侧图标栏和标题栏按钮上，找东西靠记位置；缺"关于"与"MCP 接入"入口。
+
+**做法**
+
+- **菜单栏**：`工程 / 运行 / 编辑 / 视图 / 工具 / 帮助`，覆盖现有全部功能。
+  实现上把标题栏和菜单栏塞进同一个 `DockPanel`（Row 0 内上下叠），**不动顶层 Grid 的行定义**，
+  避免牵一发动全身。
+- **菜单只做入口**：逻辑全在原有按钮处理器里；能用的项直接
+  `IsEnabled="{Binding IsEnabled, ElementName=BtnStop}"`，保证"能点的就是真能用的"。
+- **深色菜单样式**：WPF 默认菜单是浅色的，之前卡片的右键菜单就是系统白框。这次补了
+  `Menu / ContextMenu / MenuItem / MenuSeparatorStyle` 四套模板（顶级项 Popup 向下开、
+  子菜单向右开、勾选标记、禁用态、hover 高亮、圆角 + 阴影）。
+- **三个窗口**：`Views/ModalShell.cs`（公共外壳）+ `AboutDialog` / `McpDialog` / `ShortcutsDialog`。
+  关于页照 skill 的 about 口径：图标 + 名称 + 版本胶囊 → 一句话 → 许可 → 运行环境/第三方 → 联系方式。
+- **真实现了 `F5`（重抓）与 `Ctrl+P`（拾取）**：菜单里写了快捷键就必须真的响应，
+  否则比不写更恼人（写之前逐个核过代码）。
+- `UndoLastChange()` 从 `PreviewKeyDown` 的 lambda 里抽出来，Ctrl+Z 与菜单共用一条路径。
+
+**MCP 的边界**：窗口里如实写着"服务端尚未实现"，并列了规划工具
+（`get_tree` / `get_node` / `set_property` / `screenshot` / `save_patch`）与客户端配置模板。
+不做成"点了没反应的开关"，也不假装能用——真要接，得先定 IPC（主壳现在的 stdin/stdout 是给探针的）。
+
+**验收**：`UiSmoke` **74 项全过**（新增 7 项：菜单存在 / 六分类齐全 / 无空菜单 /
+关于窗口内容 / MCP 标注未实现 / MCP 工具与配置 / 快捷键真实性）。离屏渲染出
+`dlg-10-关于`、`dlg-11-MCP`、`dlg-12-快捷键` 三张图并逐张看过排版。
+
+**已知边界**：菜单项的子菜单展开是 Popup，`RenderTargetBitmap` 截不到展开态，
+只能验证菜单栏本身与"结构完整（无空菜单）"。
+
+---
+
+## OPT-024 第二轮全面检查（菜单落地后）
+
+**状态：已完成（2026-10-26）**
+
+六套回归全绿：`Release` 编译 0 警告 0 错误、`run_all` 22/22、`HostSmoke` PASS、`WebSmoke` PASS、
+`ViewportSmoke` PASS、`WebAcceptance` PASS（46 节点）、`UiSmoke` 74/74。
+
+**核查项**：菜单 Click 全部转发到原有按钮处理器（与左侧图标栏同一模式，无 sender 依赖风险）；
+无调试残留；README 菜单章节与 §八 待办已同步（MCP 服务端列入待办）。
+
+**本轮修掉**：属性面板数字输入框偏窄——字号框 70→80、最小/最大尺寸框 60→76，
+四位数（如 1280）配 ▲▼ 箭头不再溢出。
+
+**遗留（明确不并入本轮）**：
+1. 空值输入框无占位提示——要做需给 TextBox 自定义模板，单独立项。
+2. 8 个 `Collapsed` 死按钮清理——需动 `SyncModeButtons` 状态同步，风险大于收益。
+3. QScope 版本号 1.0.0 → 1.1.0（发布时一并做）；26+ 文件未提交。

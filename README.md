@@ -116,7 +116,25 @@
 
 ---
 
-## 二、网页工程模式
+## 二、菜单栏（标题栏下方，所有功能的分类入口）
+
+| 菜单 | 里面有什么 |
+|---|---|
+| 工程 | 打开工程… / 返回工程库 |
+| 运行 | 启动注入 / 停止 / 重新抓取元素树（F5） |
+| 编辑 | 拾取元素（Ctrl+P） / 撤销上一条改动（Ctrl+Z） / 保存修改到源码… / 放弃未保存改动 |
+| 视图 | 显示 Qt 内部件 / 显示隐藏元素（带勾选态） |
+| 工具 | MCP 接入… |
+| 帮助 | 快捷键一览 / 关于 QScope |
+
+菜单只做入口，逻辑全在原有按钮处理器里，且能用的项直接绑对应按钮的 `IsEnabled`——
+这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
+左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
+
+> **MCP 现在只是入口**：窗口里列出了规划中的工具（get_tree / get_node / set_property /
+> screenshot / save_patch）和客户端配置模板，但**服务端尚未实现**，窗口里也如实这么写。
+
+## 三、网页工程模式
 
 **同一个窗口、同一套界面，自动识别**：点【选择工程】选文件夹即可——含 `main.py` 进入 PyQt 注入模式；
 含 `index.html` 等网页入口则自动切换为网页模式：**还是那棵树、那个属性面板、那排按钮**，
@@ -126,18 +144,25 @@
 2. 最右内嵌浏览器（WebView2 自有实例，独立数据目录，与用户 Edge 完全隔离）；
    运行时缺失时会给安装指引。页面内 `target=_blank` 弹窗一律被拦截，不会弹出外部窗口。
 3. 属性面板可实时改：文本、文字/背景颜色、字号、字体、加粗斜体、宽高、外/内边距——**改完立即在页面生效**。
-4. 两种定位：点树节点 → 页面滚动定位并描边；点【拾取】→ 页面里点任意元素（点击被拦截）→ 自动选中树节点。
-5. **保存回写**：点【保存修改】（带未保存计数）→ 弹出「旧 → 新」差异预览 → 确认后落盘。
+4. **状态位只读展示**（改不了，但一眼能看出来）：是否 `disabled`（点不动）、是否 `readonly`、
+   `checkbox/radio` 是否勾选、输入框当前值（密码框只给掩码）、`select` 当前选中项、
+   图片资源地址与**是否破图**（有 src 却解码不出尺寸，树上标「破图」）、`details` 是否展开。
+   这些都不在 computed style 里，只能单独上报；PyQt 侧一直有 `enabled/value/checked`，两边现在对齐。
+5. 文字写在子元素里也能看见：`<button><span>保存</span></button>` 这类写法直接文本节点是空的，
+   树标题会回退取子元素文字；面板里标明「来自子元素，只读」——因为改的是直接文本节点，这段改不了。
+6. 两种定位：点树节点 → 页面滚动定位并描边；点【拾取】→ 页面里点任意元素（点击被拦截）→ 自动选中树节点。
+7. **保存回写**：点【保存修改】（带未保存计数）→ 弹出「旧 → 新」差异预览 → 确认后落盘。
    - **文本与内联样式**：定位 HTML 源码中对应元素，整块替换文本、合并或新增 `style` 属性；
    - **CSS 类样式**：当工程 CSS 中存在「唯一命中该元素」的规则时，直接写进 CSS 文件
      （改一个卡片不会误伤共享同类的其他元素）；无法唯一确定时自动回退为 HTML 内联 style；
    - 无法安全定位的改动会进入 skipped 提示列表（不静默写错）；写前校验源码未被外部改动，按原编码落盘。
-6. 边界：脚本动态生成的元素可在页面里实时改，但源码定位不到会明确提示；React/Vue 等框架工程
+8. 边界：脚本动态生成的元素可在页面里实时改，但源码定位不到会明确提示；React/Vue 等框架工程
    源码是模板/JSX，同样只提示不硬写；页面刷新会把页面恢复为源码状态，未保存改动可选择保留或丢弃。
+   **Shadow DOM 与同源 iframe 里的内容不进树**（枚举只走 light DOM），这类页面只能看到宿主元素。
 
 ---
 
-## 三、整体架构与思路
+## 四、整体架构与思路
 
 QScope 分两部分：**主壳（宿主）** 在目标进程之外，负责界面和进程管理；
 **探针**被注入到目标 Python 进程之内，负责真正地枚举和操作控件。
@@ -197,7 +222,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ---
 
-## 四、每个文件的作用
+## 五、每个文件的作用
 
 ### 探针 `agent/`（注入到目标进程，零第三方依赖）
 
@@ -207,7 +232,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `qscope_probe/__init__.py` | 包标识与版本号。 |
 | `qscope_probe/bootstrap.py` | **注入起点**。monkey-patch `QWidget.__init__`：控件诞生时用 `traceback.extract_stack()` 抓调用栈，定位到工程内源码的 `file:line`（存进 WeakKeyDictionary，控件销毁自动清）；patch `QApplication.__init__`：App 就绪后 new 一个 `ProbeRuntime` 并启动。 |
 | `qscope_probe/runtime.py` | **运行时核心**。命令分发、多窗口发现与定时对账、`SELECT`/`SET`/`PATCH`/`PATCH_ALL`/`APPLY` 处理、实时改属性（几何/文本/颜色/字号/加粗/布局）、拾取（含 ≤3px 薄元素邻域吸附）、高亮 overlay、事件过滤器、stdin 线程与三个定时器。 |
-| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存并拆成 `richSegments`）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。另由 `menu_actions()` **单独枚举菜单项**：QAction 不是 QWidget、`child_widgets()` 看不到，不补这一层菜单在树里就是空壳（文案/快捷键/禁用/勾选/分隔线/子菜单入口都在这里上报，节点带 `isAction`）。 |
+| `qscope_probe/serializer.py` | **序列化**。把每个控件转成纯数据：类名/角色/objectName/文本（富文本另存并拆成 `richSegments`）、几何与屏幕坐标、可见/启用/选中状态、字体、最终生效的前景/背景色、QSS、自己管理的布局与父布局参数（边距/间距/拉伸）、源码位置；并枚举全部顶层窗口。另由 `menu_actions()` **单独枚举菜单项**：QAction 不是 QWidget、`child_widgets()` 看不到，不补这一层菜单在树里就是空壳（文案/快捷键/禁用/勾选/分隔线/子菜单入口都在这里上报，节点带 `isAction`）。同一层还有 `data_items()`：列表行 / 表格单元格 / 下拉选项 / 页签文字 / 表头段也都不是 QWidget，不补就是空壳（带 `isItem`，限量 + 截断说明）。 |
 | `qscope_probe/source_patch.py` | **源码回写**。用 AST 把运行时改动映射回源码行：文本（含多行拼接整块替换）、绝对定位几何、颜色/字号/加粗（改/插 `setStyleSheet`）、布局（由 `布局.addWidget(控件)` 反推归属，改边距/间距/拉伸，缺语句则补行）。按字节处理中文列偏移，按行倒序落盘，写前校验；编码自动识别并保持（UTF-8 含 BOM / GBK / GB18030）。 |
 
 ### 主壳 `host/QScope.Host/`（WPF / .NET 8）
@@ -263,6 +288,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `smoke_windows.py` | 多窗口回归：自建 demo 工程并运行中弹出 3 个对话框，验证「出现即入树」、带 parent 的对话框作为独立顶层窗口 + 归属窗口信息、Qt 内部窗口标 internal、源码定位。**完全自包含，不依赖任何外部工程。** |
 | `test_writeback_adversarial.py` | **回写对抗性测试**：不只看语法，而是用桩控件执行回写后的源码，验证「用户看到的改动」真的落地。覆盖同区间重叠、布局类型与 stretch、新增行顺序、编码保持、写前校验、兜底闸门等 20 个场景 / 50 项断言。 |
 | `test_set.py` | `SET` 实时改属性（几何/文本/颜色/字号等）单测。 |
+| `test_serializer_coverage.py` | **控件覆盖度回归**：文本取值适配（下拉/文本域/分组框/选项卡/状态栏/菜单栏）、角色 MRO 兜底（自定义子类不再 `Unknown`）、数据项枚举与限量、内部件标记、可写性标记。 |
 | `test_richtext.py` | 富文本（HTML）序列化与处理单测。 |
 | `test_custom_text.py` | 自绘/自定义控件文本适配器单测。 |
 | `test_multiline_patch.py` | 多行隐式拼接字符串整块替换单测（直接测 AST 逻辑，不依赖 Qt）。 |
@@ -270,13 +296,15 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `test_stretch.py` | 布局拉伸 `addWidget(..., stretch=N)` 回写单测。 |
 | `test_geo_writeback.py` | 绝对定位控件 `move/resize` 回写单测。 |
 | `HostSmoke/` | C# 端到端冒烟（`Program.cs` 直接链接主壳真实源码，启动注入、收树、发命令验证整条链路）。需要传入一个 PyQt 工程根目录，或设置 `QSCOPE_TEST_APP`；`QSCOPE_TEST_PYTHON` 可指定解释器。 |
-| `WebSmoke/` | 网页模式端到端冒烟（WebView2 加载 demo-web，验证枚举/实时改/定位/HTML+CSS 回写/树合并）。断言针对 demo-web 的具体结构。 |
+| `WebSmoke/` | 网页模式端到端冒烟（WebView2 加载 demo-web，验证枚举/实时改/定位/HTML+CSS 回写/树合并/表单状态位）。断言针对 demo-web 的具体结构。 |
+| `UiSmoke/` | **界面离屏冒烟**：不显示任何窗口，把 PyQt/网页属性面板的每条分支、9 种弹窗、主界面两种状态渲染成 PNG，同时断言 67 项关键事实（只读行没有变成输入框、数据组在、兜底段有内容才出现且能展开、焦点虚框已关…）。`start.bat ui-smoke`。它补的是单元测试证明不了的那一层：**面板到底长什么样**。 |
+| `ViewportSmoke/` | **视口缩放冒烟**：真实 WebView2 + CDP 设备模拟，在若干预览区宽度下量真实几何，判据是「内容完整显示 ⟺ 可见 CSS 宽度 ≥ 页面布局宽度」（右边看不全就是这条不成立）。`start.bat vp-smoke`。 |
 | `acceptance_pyqt_project.py` | **真实 PyQt 工程完整链路验收**：`python tests/acceptance_pyqt_project.py <工程根>`。阶段一只读跑真实工程（注入/收树/命令/实时改/性能）；阶段二在**工程副本**上做 PATCH_ALL + APPLY 落盘，并校验「只改了该改的文件、每处改动只动 1 行、结果仍可解析」。**绝不修改传入的真实工程。** |
 | `WebAcceptance/` | **真实网页工程完整链路验收**（不依赖具体工程的通用版本）：`start.bat accept-web <工程根>`。加载 → 枚举 → 定位/拾取 → 实时改（文本/颜色/字号 + 白名单拒绝）→ 副本上回写并校验 HTML 标签守恒、CSS 大括号配平、脚本生成元素未被误写。 |
 
 ---
 
-## 五、探测能力与边界
+## 六、探测能力与边界
 
 | 项 | 情况 |
 |---|---|
@@ -285,7 +313,9 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | 运行中才打开的对话框、菜单、弹窗 | Show 事件 + 定时对账，**出现即自动入树** |
 | 带 parent 的 QDialog | 作为独立顶层窗口列出并标「归属窗口」，不混进父窗口树 |
 | 每个控件的源码位置 | 控件创建时抓栈，精确到工程内 file:line |
-| Qt 内部窗口 | 保留并标 `internal`，默认隐藏，可勾选显示 |
+| Qt 内部件 | 顶层窗口与子控件都保留并标 `internal`（滚动区容器 `qt_scrollarea_*`、分隔条手柄等），**默认隐藏**，可勾选【内部】显示 |
+| 列表 / 表格 / 树 / 下拉 / 选项卡 / 表头的**数据项** | 抓得到：逐个列出**列表行、表格行（含单元格）、树节点、下拉选项（标出当前项）、页签文字（标出当前页）、表头段**。这些对象都不是 QWidget，属性面板是**只读**（写入在业务代码里，没有可定位的源码行）；数据量有上限（表格前 20 行 × 12 列、列表/树前 50 条），被截断时节点上会写明「共 N 项，仅显示前 M 项」 |
+| 控件文本 | 不只认 `text()`：下拉取 `currentText`、文本域取 `toPlainText`、分组框 / 菜单 / 向导页取 `title`、选项卡取当前页签、状态栏取 `currentMessage`。有文字但改不了的（下拉、分组框、页签、状态栏）面板给**只读**文本行，不会让你改完才知道改不了 |
 | 从未实例化过的对话框类 | 运行时不存在，抓不到；**打开一次后即入树**（运行时探测的固有边界） |
 | 动态 new 的控件 | 抓得到对象与属性；创建调用栈在工程内就有源码位置 |
 | 菜单 / 菜单栏里的项（QAction） | 抓得到：菜单节点下逐个列出**文案 / 快捷键 / 是否禁用 / 是否勾选 / 分隔线 / 是否有子菜单**。菜单项不是控件，属性面板是**只读**（改不了外观、无源码行可回写）；子菜单是独立 QMenu，在窗口列表里单独列出 |
@@ -306,10 +336,13 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ---
 
-## 六、已验证结果
+## 七、已验证结果
 
-- **21 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
+- **22 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
   测试脚本当前以独立进程运行，`pytest` 尚未接管这些顶层脚本。
+  > `run_all.py` 现在**同时看退出码和输出里的 `FAIL`**：此前有 4 个脚本只打印
+  > `FAIL` 而没有 `raise SystemExit`，断言红了退出码仍是 0，汇总报「全过」。
+  > 这条兜底让"新脚本忘了写退出码"也拦得住。
 - 回写增加同文件冲突检测、多文件预校验与失败回滚；临时会话文件按随机会话隔离。
 - **回写安全闸门**：落盘前用 `ast.parse` 校验回写结果，语法不合法就拒绝写入并报出行号
   （避免「列偏移算错 / 多条编辑叠加」把用户工程改成跑不起来的样子）；
@@ -319,11 +352,16 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
   【保存修改到源码】可正确生成差异并落盘。
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
-- **2026-10-20 实测基线**（数字是跑出来的，不是估的）：Python 回归 **21/21**；
-  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**103 项 PASS**；
-  `WebSmoke`（demo-web + WebView2）**150 项 PASS**；
-  `WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，CSS 分流到 style.css，
-  HTML 标签数守恒、大括号配平）；`smoke_windows` **PASS**（含菜单项与浮层快照）；
+- **2026-10-26 实测基线**（数字是跑出来的，不是估的）：
+  Python 回归 **22/22**（新增 `test_serializer_coverage.py`，41 项断言）；
+  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**108 项 PASS**（+5：内部子控件 2、数据项 3）；
+  `WebSmoke`（demo-web + WebView2）**160 项 PASS**（+10：表单状态位与嵌套文字）；
+  `ViewportSmoke`（真实 WebView2 + CDP）**PASS**；
+  `UiSmoke`（离屏渲染 35 个界面）**67 项 PASS**；
+  `dotnet build QScope.sln` **0 警告 0 错误**。
+- **2026-10-20 基线（历史对照）**：Python 回归 **21/21**；`HostSmoke` **103 项 PASS**；
+  `WebSmoke` **150 项 PASS**；`WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，
+  CSS 分流到 style.css，HTML 标签数守恒、大括号配平）；`smoke_windows` **PASS**（含菜单项与浮层快照）；
   `dotnet build QScope.sln` **0 警告 0 错误**。
   改动其中任何一条断言/规则后，请按这几个数字重新对齐，别让基线悄悄漂。
 
@@ -346,22 +384,26 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 编码回退到 latin-1 的文件（既不是 UTF-8 也不是 GB18030）里写入非 ASCII 字符会退化为 `?`。
 - 布局定义与控件创建跨文件时，由 `addWidget` 反推的方案可能失败并提示手动处理。
 
-## 七、后续可加（当前未做）
+## 八、后续可加（当前未做）
 
 > 长期待办统一维护在 **[docs/optimization-backlog.md](docs/optimization-backlog.md)**（编号制，
 > 只增不改，含动机 / 方案 / 验收 / 待定问题）。下面这份是历史遗留的简述，新增条目请写进清单。
 
-- 菜单项只读：不支持改菜单文案 / 启用状态（要支持得先做 `addAction(...)` 的 AST 回写）。
+- 菜单项 / 数据项只读：不支持改菜单文案、启用状态，也不支持改列表行 / 表格单元格 / 页签文字
+  （要支持得先做 `addAction(...)` / `setItem(...)` 的 AST 回写，见 OPT-012）。
 - 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
 - 「撤销上次回写」的一键还原 UI（目前备份已落盘，需手动从备份目录取回）。
+- **MCP 服务端**（OPT-023 已做好接入窗口与开关存储）：stdio server + 五个工具
+  （get_tree / get_node / set_property / screenshot / save_patch），复用现有能力，需要先定与主壳的 IPC。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
-- pytest 测试入口（当前 21 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
+- pytest 测试入口（当前 22 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
+- 网页 Shadow DOM / 同源 iframe 里的内容不进树（见 OPT-016）。
 
 ---
 
-## 八、打包与分发
+## 九、打包与分发
 
 ```bat
 start.bat publish                 :: 输出到 dist\QScope
