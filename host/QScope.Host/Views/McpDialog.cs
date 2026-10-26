@@ -21,12 +21,18 @@ public static class McpDialog
     /// <summary>规划中的工具。等 server 实现后，这里就是 TOOLS 注册表的展示来源。</summary>
     private static readonly (string Name, string Desc)[] Tools =
     {
-        ("get_tree ✅", "把当前控件树 / 元素树读成结构化数据（可按类名、文字过滤）"),
+        ("get_tree ✅", "控件树摘要（可按类名 / 文字过滤；full=true 全量）"),
         ("get_node ✅", "读某个控件的全部属性与源码位置"),
-        ("get_meta ✅", "快照元信息：抓取时间、窗口数、节点数"),
+        ("find_nodes ✅", "按类名 / 文字 / objectName 搜索节点"),
+        ("get_meta ✅", "快照元信息：exportedAt、窗口数、节点数"),
+        ("screenshot ✅", "对指定控件截屏，直接返回 PNG 图片"),
         ("set_property ✅", "改一个属性（仅 PyQt 模式，实时生效并记入改动历史）"),
-        ("save_patch ✅", "触发保存流程回写源码（PyQt 需先选中控件；如弹确认窗请点确认）"),
-        ("screenshot ⚠ 待实现", "对某个控件 / 元素出图——需要探针新增截图命令，见 backlog"),
+        ("save_patch ✅", "触发保存流程回写源码（如弹确认窗请点确认）"),
+        ("undo ✅", "撤销上一条改动"),
+        ("reload ✅", "重新抓取元素树 / 刷新网页"),
+        ("start_app ✅", "启动并注入目标程序"),
+        ("stop_app ✅", "停止目标程序"),
+        ("open_in_editor ✅", "在 VSCode 中打开节点的源码位置"),
     };
 
     private static string ConfigText =>
@@ -74,9 +80,10 @@ public static class McpDialog
             Padding = new Thickness(10, 8, 10, 8),
             Child = new TextBlock
             {
-                Text = "✅ 五个工具已实现：只读的 get_tree / get_node / get_meta，与写回的"
-                     + " set_property（仅 PyQt）/ save_patch（回写源码时如弹确认窗需要你点确认）。"
-                     + " screenshot 待实现（探针需新增截图命令）。",
+                Text = "✅ 12 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
+                     + "修改（set_property，仅 PyQt）、截屏（screenshot）、回写（save_patch，"
+                     + "如弹确认窗需要你点确认）、控制（undo / reload / start_app / stop_app /"
+                     + " open_in_editor）。",
                 Foreground = text,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,

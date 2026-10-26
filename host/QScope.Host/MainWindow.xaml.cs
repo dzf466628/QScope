@@ -687,6 +687,21 @@ public partial class MainWindow : Window
         LibraryRoot.Visibility = Visibility.Collapsed;
         TxtProjectName.Text = rec.DisplayName;
 
+        // git 检测（傻瓜机制）：只探测与显示，不拦截任何操作
+        _ = Task.Run(() =>
+        {
+            var (hasRepo, gitOk, detail) = Services.GitIntegration.Detect(rec.Path);
+            Dispatcher.Invoke(() =>
+            {
+                TxtGitStatus.Text = hasRepo
+                    ? (gitOk ? "git ✓" : "git 仓库（未找到 git 命令）")
+                    : "git 未检测";
+                TxtGitStatus.Foreground = hasRepo && gitOk
+                    ? System.Windows.Media.Brushes.LightGreen
+                    : System.Windows.Media.Brushes.Gray;
+            });
+        });
+
         if (rec.Ui.WindowWidth is { } w && rec.Ui.WindowHeight is { } h && w > 200 && h > 200)
         {
             // 记住的尺寸要**两面都夹**：只夹下限的话，换了小屏（笔记本/投影）或
@@ -1976,6 +1991,13 @@ public partial class MainWindow : Window
                     {
                         "set_property" => McpSetProperty(cmd.Args),
                         "save_patch" => McpSavePatch(),
+                        "screenshot" => McpScreenshot(cmd.Args),
+                        "find_nodes" => McpFindNodes(cmd.Args),
+                        "undo" => McpUndo(),
+                        "reload" => McpReload(),
+                        "start_app" => McpStartApp(),
+                        "stop_app" => McpStopApp(),
+                        "open_in_editor" => McpOpenInEditor(cmd.Args),
                         _ => $"未知工具：{cmd.Tool}",
                     };
                 }
@@ -1991,6 +2013,133 @@ public partial class MainWindow : Window
             }
         }
         catch { /* 轮询失败静默 */ }
+    }
+
+
+    /// <summary>按 id 在当前控件树里递归找节点（MCP screenshot / open_in_editor 用）。</summary>
+    private UiNode? FindUiNodeById(string id)
+    {
+        foreach (var root in _rootList)
+        {
+            if (root.Id == id) return root;
+            var found = FindUiNodeIn(root, id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static UiNode? FindUiNodeIn(UiNode node, string id)
+    {
+        foreach (var kid in node.Kids)
+        {
+            if (kid.Id == id) return kid;
+            var found = FindUiNodeIn(kid, id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /// <summary>按条件搜索节点（MCP find_nodes）：返回 id / 类名 / 标题 / 源码位置。</summary>
+    private List<UiNode> FindUiNodes(string? cls, string? text, string? objectName, int limit)
+    {
+        var result = new List<UiNode>();
+        void Walk(UiNode n)
+        {
+            if (result.Count >= limit) return;
+            if ((cls == null || n.Cls == cls)
+                && (text == null || (n.Name ?? "").Contains(text, StringComparison.OrdinalIgnoreCase))
+                && (objectName == null || n.ObjectName == objectName))
+                result.Add(n);
+            foreach (var kid in n.Kids) Walk(kid);
+        }
+        foreach (var root in _rootList) Walk(root);
+        return result;
+    }
+
+
+    /// <summary>对指定节点截屏：按树里的屏幕坐标 CopyFromScreen，PNG 返回路径（server 转 base64 image）。</summary>
+    private string McpScreenshot(System.Text.Json.JsonElement args)
+    {
+        string Get(string k) => args.TryGetProperty(k, out var el) ? el.GetString() ?? "" : "";
+        var nodeId = Get("nodeId");
+        var node = string.IsNullOrWhiteSpace(nodeId) ? _selected : FindUiNodeById(nodeId);
+        if (node == null) return "没找到该节点（nodeId 需来自最新的 get_tree；或先在 QScope 里选中一个控件）";
+        if (node.ScreenX == 0 && node.ScreenY == 0 || node.W <= 0 || node.H <= 0)
+            return "该节点当前没有有效屏幕区域（可能不可见或已销毁）";
+
+        var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "shots");
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, $"{node.Id.TrimStart('q')}.png");
+        var bmp = new System.Drawing.Bitmap(Math.Max(1, node.W), Math.Max(1, node.H));
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+            g.CopyFromScreen(node.ScreenX, node.ScreenY, 0, 0, new System.Drawing.Size(node.W, node.H));
+        bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        bmp.Dispose();
+        return file;
+    }
+
+    /// <summary>按条件搜索节点（MCP find_nodes）。</summary>
+    private string McpFindNodes(System.Text.Json.JsonElement args)
+    {
+        string? Get(string k) => args.TryGetProperty(k, out var el) ? el.GetString() : null;
+        int limit = 40;
+        if (args.TryGetProperty("limit", out var lim) && lim.TryGetInt32(out var n)) limit = Math.Clamp(n, 1, 200);
+        var nodes = FindUiNodes(Get("cls"), Get("text"), Get("objectName"), limit);
+        if (nodes.Count == 0) return "没有匹配的节点。";
+        var rows = nodes.Select(n =>
+            $"{n.Id}  {n.Cls}  {n.Name}  objectName={n.ObjectName}  {n.SrcPath}");
+        return string.Join("\n", rows);
+    }
+
+    private string McpUndo()
+    {
+        if (_inLibrary || _current == null) return "请先打开一个工程";
+        UndoLastChange();
+        return "ok：已撤销上一条改动";
+    }
+
+    private string McpReload()
+    {
+        if (_mode == "web") { _web.ReloadPage(); return "ok：网页已刷新（导航完成后自动重抓树）"; }
+        if (!_session.IsRunning) return "PyQt 工程未运行";
+        _session.SendCommand("TREE");
+        return "ok：已请求重抓控件树";
+    }
+
+    private string McpStartApp()
+    {
+        if (_session.IsRunning) return "目标程序已在运行";
+        if (_mode == "web") return "网页模式没有「启动」概念，打开工程即加载";
+        BtnStart_Click(this, new RoutedEventArgs());
+        return "ok：启动流程已触发";
+    }
+
+    private string McpStopApp()
+    {
+        if (!_session.IsRunning) return "目标程序未在运行";
+        BtnStop_Click(this, new RoutedEventArgs());
+        return "ok：停止流程已触发";
+    }
+
+    private string McpOpenInEditor(System.Text.Json.JsonElement args)
+    {
+        string Get(string k) => args.TryGetProperty(k, out var el) ? el.GetString() ?? "" : "";
+        var nodeId = Get("nodeId");
+        var node = string.IsNullOrWhiteSpace(nodeId) ? _selected : FindUiNodeById(nodeId);
+        if (node == null || string.IsNullOrEmpty(node.SrcPath))
+            return "该节点没有源码位置（可能创建于工程外的代码）";
+        OpenInVsCode(node.SrcPath);
+        return "ok：已在编辑器中打开 " + node.SrcPath;
+    }
+
+    private static string VersionTextSafe()
+    {
+        try
+        {
+            var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+            return v == null ? "0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+        }
+        catch { return "0.0"; }
     }
 
     private string McpSetProperty(System.Text.Json.JsonElement args)
@@ -3859,6 +4008,18 @@ public partial class MainWindow : Window
                 SetBusy(false);
                 // 写入后立即重抓，右侧属性和控件树显示源码中的最新状态。
                 _session.SendCommand("TREE");
+
+                // git 自动提交（傻瓜机制）：非仓库/没装 git 会静默跳过，失败不影响保存
+                var mcpRoot = _current?.Path;
+                if (!string.IsNullOrWhiteSpace(mcpRoot) && Services.AppSettings.Load().GitAutoCommit)
+                {
+                    var ver = VersionTextSafe();
+                    _ = Task.Run(() =>
+                    {
+                        var (ok, detail) = Services.GitIntegration.CommitChangedFiles(mcpRoot, ver);
+                        Dispatcher.Invoke(() => AppendLog("[git] " + detail));
+                    });
+                }
             }
             else
             {

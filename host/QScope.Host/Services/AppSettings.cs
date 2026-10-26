@@ -41,6 +41,11 @@ public class AppSettings
     // ---- MCP 接入（服务端尚未实现，先把开关与状态存进来，接上后无需再动 UI） ----
     public bool McpEnabled { get; set; }
 
+    // ---- git 集成（保存回写成功后自动提交；傻瓜机制：检测不到就完全不启用） ----
+    public bool GitAutoCommit { get; set; } = true;
+    /// <summary>留空 = 用 PATH 里的 git；指定时可填 git.exe 完整路径。</summary>
+    public string? GitExe { get; set; }
+
     private static string SettingsPath
     {
         get

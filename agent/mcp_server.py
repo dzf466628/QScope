@@ -85,6 +85,55 @@ TOOLS = [
         },
     },
     {
+        "name": "screenshot",
+        "description": "对某个控件/窗口截屏（PNG）。返回图片。nodeId 可选，缺省截当前选中的控件。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"nodeId": {"type": "string", "description": "get_tree 里的节点 id"}},
+        },
+    },
+    {
+        "name": "find_nodes",
+        "description": "按类名 / 标题文字 / objectName 搜索节点，返回匹配列表（id + 源码位置）。四个条件至少给一个。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cls": {"type": "string"},
+                "text": {"type": "string"},
+                "objectName": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "undo",
+        "description": "让 QScope 撤销上一条改动（界面层）。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "reload",
+        "description": "重新抓取元素树（PyQt）/ 刷新网页（网页模式）。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "start_app",
+        "description": "让 QScope 启动并注入目标程序（PyQt 模式）。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "stop_app",
+        "description": "让 QScope 停止目标程序。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "open_in_editor",
+        "description": "在 VSCode 中打开某个节点的源码位置。参数：nodeId。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"nodeId": {"type": "string"}},
+        },
+    },
+    {
         "name": "save_patch",
         "description": "触发 QScope 的保存流程，把累积改动回写源码。PyQt 模式需先在 QScope 里选中一个控件；网页模式直接生效。如弹出确认窗，需要用户在 QScope 里点确认。",
         "inputSchema": {"type": "object", "properties": {}},
@@ -261,17 +310,40 @@ def _send_command(tool: str, args: dict) -> str:
     return "超时：主壳 12 秒内没有响应。请确认 QScope 正在运行、MCP 开关已打开、且已打开一个工程。"
 
 
+def tool_screenshot(args: dict) -> dict | str:
+    result = _send_command("screenshot", args)
+    if result.endswith(".png") and os.path.exists(result):
+        import base64
+        with open(result, "rb") as f:
+            return {"__image__": base64.b64encode(f.read()).decode()}
+    return result
+
+
 HANDLERS = {
     "get_tree": tool_get_tree,
     "get_node": tool_get_node,
     "get_meta": tool_get_meta,
     "set_property": tool_set_property,
     "save_patch": tool_save_patch,
+    "screenshot": tool_screenshot,
+    "find_nodes": lambda a: _send_command("find_nodes", a),
+    "undo": lambda a: _send_command("undo", a),
+    "reload": lambda a: _send_command("reload", a),
+    "start_app": lambda a: _send_command("start_app", a),
+    "stop_app": lambda a: _send_command("stop_app", a),
+    "open_in_editor": lambda a: _send_command("open_in_editor", a),
 }
 
 
 def _reply(msg_id: int | str, result: dict | str) -> None:
-    """MCP 工具结果统一包成 content[0].text。"""
+    """工具结果：字符串走 text；dict 带 __image__ 走 image content（base64 PNG）。"""
+    if isinstance(result, dict) and "__image__" in result:
+        write(json.dumps({
+            "jsonrpc": "2.0", "id": msg_id,
+            "result": {"content": [{"type": "image", "data": result["__image__"],
+                                     "mimeType": "image/png"}]},
+        }, ensure_ascii=False))
+        return
     if not isinstance(result, str):
         result = json.dumps(result, ensure_ascii=False)
     write(json.dumps({

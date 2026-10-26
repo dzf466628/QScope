@@ -24,6 +24,8 @@
     <!-- 网页工程模式：内嵌浏览器。打开工程时会先探测 WebView2 运行时
          （WebBridge.EnsureRuntimeAvailable），缺失时给出安装指引 -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
+    <!-- MCP screenshot 工具：对目标程序窗口区域 GDI 截屏（Windows 专用，仅在 MCP 截图路径使用） -->
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
   </ItemGroup>
 
   <ItemGroup>
