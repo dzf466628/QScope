@@ -8,13 +8,15 @@
 （文件协议，同 skill 家族 B/C 的口径），这里只读文件，不直连主壳进程。
 
 工具（只读闭环）：
-    get_tree   整棵树（可按 cls / 关键字过滤）
+    get_tree   整棵树。默认返回**摘要**（depth=2、最多 80 个节点），full=true 才全量
     get_node   按 id 或 objectName 精确取一个节点的全部属性
-    get_meta   快照时间、窗口数、控件数
+    get_meta   快照元信息（含 exportedAt，可判断快照新旧）
 
-用法（写进 MCP 客户端配置）：
-    {"mcpServers": {"qscope": {"command": "python",
-                               "args": ["<QScope目录>\\agent\\mcp_server.py"]}}}
+设计上两条硬规矩：
+    1. 任何 handler 抛异常都必须转成 result.isError=true 的人话返回——
+       stdio 服务端崩了，客户端会认为这个工具彻底坏了（实测踩过）。
+    2. get_tree 默认给摘要而不是全量 JSON——六百个节点的树直接塞给 AI
+       是在炸客户端的上下文，先看摘要再精确取，才是正常用法。
 """
 from __future__ import annotations
 
@@ -23,20 +25,33 @@ import os
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 SNAPSHOT = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "qscope-mcp" / "tree.json"
+
+INSTRUCTIONS = (
+    "这是 QScope（界面探测器）：它能把运行中的 PyQt 程序 / 网页的控件树读出来。"
+    "使用流程：①让用户在 QScope 里打开工程并抓一次元素树；"
+    "②get_meta 看 exportedAt 判断快照新旧；③get_tree 浏览结构（默认是摘要，别急着 full=true）；"
+    "④get_node 取某个控件的详情。注意：节点 id 在每次抓树后都可能变化，"
+    "改属性（set_property）前先用最新的 get_tree 确认 id。"
+)
 
 # ---- 工具注册表：单一来源，tools/list 与文档都以它为准 ----
 TOOLS = [
     {
         "name": "get_tree",
-        "description": "读取 QScope 当前抓到的控件树/元素树。可选 cls 过滤类名、text 包含过滤文字。",
+        "description": "读取控件树/元素树。默认返回摘要（depth=2、最多 80 个节点，树形文本），"
+                       "full=true 才返回全量 JSON。先用摘要浏览，再按需深入。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "cls": {"type": "string", "description": "只保留该类名，如 QPushButton"},
                 "text": {"type": "string", "description": "只保留标题包含该文字的节点"},
+                "depth": {"type": "integer", "description": "展开层级，默认 2"},
+                "limit": {"type": "integer", "description": "最多返回的节点数，默认 80"},
+                "full": {"type": "boolean", "description": "true = 返回全量 JSON（节点很多时会很长）"},
             },
         },
     },
@@ -50,6 +65,11 @@ TOOLS = [
                 "objectName": {"type": "string"},
             },
         },
+    },
+    {
+        "name": "get_meta",
+        "description": "快照元信息：exportedAt（导出时间）、窗口数、控件总数、来源工程。",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "set_property",
@@ -69,16 +89,18 @@ TOOLS = [
         "description": "触发 QScope 的保存流程，把累积改动回写源码。PyQt 模式需先在 QScope 里选中一个控件；网页模式直接生效。如弹出确认窗，需要用户在 QScope 里点确认。",
         "inputSchema": {"type": "object", "properties": {}},
     },
-    {
-        "name": "get_meta",
-        "description": "快照元信息：抓取时间、窗口数、控件总数、来源工程。",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
 ]
 
 
+def _exported_at() -> str:
+    """快照文件的修改时间——AI 判断新旧唯一的依据。"""
+    try:
+        return datetime.fromtimestamp(SNAPSHOT.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+    except OSError:
+        return ""
+
+
 def _load_snapshot() -> dict | None:
-    """读快照；文件不存在或已过脏（.tmp 残留）返回 None。"""
     try:
         return json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -86,35 +108,74 @@ def _load_snapshot() -> dict | None:
 
 
 def _walk(node: dict):
+    if not isinstance(node, dict):
+        return
     yield node
     for kid in node.get("children") or []:
         yield from _walk(kid)
 
 
 def _count(node: dict) -> int:
+    if not isinstance(node, dict):
+        return 0
     return 1 + sum(_count(k) for k in node.get("children") or [])
+
+
+def _render_summary(windows, depth: int, limit: int) -> str:
+    """树形文本摘要：AI 看结构用的，比全量 JSON 省一个数量级的上下文。"""
+    if not isinstance(windows, list):
+        return ("快照结构异常（windows 不是列表）。建议让用户重新抓一次元素树；"
+                f"快照时间 {_exported_at()}")
+    lines: list[str] = []
+    total = 0
+    truncated = False
+
+    for win in windows:
+        if not isinstance(win, dict):
+            continue
+        kids = _count(win) - 1
+        lines.append(f"[窗口] {win.get('name') or win.get('windowTitle') or '?'} "
+                     f"({win.get('id')}, {win.get('cls')}) — 子节点 {kids}")
+
+        def render(node: dict, level: int) -> None:
+            nonlocal total, truncated
+            for kid in node.get("children") or []:
+                if not isinstance(kid, dict):
+                    continue
+                if total >= limit:
+                    truncated = True
+                    return
+                if level <= depth:
+                    name = (kid.get("name") or "").strip()
+                    obj = kid.get("objectName") or ""
+                    item = "数据项 " if kid.get("isItem") else ""
+                    extra = f" objectName={obj}" if obj else ""
+                    lines.append("  " * level + f"├ {item}{kid.get('cls')} {name}"
+                                 f" ({kid.get('id')}){extra}")
+                    total += 1
+                    render(kid, level + 1)
+
+        render(win, 1)
+
+    lines.append(f"— 共显示 {total} 个节点")
+    if truncated:
+        lines.append(f"— ⚠ 超过 limit，已截断。可用 cls/text 过滤缩小范围，"
+                     f"或 get_node 精确取，或 full=true 强制全量")
+    return "\n".join(lines)
 
 
 def tool_get_tree(args: dict) -> str:
     snap = _load_snapshot()
     if not snap:
-        return "QScope 还没有导出树快照。请打开 QScope → 打开一个工程 → 抓取一次元素树。"
-
+        return "QScope 还没有导出树快照。请让用户：打开 QScope → 打开一个工程 → 抓一次元素树。"
     windows = snap.get("windows") or []
-    out = []
-    for win in windows:
-        keep = []
-        for n in _walk(win):
-            if args.get("cls") and n.get("cls") != args["cls"]:
-                continue
-            if args.get("text") and args["text"] not in (n.get("name") or ""):
-                continue
-            keep.append(n)
-        out.append({
-            "window": win.get("windowTitle") or win.get("name"),
-            "nodes": keep,
-        })
-    return json.dumps({"snapshotFile": str(SNAPSHOT), "windows": out}, ensure_ascii=False)
+
+    if args.get("full"):
+        return json.dumps({"exportedAt": _exported_at(), "windows": windows}, ensure_ascii=False)
+
+    depth = int(args.get("depth") or 2)
+    limit = int(args.get("limit") or 80)
+    return _render_summary(windows, depth, limit)
 
 
 def tool_get_node(args: dict) -> str:
@@ -131,16 +192,19 @@ def tool_get_node(args: dict) -> str:
                 return json.dumps(n, ensure_ascii=False)
             if obj_name and n.get("objectName") == obj_name:
                 return json.dumps(n, ensure_ascii=False)
-    return "没找到该节点。注意：树刷新后 id 可能变化，建议先 get_tree 再取 id。"
+    return ("没找到该节点。注意：树刷新后 id 可能变化，建议先 get_tree 取最新 id。"
+            + (f" 快照时间 {_exported_at()}" if _exported_at() else ""))
 
 
 def tool_get_meta(_args: dict) -> str:
     snap = _load_snapshot()
     if not snap:
-        return "QScope 还没有导出树快照。"
+        return "QScope 还没有导出树快照。请让用户：打开 QScope → 打开一个工程 → 抓一次元素树。"
     wins = snap.get("windows") or []
     total = sum(_count(w) for w in wins)
     return json.dumps({
+        "exportedAt": _exported_at(),
+        "mode": snap.get("mode"),
         "reason": snap.get("reason"),
         "pid": snap.get("pid"),
         "workdir": snap.get("workdir"),
@@ -161,7 +225,7 @@ def tool_save_patch(args: dict) -> str:
 def _send_command(tool: str, args: dict) -> str:
     """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 12 秒）。"""
     if not SNAPSHOT.exists():
-        return "QScope 还没有导出树快照——先打开工程并抓一次元素树。"
+        return "QScope 还没有导出树快照——先让用户打开工程并抓一次元素树。"
     cmd_dir = SNAPSHOT.parent / "commands"
     cmd_dir.mkdir(exist_ok=True)
     cid = uuid.uuid4().hex
@@ -198,6 +262,14 @@ def _reply(msg_id: int | str, result: dict | str) -> None:
     }, ensure_ascii=False))
 
 
+def _reply_error(msg_id: int | str, text: str) -> None:
+    """工具执行出错按 MCP 规范走 result.isError——JSON-RPC error 是给协议层错误的。"""
+    write(json.dumps({
+        "jsonrpc": "2.0", "id": msg_id,
+        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+    }, ensure_ascii=False))
+
+
 def write(text: str) -> None:
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
@@ -222,6 +294,7 @@ def main() -> None:
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "qscope", "version": "1.1.0"},
+                    "instructions": INSTRUCTIONS,
                 },
             }, ensure_ascii=False))
         elif method == "tools/list":
@@ -230,8 +303,9 @@ def main() -> None:
                 "result": {"tools": TOOLS},
             }, ensure_ascii=False))
         elif method == "tools/call":
-            name = (req.get("params") or {}).get("name", "")
-            args = (req.get("params") or {}).get("arguments") or {}
+            params = req.get("params") or {}
+            name = params.get("name", "")
+            args = params.get("arguments") or {}
             handler = HANDLERS.get(name)
             if handler is None:
                 write(json.dumps({
@@ -239,7 +313,12 @@ def main() -> None:
                     "error": {"code": -32601, "message": f"未知工具：{name}"},
                 }, ensure_ascii=False))
             else:
-                _reply(msg_id, handler(args))
+                # 快照结构不可信（用户侧文件），handler 抛异常必须接住转 isError——
+                # 这里崩了整条 stdio 就断了，客户端会把 QScope 标记成坏掉的 server
+                try:
+                    _reply(msg_id, handler(args))
+                except Exception as ex:  # noqa: BLE001
+                    _reply_error(msg_id, f"快照读取异常：{ex!r}。建议重新抓一次元素树。")
         elif method == "ping":
             write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": {}}))
         elif msg_id is not None:
