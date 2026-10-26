@@ -38,6 +38,9 @@ public class AppSettings
     /// </summary>
     public double? BrowserColRatio { get; set; }
 
+    // ---- MCP 接入（服务端尚未实现，先把开关与状态存进来，接上后无需再动 UI） ----
+    public bool McpEnabled { get; set; }
+
     private static string SettingsPath
     {
         get

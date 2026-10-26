@@ -257,15 +257,30 @@ public partial class MainWindow : Window
         // 其余情况一律当作"撤销上一条页面改动"。
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != System.Windows.Input.Key.Z
-                || (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == 0)
+            bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+
+            // F5：重新抓取元素树（与图标栏那个按钮同一条路径，不另写一份逻辑）
+            if (e.Key == System.Windows.Input.Key.F5 && !_inLibrary && _current != null && BtnRefresh.IsEnabled)
+            {
+                e.Handled = true;
+                BtnRefresh_Click(BtnRefresh, new RoutedEventArgs());
+                return;
+            }
+            // Ctrl+P：进入拾取（和菜单「编辑 → 拾取元素」一致）
+            if (e.Key == System.Windows.Input.Key.P && ctrl && !_inLibrary && BtnPick.IsEnabled)
+            {
+                e.Handled = true;
+                MenuPick_Click(BtnPick, new RoutedEventArgs());
+                return;
+            }
+
+            if (e.Key != System.Windows.Input.Key.Z || !ctrl)
                 return;
             if (_inLibrary || _current == null) return;
             if (System.Windows.Input.Keyboard.FocusedElement is TextBox ftb && PropsPanel.IsAncestorOf(ftb))
                 return;
             e.Handled = true;
-            if (_mode == "web") _ = _web.UndoLastChangeAsync();
-            else UndoPyQtLastChange();
+            UndoLastChange();
         };
         // 拖完分隔条把结果换算成比例存起来：否则 GridSplitter 会把 Star 列写成固定像素，
         // 之后窗口再变大浏览器列也不跟了（用户看到的"比例不对"）
@@ -669,8 +684,12 @@ public partial class MainWindow : Window
 
         if (rec.Ui.WindowWidth is { } w && rec.Ui.WindowHeight is { } h && w > 200 && h > 200)
         {
-            Width = Math.Max(760, w);
-            Height = Math.Max(650, h);
+            // 记住的尺寸要**两面都夹**：只夹下限的话，换了小屏（笔记本/投影）或
+            // 之前拖得过高，窗口会超出可用桌面——底部状态栏被挤到屏幕外，用户只能
+            // 手动拖回来。上限取工作区的 85%，留出任务栏与呼吸空间。
+            var work = SystemParameters.WorkArea;
+            Width = Math.Max(720, Math.Min(w, work.Width - 40));
+            Height = Math.Max(560, Math.Min(h, work.Height * 0.85));
             if (rec.Ui.WindowLeft is { } l && rec.Ui.WindowTop is { } t && IsOnScreen(l, t))
             {
                 Left = l;
@@ -788,6 +807,54 @@ public partial class MainWindow : Window
     private void BtnAddProject_Click(object sender, RoutedEventArgs e) => AddProjectInteractive();
 
     /// <summary>点「最近改动」里的一行 → 打开差异详情（同时提供回退）。</summary>
+    /// <summary>
+    /// 撤销上一条改动。网页模式走页面的单步撤销，PyQt 模式走快照回放。
+    /// 抽成方法是为了让 Ctrl+Z 和菜单「编辑 → 撤销上一条改动」共用同一条路径
+    /// （两处各写一遍，迟早会分叉）。
+    /// </summary>
+    private void UndoLastChange()
+    {
+        if (_inLibrary || _current == null) return;
+        if (_mode == "web") _ = _web.UndoLastChangeAsync();
+        else UndoPyQtLastChange();
+    }
+
+    // ==================== 菜单（标题栏下方那条） ====================
+    // 菜单只做"入口"，真正的逻辑全在原有按钮处理器里——不复制一份，
+    // 免得以后按钮改了、菜单还是老行为。
+
+    private void MenuOpenProject_Click(object sender, RoutedEventArgs e) => BtnBrowse_Click(sender, e);
+
+    private void MenuPick_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BtnPick.IsEnabled) return;
+        BtnPick.IsChecked = !(BtnPick.IsChecked == true);   // 触发 Checked/Unchecked，复用原逻辑
+    }
+
+    private void MenuToggleInternal_Click(object sender, RoutedEventArgs e)
+        => ChkInternal.IsChecked = !(ChkInternal.IsChecked == true);
+
+    private void MenuToggleHidden_Click(object sender, RoutedEventArgs e)
+        => ChkHidden.IsChecked = !(ChkHidden.IsChecked == true);
+
+    private void MenuAbout_Click(object sender, RoutedEventArgs e) => Views.AboutDialog.Show(this);
+
+    private void MenuMcp_Click(object sender, RoutedEventArgs e) => Views.McpDialog.Show(this);
+
+    private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => Views.ShortcutsDialog.Show(this);
+
+    private void MenuUndo_Click(object sender, RoutedEventArgs e) => UndoLastChange();
+
+    /// <summary>
+    /// 视图菜单展开时同步勾选态。菜单项是 IsCheckable 的，但真实状态挂在两个
+    /// CheckBox 上——不在这里同步，用户会看到"勾着但实际没开"。
+    /// </summary>
+    private void ViewMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        MenuItemInternal.IsChecked = ChkInternal.IsChecked == true;
+        MenuItemHidden.IsChecked = ChkHidden.IsChecked == true;
+    }
+
     private void HistoryRow_Click(object sender, RoutedEventArgs e)
     {
         ChangeEntry? entry = null;
@@ -931,7 +998,7 @@ public partial class MainWindow : Window
         ChkInternal.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
         // 「隐藏」两边都有意义：网页模式过滤 display:none / 0×0 元素（见
         // HiddenFilter_Changed → WebModeController.ApplyFilter）。
-        BtnDiscardAll.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
+        IconDiscard.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
         SyncModeButtons();
         TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）" : "PyQt 模式";
         TxtStats.Text = "";
@@ -1066,12 +1133,12 @@ public partial class MainWindow : Window
         {
             int n = _web.ChangesCount;
             BtnSaveAll.IsEnabled = n > 0;   // 关键：改动出现时必须点亮保存按钮
-            BtnDiscardAll.IsEnabled = n > 0;
+            IconDiscard.IsEnabled = n > 0;
             IconSaveLabel.Text = n > 0 ? $"保存修改({n})" : "保存修改";
         }
         else
         {
-            BtnDiscardAll.IsEnabled = false;
+            IconDiscard.IsEnabled = false;
             IconSaveLabel.Text = "保存修改";
         }
     }
@@ -2122,7 +2189,9 @@ public partial class MainWindow : Window
         // 菜单项（QAction）不是控件：探针里没有这个 id，发 SELECT 只会得到一条
         // 「找不到控件」的噪音，也让画面高亮逻辑白跑一趟。
         // 快照节点同理：控件对象已经销毁，id 更不可能还在。
-        if (!_syncingFromProbe && !node.IsAction && !node.Snapshot)
+        // 数据项（列表行/表格单元格…）的 id 是「控件 id + 位置」拼出来的，
+        // 探针里同样查不到，选中它只该更新属性面板。
+        if (!_syncingFromProbe && !node.IsAction && !node.Snapshot && !node.IsItem)
             _session.SendCommand($"SELECT:{node.Id[1..]}"); // 去掉 q 前缀，传 hex id
     }
 
@@ -2284,6 +2353,43 @@ public partial class MainWindow : Window
             + "这里只列出文案 / 快捷键 / 是否禁用，用来核对「菜单项选错了」这类问题。");
     }
 
+    /// <summary>
+    /// 数据项（列表行 / 表格单元格 / 下拉选项 / 页签文字 / 表头段）的只读面板。
+    ///
+    /// 为什么只读：这些对象都不是控件，文字来自业务代码（addItem / setItem /
+    /// setTabText），没有可以安全定位的源码行。硬做成可编辑，保存时只能落进
+    /// "定位不到源码"的 skipped 列表，等于给用户一个改完存不下的假入口。
+    /// 但「能看到内容」本身就很有价值——此前这些控件在树里只是一个空壳，
+    /// "第三行那格写错了"这种问题完全无从核对。
+    /// </summary>
+    private void RenderItemProps(UiNode n)
+    {
+        PreviewBorder.Visibility = Visibility.Collapsed;
+
+        var g = NewGroup("数据项（只读）");
+        AddRow(g, "类型", n.Cls switch
+        {
+            "QListWidgetItem" => "列表项",
+            "QTreeWidgetItem" => "树节点",
+            "QTableRow" => "表格行",
+            "QTableCell" => "表格单元格",
+            "QComboBoxItem" => "下拉选项",
+            "QTabText" => "页签文字",
+            "QHeaderSection" => "表头段",
+            _ => n.Cls,
+        });
+        AddRow(g, "内容", string.IsNullOrEmpty(n.Name) ? "（空）" : n.Name!);
+        AddRow(g, "状态", n.Selected == true ? "当前项（选中）" : "非当前项");
+        if (!string.IsNullOrEmpty(n.ItemNote))
+            AddRow(g, "注意", n.ItemNote == "truncated" ? "内容太多，只列出了一部分" : n.ItemNote!);
+
+        var why = NewGroup("说明");
+        AddRow(why, "为什么不能改",
+            "数据项不是控件：它的文字来自业务代码（addItem / setItem / setTabText），"
+            + "没有能安全定位的源码行。这里只用来核对「显示出来的内容对不对」。");
+        if (!string.IsNullOrEmpty(n.SrcPath)) AddRow(why, "源码位置", n.SrcPath);
+    }
+
     private void RenderPropsCore(UiNode n)
     {
         PropsPanel.Children.Clear();
@@ -2295,6 +2401,12 @@ public partial class MainWindow : Window
         if (n.IsAction)
         {
             RenderActionProps(n);
+            return;
+        }
+        // 数据项（列表行 / 表格单元格 / 下拉选项 / 页签 / 表头段）：同理只读
+        if (n.IsItem)
+        {
+            RenderItemProps(n);
             return;
         }
 
@@ -2349,13 +2461,25 @@ public partial class MainWindow : Window
             }
             else if (!string.IsNullOrWhiteSpace(n.RichText))
                 AddRow(textGroup, n.IsWindow ? "标题 HTML" : "文本 HTML", MakeRichTextEditor(n.RichText, n.Id));
+            else if (!n.TextEditable)
+            {
+                // 有文字但改不了：下拉框的值是 currentText、分组框走 setTitle、
+                // 页签走 setTabText(i)、状态栏是 showMessage——都没有 setText。
+                // 摆一个编辑器只会让用户改完收到"该控件不支持"的报错，所以给只读行。
+                AddRow(textGroup, n.IsWindow ? "窗口标题（只读）" : "文本（只读）", new TextBlock
+                {
+                    Text = string.IsNullOrEmpty(n.Name) ? "（空）" : n.Name,
+                    Foreground = WhiteBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
             else
                 AddRow(textGroup, n.IsWindow ? "窗口标题" : "文本", MakeEditor(n.Name ?? "", "text", n.Id));
             if (hasFont && hasText && n.RichSegments is not { Count: > 0 })
             {
                 AddRow(textGroup, "字体族", MakeFontComboBox(n.Font!.Family, n.Id));
                 var fRow = new StackPanel { Orientation = Orientation.Horizontal };
-                fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 70));
+                fRow.Children.Add(MakeNumericEditor(n.Font.Size.ToString(), "fontSize", n.Id, min: 1, max: 500, step: 1, width: 80));
                 fRow.Children.Add(new TextBlock
                 {
                     Text = " pt", VerticalAlignment = VerticalAlignment.Center,
@@ -2421,6 +2545,20 @@ public partial class MainWindow : Window
         }
         AddRow(state, "直接子控件", n.ChildCount.ToString());
 
+        // 数据类控件：条数与当前页。
+        // 光有外壳不够——"这个表格几行几列""下拉现在停在第几项""这是第几个页签"
+        // 是查数据类界面时最先要回答的问题，而它们都不是 QWidget 属性。
+        if (n.ItemCount.HasValue || n.RowCount.HasValue)
+        {
+            var data = NewGroup("数据");
+            if (n.RowCount.HasValue && n.ColumnCount.HasValue)
+                AddRow(data, "规模", $"{n.RowCount} 行 × {n.ColumnCount} 列");
+            if (n.ItemCount.HasValue) AddRow(data, "条数", n.ItemCount.Value.ToString());
+            if (n.CurrentIndex.HasValue) AddRow(data, "当前页/项", n.CurrentIndex.Value.ToString());
+            if (n.ChildCount > 0)
+                AddRow(data, "已列出", $"{n.ChildCount} 条（内容多时会截断，见各子节点说明）");
+        }
+
         // 按控件能力分类显示外观属性
         string wCategory = ClassifyWidget(n.Cls, hasText, n.Layout != null, n.HasPixmap);
 
@@ -2458,17 +2596,17 @@ public partial class MainWindow : Window
             var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
             if (n.MinimumSize != null)
             {
-                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.W.ToString(), "minimumWidth", n.Id, min: 0, max: 10000, step: 1, width: 60));
+                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.W.ToString(), "minimumWidth", n.Id, min: 0, max: 10000, step: 1, width: 76));
                 sizeRow.Children.Add(new TextBlock { Text = "×", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), Foreground = DimBrush });
-                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.H.ToString(), "minimumHeight", n.Id, min: 0, max: 10000, step: 1, width: 60));
+                sizeRow.Children.Add(MakeNumericEditor(n.MinimumSize.H.ToString(), "minimumHeight", n.Id, min: 0, max: 10000, step: 1, width: 76));
             }
             AddRow(look, "最小尺寸 宽×高", sizeRow);
             var maxRow = new StackPanel { Orientation = Orientation.Horizontal };
             if (n.MaximumSize != null)
             {
-                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.W.ToString(), "maximumWidth", n.Id, min: 0, max: 100000, step: 1, width: 60));
+                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.W.ToString(), "maximumWidth", n.Id, min: 0, max: 100000, step: 1, width: 76));
                 maxRow.Children.Add(new TextBlock { Text = "×", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), Foreground = DimBrush });
-                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.H.ToString(), "maximumHeight", n.Id, min: 0, max: 100000, step: 1, width: 60));
+                maxRow.Children.Add(MakeNumericEditor(n.MaximumSize.H.ToString(), "maximumHeight", n.Id, min: 0, max: 100000, step: 1, width: 76));
             }
             AddRow(look, "最大尺寸 宽×高", maxRow);
         }
@@ -2614,7 +2752,8 @@ public partial class MainWindow : Window
 
         if (n.Layout != null)
         {
-            var lay = NewGroup("容器自身布局");
+            // 低频：布局参数通常定一次就不动，折叠起来（点标题展开，一行不会少）
+            var lay = NewCollapsibleGroup("容器自身布局");
             AddRow(lay, "布局类型", n.Layout.Type);
             if (n.Layout.Margin is { Count: 4 } m)
                 AddRow(lay, "内边距 L/T/R/B", $"{m[0]}, {m[1]}, {m[2]}, {m[3]}");
@@ -2670,7 +2809,8 @@ public partial class MainWindow : Window
             AddRow(qss, "", box);
         }
 
-        var src = NewGroup("源码定位");
+        // 低频：多数时候只是"看一眼在哪行"，折叠起来
+        var src = NewCollapsibleGroup("源码定位");
         if (!string.IsNullOrEmpty(n.SrcPath))
         {
             AddRow(src, "创建位置", n.SrcPath);
@@ -2695,7 +2835,8 @@ public partial class MainWindow : Window
         }
 
         // 说明：告诉用户面板为什么长这样（段落按元素类型组织）
-        var note = NewGroup("说明");
+        // 低频：讲解性文字，看一遍就够，折叠起来
+        var note = NewCollapsibleGroup("说明");
         AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
             + "（段落按元素类型组织：没文字语义的控件不再摆改不动的文本框）");
         AddRow(note, "修改方式", "数值类属性回车实时改；文字停顿 300ms 或回车即提交；"
@@ -2709,6 +2850,49 @@ public partial class MainWindow : Window
             Header = header,
             Style = (Style)FindResource("GroupBoxStyle"),
             Content = new StackPanel(),
+        };
+        PropsPanel.Children.Add(gb);
+        return gb;
+    }
+
+    /// <summary>
+    /// 可折叠分组：默认收起，点标题展开。
+    ///
+    /// 为什么需要：属性面板里有一批**低频只读**段落（说明 / 源码定位 / 容器自身布局），
+    /// 每次选中都固定占 90+ px。实测一个普通按钮的面板总高 1064px，而窗口可视区
+    /// 只有 600 出头——于是想看一眼最下面的「说明」得滚到底，常用的文字/颜色反而
+    /// 被挤上去。折叠后这三段各只占一行标题。
+    ///
+    /// 折叠不等于隐藏：属性一行都没少，点一下就能看到、能改。与网页侧
+    /// WebModeController.NewCollapsibleGroup 是同一套交互，两边不该不一致。
+    /// </summary>
+    private GroupBox NewCollapsibleGroup(string header, bool expanded = false)
+    {
+        var body = new StackPanel();
+        var toggle = new System.Windows.Controls.Primitives.ToggleButton
+        {
+            Content = (expanded ? "▾ " : "▸ ") + header,
+            IsChecked = expanded,
+            Foreground = WhiteBrush,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(2, 0, 2, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Cursor = Cursors.Hand,
+        };
+        void Sync()
+        {
+            toggle.Content = (toggle.IsChecked == true ? "▾ " : "▸ ") + header;
+            body.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+        toggle.Checked += (_, _) => Sync();
+        toggle.Unchecked += (_, _) => Sync();
+        body.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        var gb = new GroupBox
+        {
+            Header = toggle,
+            Style = (Style)FindResource("GroupBoxStyle"),
+            Content = body,
         };
         PropsPanel.Children.Add(gb);
         return gb;

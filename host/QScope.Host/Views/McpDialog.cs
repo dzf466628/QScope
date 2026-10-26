@@ -1,0 +1,166 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace QScope.Host.Views;
+
+/// <summary>
+/// MCP 接入窗口。功能与行为对齐 dudu-craft 的 mcp_settings_dialog 口径：
+/// 开关（即时保存）+ 启动命令 + 客户端配置 + 工具清单。
+///
+/// 与 skill 版的差异只有一处：**测试连接按钮没做**——QScope 的 MCP 服务端还没实现，
+/// 做一个必然失败的测试按钮比没有更糟。窗口里用警示条把这件事说在明处。
+/// </summary>
+public static class McpDialog
+{
+    private const string ServerName = "qscope";
+    private const string CommandLine = "QScope.exe --mcp";
+
+    /// <summary>规划中的工具。等 server 实现后，这里就是 TOOLS 注册表的展示来源。</summary>
+    private static readonly (string Name, string Desc)[] Tools =
+    {
+        ("get_tree", "把当前控件树 / 元素树读成结构化数据"),
+        ("get_node", "读某个控件的全部属性与源码位置"),
+        ("set_property", "改一个属性（走现有实时修改通道）"),
+        ("screenshot", "对某个控件 / 元素出图"),
+        ("save_patch", "把改动回写源码（复用现有差异预览与写前校验）"),
+    };
+
+    private static string ConfigText =>
+        """
+{
+  "mcpServers": {
+    "qscope": {
+      "command": "QScope.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+""";
+
+    public static void Show(Window? owner) => Build(owner).ShowDialog();
+
+    /// <summary>只构建不显示：给离屏渲染验证用（ui-smoke 会渲染每个窗口自查排版）。</summary>
+    public static Window Build(Window? owner)
+    {
+        var settings = Services.AppSettings.Load();
+        bool enabled = settings.McpEnabled;
+
+        var body = new StackPanel { Width = 520 };
+        var dim = ModalShell.Res("TextDimBrush", "#C9C9D4");
+        var text = ModalShell.Res("TextBrush", "#FFFFFF");
+        var accent = ModalShell.Res("AccentLightBrush", "#FF7A9A");
+
+        body.Children.Add(new TextBlock
+        {
+            Text = "MCP（Model Context Protocol）让 Claude Desktop、Cursor 这类客户端把本工具"
+                 + "当成一组可调用的能力：读控件树、定位源码、改属性、出截图、回写源码。",
+            Foreground = dim,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        // ---- 现状警示 ----
+        body.Children.Add(ModalShell.Section("当前状态"));
+        body.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xB0, 0x20)),
+            BorderBrush = ModalShell.Res("WarnBrush", "#FFB020"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = new TextBlock
+            {
+                Text = "⚠ 服务端尚未实现。下面的开关和配置可以先设好（会记住），"
+                     + "但服务端落地之前，客户端不会连上。",
+                Foreground = text,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            },
+        });
+
+        // ---- 启用开关（即时保存，照 skill 的 is_enabled/set_enabled 回调口径） ----
+        body.Children.Add(ModalShell.Section("启用"));
+        var enableCheck = new CheckBox
+        {
+            Content = "在 MCP 客户端里启用 QScope",
+            IsChecked = enabled,
+            Foreground = text,
+            Cursor = Cursors.Hand,
+        };
+        enableCheck.Click += (_, _) =>
+        {
+            // 即时保存：读当前盘上的配置再改，避免拿会话开始时的旧副本覆盖别人的改动
+            var cfg = Services.AppSettings.Load();
+            cfg.McpEnabled = enableCheck.IsChecked == true;
+            cfg.Save();
+        };
+        body.Children.Add(enableCheck);
+        body.Children.Add(new TextBlock
+        {
+            Text = "开关状态存在本机 settings.json；服务端实现后，这里就是“允许 AI 调用本工具”的总开关。",
+            Foreground = dim,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        });
+
+        // ---- 启动命令 ----
+        body.Children.Add(ModalShell.Section("启动命令"));
+        body.Children.Add(ModalShell.Mono(CommandLine));
+        body.Children.Add(new TextBlock
+        {
+            Text = "MCP 走标准 stdio：客户端以这条命令拉起本工具并保持常驻，本工具不监听端口。",
+            Foreground = dim,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        });
+
+        // ---- 工具清单 ----
+        body.Children.Add(ModalShell.Section("工具清单"));
+        foreach (var (name, desc) in Tools)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
+            row.Children.Add(new TextBlock
+            {
+                Text = name,
+                Foreground = accent,
+                FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+                FontSize = 12,
+                MinWidth = 110,
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = desc,
+                Foreground = text,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            body.Children.Add(row);
+        }
+
+        // ---- 客户端配置 ----
+        body.Children.Add(ModalShell.Section("客户端配置（Claude Desktop / Cursor）"));
+        body.Children.Add(ModalShell.Mono(ConfigText));
+
+        var panel = new StackPanel();
+        panel.Children.Add(body);
+        panel.Children.Add(ModalShell.Buttons(
+            ("复制配置", false, () =>
+            {
+                try { Clipboard.SetText(ConfigText); } catch { /* 剪贴板被占用时静默 */ }
+            }),
+            ("关闭", true, () => CloseCurrent(panel))));
+
+        var win = ModalShell.Create(owner, "MCP 接入", 560, panel);
+        return win;
+    }
+
+    private static void CloseCurrent(DependencyObject node)
+    {
+        if (Window.GetWindow(node) is { } w) w.Close();
+    }
+}
