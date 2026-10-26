@@ -1934,9 +1934,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (!Services.AppSettings.Load().McpEnabled) return;
+            // 顺序有讲究：先查命令目录（存在才可能有活干），再读 settings——
+            // 否则闲置状态下每秒都要读一次 settings.json，纯浪费磁盘
             var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "commands");
             if (!Directory.Exists(dir)) return;
+            if (!Services.AppSettings.Load().McpEnabled) return;
             foreach (var file in Directory.GetFiles(dir, "cmd-*.json"))
             {
                 McpCommand? cmd = null;

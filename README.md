@@ -131,8 +131,10 @@
 这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
 左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
 
-> **MCP 现在只是入口**：窗口里列出了规划中的工具（get_tree / get_node / set_property /
-> screenshot / save_patch）和客户端配置模板，但**服务端尚未实现**，窗口里也如实这么写。
+> **MCP 已可用（OPT-025）**：`agent/mcp_server.py`（纯标准库）实现五个工具——
+> get_tree / get_node / get_meta（只读，走快照文件）+ set_property（仅 PyQt）/ save_patch（回写源码）。
+> 数据协议是文件：主壳每次抓树后导出快照到 `%TEMP%\qscope-mcp\tree.json`，服务端只读该文件，
+> 不监听端口。把窗口里的配置加进 Claude Desktop / Cursor 即可让 AI 读到界面。
 
 ## 三、网页工程模式
 

@@ -121,26 +121,42 @@ def _count(node: dict) -> int:
     return 1 + sum(_count(k) for k in node.get("children") or [])
 
 
-def _render_summary(windows, depth: int, limit: int) -> str:
+def _render_summary(windows, depth: int, limit: int,
+                    cls: str | None = None, text: str | None = None) -> str:
     """树形文本摘要：AI 看结构用的，比全量 JSON 省一个数量级的上下文。"""
     if not isinstance(windows, list):
         return ("快照结构异常（windows 不是列表）。建议让用户重新抓一次元素树；"
                 f"快照时间 {_exported_at()}")
     lines: list[str] = []
     total = 0
+    filtered = 0
     truncated = False
 
     for win in windows:
         if not isinstance(win, dict):
             continue
-        kids = _count(win) - 1
+        # 过滤模式下子节点计数也按过滤后的来，否则"子节点 N"会误导
+        matched = [n for n in _walk(win)
+                   if isinstance(n, dict)
+                   and (not cls or n.get("cls") == cls)
+                   and (not text or text in (n.get("name") or ""))]
+        if cls or text:
+            filtered = max(filtered, len(matched) - 1)
+        kids = _count(win) - 1 if not (cls or text) else max(0, len(matched) - 1)
         lines.append(f"[窗口] {win.get('name') or win.get('windowTitle') or '?'} "
+                     f"({win.get('id')}, {win.get('cls')}) — 匹配 {kids} 个节点"
+                     if (cls or text) else
+                     f"[窗口] {win.get('name') or win.get('windowTitle') or '?'} "
                      f"({win.get('id')}, {win.get('cls')}) — 子节点 {kids}")
 
         def render(node: dict, level: int) -> None:
             nonlocal total, truncated
             for kid in node.get("children") or []:
                 if not isinstance(kid, dict):
+                    continue
+                if cls and kid.get("cls") != cls:
+                    continue
+                if text and text not in (kid.get("name") or ""):
                     continue
                 if total >= limit:
                     truncated = True
@@ -158,6 +174,8 @@ def _render_summary(windows, depth: int, limit: int) -> str:
         render(win, 1)
 
     lines.append(f"— 共显示 {total} 个节点")
+    if (cls or text) and not truncated:
+        lines.append(f"— 匹配 {filtered + total} 个，超出部分可用 get_node 精确取")
     if truncated:
         lines.append(f"— ⚠ 超过 limit，已截断。可用 cls/text 过滤缩小范围，"
                      f"或 get_node 精确取，或 full=true 强制全量")
@@ -175,15 +193,15 @@ def tool_get_tree(args: dict) -> str:
 
     depth = int(args.get("depth") or 2)
     limit = int(args.get("limit") or 80)
-    return _render_summary(windows, depth, limit)
+    return _render_summary(windows, depth, limit, args.get("cls"), args.get("text"))
 
 
 def tool_get_node(args: dict) -> str:
     snap = _load_snapshot()
     if not snap:
         return "QScope 还没有导出树快照。"
-    node_id = args.get("id")
-    obj_name = args.get("objectName")
+    node_id = str(args.get("id")) if args.get("id") is not None else None
+    obj_name = str(args.get("objectName")) if args.get("objectName") is not None else None
     if not node_id and not obj_name:
         return "需要提供 id 或 objectName 之一。"
     for win in snap.get("windows") or []:
