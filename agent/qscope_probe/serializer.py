@@ -889,6 +889,10 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         node["fg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.WindowText)))
         node["bg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.Window)))
     node["styleSheet"] = _safe(lambda: w.styleSheet(), "") or ""
+    # 圆角当前值：从控件 QSS 里解析 border-radius（面板回显用；没有就留空）
+    node["radius"] = _safe(
+        lambda: re.search(r"border-radius\s*:\s*(\d+(?:\.\d+)?)px",
+                          node["styleSheet"]).group(1), "") or ""
 
     # 图片 / 图标（只读展示，运行时改图片路径走源码回写）
     pm = _safe(lambda: w.pixmap())

@@ -30,6 +30,7 @@ public class UiNode : INotifyPropertyChanged
 
     [JsonPropertyName("x")] public int X { get; set; }
     [JsonPropertyName("y")] public int Y { get; set; }
+    [JsonPropertyName("radius")] public string Radius { get; set; } = "";
     [JsonPropertyName("w")] public int W { get; set; }
     [JsonPropertyName("h")] public int H { get; set; }
     [JsonPropertyName("screenX")] public int ScreenX { get; set; }

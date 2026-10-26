@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using QScope.Host;
@@ -34,7 +35,9 @@ internal static class ScenesQt
         Ctx.Check("按钮：有外观组（文字颜色/背景色/对齐/工具提示）",
             Ctx.HasText(p, "文字颜色") && Ctx.HasText(p, "文字对齐") && Ctx.HasText(p, "工具提示"));
         Ctx.Check("按钮：源码定位显示 main.py:42", Ctx.HasText(p, "main.py:42"));
-        Ctx.Check("按钮：有 QSS 样式表组", Ctx.HasGroup(p, "QSS"));
+        Ctx.Check("按钮面板有「圆角」行",
+    Ctx.HasText((DependencyObject)p, "圆角"));
+Ctx.Check("按钮：有 QSS 样式表组", Ctx.HasGroup(p, "QSS"));
 
         // ---------- 2. 主窗口：窗口段 ----------
         p = Ctx.Qt("qt-02-主窗口", new UiNode

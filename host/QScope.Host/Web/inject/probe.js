@@ -236,6 +236,8 @@
         // 文字对齐当前值（面板回显用）。computed 值可能是 start/end，
         // 由宿主侧统一归一到 左/中/右/两端 四档
         ta: (cs.textAlign || "").trim(),
+        // 圆角当前值（取四角中的第一个值；回显用）
+        br: parseFloat(cs.borderRadius) || 0,
         // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
         mt: parseFloat(cs.marginTop) || 0,
         mr: parseFloat(cs.marginRight) || 0,

@@ -1281,6 +1281,14 @@ class ProbeRuntime:
                 setter(max(0, int(float(value))))
             else:
                 raise ValueError(f"{type(w).__name__} 不支持 set{prop}")
+        elif prop == "radius":
+            # 圆角走与颜色/字号同一条 setStyleSheet 注入通道；
+            # 回写由 source_patch 按键值处理 _style_overrides（border-radius）
+            try:
+                px = f"{float(value):g}px"
+            except ValueError:
+                raise ValueError(f"radius 需要数字，收到 {value!r}")
+            self._style_override(w, "border-radius", px)
         elif prop == "styleSheet":
             w.setStyleSheet(value)
             self._orig_stylesheet[w] = value

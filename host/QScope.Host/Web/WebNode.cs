@@ -140,6 +140,7 @@ public class WebStyleInfo
     /// <summary>computed text-align 原值（start/left/center/right/end/justify），
     /// 面板回显时由 TextAlign 归一到四档。</summary>
     [JsonPropertyName("ta")] public string TextAlign { get; set; } = "";
+    [JsonPropertyName("br")] public double BorderRadius { get; set; }
 
     // 盒模型当前值（面板回显用）
     [JsonPropertyName("mt")] public double MarginTop { get; set; }

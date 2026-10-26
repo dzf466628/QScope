@@ -357,7 +357,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         uncommitted_changes.update(geo_props)
 
     # 4) 颜色/字号/字体样式（用户在属性面板改过的）
-    style_props = {"fg", "bg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily"}
+    style_props = {"fg", "bg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily", "radius"}
 
     def build_css_extra() -> list[str]:
         ex: list[str] = []
@@ -373,6 +373,12 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         if "fontFamily" in uc:
             family = str(uc["fontFamily"]).strip().replace("\\", "\\\\").replace("'", "\\'")
             ex.append(f"font-family: '{family}';")
+        if "radius" in uc:
+            try:
+                px = f"{float(uc['radius']):g}px"
+            except (TypeError, ValueError):
+                px = "0px"
+            ex.append(f"border-radius: {px};")
         if "italic" in uc:
             ex.append("font-style: italic;" if uc["italic"] in ("1", "true", "True", "on")
                       else "font-style: normal;")

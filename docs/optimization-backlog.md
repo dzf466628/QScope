@@ -40,6 +40,9 @@
 | OPT-023 | 菜单栏 + 关于/MCP/快捷键窗口（MCP 仅界面） | 宿主 UI | 高 | **已完成（2026-10-26）** |
 | OPT-024 | 第二轮全面检查 + 数字框宽度修正 | 工程卫生 | 高 | **已完成（2026-10-26）** |
 | OPT-025 | MCP 只读服务端（stdio 文件协议） | 宿主 UI | 高 | **已完成（2026-10-26）** |
+| OPT-026 | htsj 遥测植入（脱敏/可关） | 宿主 UI | 高 | **已完成（2026-10-26）** |
+| OPT-027 | 圆角编辑器（PyQt QSS + 网页 border-radius） | 探针+UI | 高 | **已完成（2026-10-26）** |
+| OPT-028 | 属性编辑缺口清单（opacity/背景图/边框/复制样式…） | 探针+UI | 中 | 待定 |
 
 ---
 
@@ -1127,3 +1130,32 @@ save_patch（无主壳时正确超时并给出人话提示）全部正确；`UiS
 真实能力）。`Debug`/`Release` 均 0 警告 0 错误。
 
 **遗留**：`screenshot`（需探针新增截图命令）；网页模式的 set_property（当前写回仅 PyQt 直接支持）。
+
+---
+
+## OPT-026 htsj 遥测植入（提交 c58e846）
+
+Services/Telemetry.cs：start / heartbeat(60s) / exit(up+feat) 三类事件，脱敏（MAC+卷序列号
+SHA256 前 16 位、计算机名前 5 位、IP 前三段），失败全静默，HTSJ_DISABLE=1 可关。
+功能埋点 11 处。HostSmoke +5 脱敏断言（113 项）。
+
+## OPT-027 圆角编辑器：PyQt + 网页双侧支持（提交见 git log）
+
+- **PyQt**：面板「外观」组新增「圆角」行 → `SET:...:radius:N` → 探针 `_style_override(w,
+  "border-radius", Npx)`（与颜色/字号同一条 QSS 注入通道）→ PATCH 回写
+  （source_patch 的 style_props + build_css_extra 加 radius 分支）；当前值由 serializer
+  从控件 QSS 正则解析上报。
+- **网页**：probe.js 样式快照加 `br`（computed borderRadius）→ WebStyleInfo.BorderRadius →
+  面板「盒模型」组加「圆角」行（CSS 属性名 border-radius，白名单 395 行早已包含）。
+- UiSmoke 断言：qt 按钮面板 / 网网页盒模型组都出现「圆角」行（77 项全过）。
+- ⚠ PyQt 窗口圆角是 Qt 系统级限制（矩形窗口），不支持；网页四角独立值待加。
+
+## OPT-028 属性编辑缺口清单（用户问"还有哪些没有"，盘点）
+
+**网页模式缺**：opacity（白名单已有、缺面板编辑器）、background-image、border 宽/色/样式、
+z-index、cursor。
+**PyQt 缺**：窗口透明度（setWindowOpacity，仅窗口）、可见性切换（setVisible 树节点上直接改）、
+背景图路径。
+**通用缺**：复制/粘贴样式（把 A 控件的样式套到 B）、多选批量修改、重命名 objectName
+（改了会破坏源码引用，需谨慎设计）。
+**不可能做**：PyQt 窗口圆角（Qt 系统级限制）。

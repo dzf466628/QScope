@@ -683,6 +683,9 @@ public class WebModeController
         AddRow(boxTarget, "宽 × 高", sizeRow);
         AddFour(boxTarget, n, "外边距", "margin", n.Style);
         AddFour(boxTarget, n, "内边距", "padding", n.Style);
+        AddRow(boxTarget, "圆角", MakeNum(n,
+            n.Style.BorderRadius > 0 ? n.Style.BorderRadius.ToString("0.#") : "",
+            "border-radius", min: 0, max: 500, width: 70));
 
         // 说明
         var note = NewGroup("说明");

@@ -2898,6 +2898,9 @@ public partial class MainWindow : Window
             AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null, n.Name);
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
+        // 圆角：走 QSS border-radius（与颜色/字号同一条注入通道，回写进源码 setStyleSheet）
+        AddRow(look, "圆角", MakeNumericEditor(n.Radius, "radius", n.Id, min: 0, max: 500, step: 1, width: 80));
+
         // 文字对齐（有 alignment 的控件，如 QLabel/QPushButton）
         if (n.Alignment.HasValue)
         {

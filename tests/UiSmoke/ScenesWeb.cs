@@ -34,6 +34,11 @@ internal static class ScenesWeb
             && Ctx.HasText(p, "盒模型"));
         // h1 的每个属性都有固定归属 → 不该出现"空的兜底段"（点了没反应的空壳）
         bool anyAdvanced = Ctx.All<GroupBox>(p).Any(g => Ctx.HeaderText(g).Contains("全部属性"));
+        var allText = Ctx.All<TextBlock>((DependencyObject)p)
+            .Select(t => t.Text ?? "").Where(t => t.Contains("圆")).ToList();
+        Ctx.Check("网页-h1：盒模型组有「圆角」行",
+            Ctx.HasText((DependencyObject)p, "圆角"),
+            "面板内含圆的文本: " + string.Join(" | ", allText.Take(4)));
         Ctx.Check("网页-h1：不摆空的兜底段", !anyAdvanced);
         Ctx.Check("网页-h1：说明里的文案与实际一致（不再指向不存在的兜底段）",
             Ctx.HasText(p, "都在上方段落里"));
