@@ -1961,6 +1961,17 @@ public partial class MainWindow : Window
         _mcpPollTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _mcpPollTimer.Tick += (_, _) => PollMcpCommands();
         _mcpPollTimer.Start();
+
+        // 启动时清掉上一次会话残留的命令/结果文件：否则本次启动的第一轮轮询
+        // 会执行陈旧命令（比如上次手测留下的 save_patch，一打开软件就弹保存确认窗）
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "commands");
+            if (Directory.Exists(dir))
+                foreach (var f in Directory.GetFiles(dir, "*.json"))
+                    File.Delete(f);
+        }
+        catch { /* 清理失败无害，轮询自会处理 */ }
     }
 
     /// <summary>

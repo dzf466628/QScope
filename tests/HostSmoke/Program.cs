@@ -211,6 +211,32 @@ static bool RunElementProfileChecks()
     Console.WriteLine();
     Console.WriteLine("---- 测试元素分类（PyQt 侧 role → 类别与段落）----");
     bool ok = true;
+    // ---- git 集成：临时仓库真跑 git（有 git 才测，没有就跳过）----
+    var gitTmp = Path.Combine(Path.GetTempPath(), "qscope-git-test-" + Guid.NewGuid().ToString("N")[..8]);
+    try
+    {
+        Directory.CreateDirectory(gitTmp);
+        File.WriteAllText(Path.Combine(gitTmp, "demo.py"), "print('hi')\n");
+        RunGit(gitTmp, "init");
+        RunGit(gitTmp, "add -A");
+        RunGit(gitTmp, "-c user.email=t@t.local -c user.name=t commit -m init");
+        var (gOk, gDetail) = GitIntegration.CommitChangedFiles(gitTmp, "1.1.0");
+        Check("git：无变化时优雅跳过", gOk && gDetail.Contains("跳过"), gDetail);
+        File.AppendAllText(Path.Combine(gitTmp, "demo.py"), "# changed by QScope\n");
+        (gOk, gDetail) = GitIntegration.CommitChangedFiles(gitTmp, "1.1.0");
+        Check("git：改动文件自动提交", gOk, gDetail);
+        var logOut = RunGit(gitTmp, "log --oneline");
+        Check("git：提交进入历史", logOut.Contains("QScope"), logOut[..Math.Min(60, logOut.Length)]);
+    }
+    catch (Exception ex)
+    {
+        Check("git：临时仓库流程", false, ex.Message);
+    }
+    finally
+    {
+        try { Directory.Delete(gitTmp, true); } catch { }
+    }
+
     // ---- 遥测脱敏（纯函数，不联网）----
     Check("遥测：计算机名脱敏保留前 5 位",
         Telemetry.MaskHost("DESKTOP-ABC") == "DESKT***",
@@ -228,6 +254,23 @@ static bool RunElementProfileChecks()
     Check("遥测：OS 字段带平台与版本前缀",
         Telemetry.BuildOsFieldForTest().StartsWith("Windows-"),
         Telemetry.BuildOsFieldForTest());
+
+    static string RunGit(string cwd, string args)
+    {
+        var exe = GitIntegration.FindGitExe().Item2;
+        var psi = new System.Diagnostics.ProcessStartInfo(exe, args)
+        {
+            WorkingDirectory = cwd,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var outp = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        p.WaitForExit(15000);
+        return outp;
+    }
 
     void Check(string name, bool cond, string detail = "")
     {
