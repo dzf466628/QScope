@@ -36,6 +36,39 @@
     <section class="note" style="border-left: 4px solid #FF3296; padding: 12px 16px;">
       <strong>内联样式区块：</strong>这一段带内联样式，用于验证 HTML 内联回写。
     </section>
+
+    <!-- 状态探测演示：这些"状态"在 computed style 里看不出来，只能靠探针单独上报。
+         排查「按钮为什么点不动 / 这张图是不是破的 / 输入框里现在是啥」全靠它们。 -->
+    <section class="form-demo">
+      <h2>表单与嵌套文字</h2>
+      <p>
+        <label for="name-field">姓名</label>
+        <input id="name-field" type="text" value="张三" placeholder="请输入姓名">
+        <label><input id="remember" type="checkbox" checked> 记住我</label>
+        <label><input id="readonly-field" type="text" value="不可编辑" readonly></label>
+      </p>
+      <p>
+        <select id="city">
+          <option>北京</option>
+          <option selected>上海</option>
+          <option>广州</option>
+        </select>
+        <input id="pwd-field" type="password" value="secret">
+      </p>
+      <p>
+        <!-- 文字写在 span 里：直接文本节点是空的，树标题要能回退取子元素文字 -->
+        <button class="btn" id="icon-btn"><span>图标按钮</span></button>
+        <button class="btn" id="disabled-btn" disabled>禁用按钮</button>
+      </p>
+      <p>
+        <!-- 故意指向一个不存在的文件：用来验证"破图"能被认出来 -->
+        <img id="broken-img" src="missing-screenshot.png" alt="缺失的图片">
+      </p>
+      <details>
+        <summary>展开更多说明</summary>
+        <p>折叠区内容。</p>
+      </details>
+    </section>
   </main>
 
   <footer>

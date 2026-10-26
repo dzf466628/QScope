@@ -65,6 +65,29 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("hasSubmenu")] public bool HasSubmenu { get; set; }
     [JsonPropertyName("checkable")] public bool Checkable { get; set; }
 
+    // ---- 数据项（列表行 / 表格单元格 / 下拉选项 / 页签 / 表头段）----
+    // 与菜单项同一个道理：这些对象也都不是 QWidget。它们的写入在业务代码里
+    // （addItem / setItem / setTabText），现有回写链路对不上，所以面板只读。
+    /// <summary>这一节点是"数据项"而不是控件。</summary>
+    [JsonPropertyName("isItem")] public bool IsItem { get; set; }
+    /// <summary>被截断时的说明（"共 120 行 × 8 列，仅显示前 20 行 × 8 列"）。</summary>
+    [JsonPropertyName("itemNote")] public string? ItemNote { get; set; }
+    [JsonPropertyName("selected")] public bool? Selected { get; set; }
+
+    // ---- 可写性：有文字 ≠ 能改文字 ----
+    /// <summary>该控件的文本能不能真的改（下拉框的值是 currentText、分组框走 setTitle、
+    /// 页签走 setTabText，这些都没有 setText）。false 时面板给只读行，
+    /// 不做"看着能改、一改就报错"的假入口。</summary>
+    [JsonPropertyName("textEditable")] public bool TextEditable { get; set; } = true;
+    /// <summary>数值能不能改（QLCDNumber 有 value() 却没有 setValue）。</summary>
+    [JsonPropertyName("valueEditable")] public bool ValueEditable { get; set; } = true;
+
+    // ---- 条数与当前页：数据类控件要能回答"一共几条、现在停在第几个" ----
+    [JsonPropertyName("itemCount")] public int? ItemCount { get; set; }
+    [JsonPropertyName("currentIndex")] public int? CurrentIndex { get; set; }
+    [JsonPropertyName("rowCount")] public int? RowCount { get; set; }
+    [JsonPropertyName("columnCount")] public int? ColumnCount { get; set; }
+
     // ---- 浮层快照：探针 runtime._merge_snapshots() 补回的"已关闭/已销毁"的菜单、提示 ----
     /// <summary>这一节点是快照：控件对象已经不存在，内容取自它关闭前的最后一次抓取。
     /// 宿主据此标注、不发 SELECT（id 已失效），也不显示预览。</summary>
@@ -140,6 +163,13 @@ public class UiNode : INotifyPropertyChanged
                 string label = string.IsNullOrEmpty(Name) ? "（无文本项）" : Name!;
                 return string.IsNullOrEmpty(Shortcut) ? label : $"{label}   {Shortcut}";
             }
+            // 数据项：Name 本身就是内容（"第 1 行：A1 | B1" / "上海（当前）"），
+            // 再套一层类名前缀只会把真正要看的内容挤到看不见。
+            if (IsItem)
+            {
+                if (string.IsNullOrEmpty(Name)) return "（空）";
+                return Name!.Length > 70 ? Name[..70] + "…" : Name!;
+            }
             string label2 = !string.IsNullOrEmpty(ObjectName) ? ObjectName!
                 : !string.IsNullOrEmpty(Name) ? Name! : "";
             string display = string.IsNullOrEmpty(label2) ? Cls : $"{Cls}  {label2}";
@@ -149,7 +179,7 @@ public class UiNode : INotifyPropertyChanged
         }
     }
 
-    public string KindGlyph => IsAction ? "▸" : IsWindow ? WindowKind switch
+    public string KindGlyph => IsAction ? "▸" : IsItem ? "▪" : IsWindow ? WindowKind switch
     {
         "main" => "◉",
         "dialog" => "◆",
@@ -167,6 +197,7 @@ public class UiNode : INotifyPropertyChanged
             if (!Visible) return "隐藏";
             if (Enabled == false) return "禁用";
             if (IsAction && Checked == true) return "✓";   // 菜单项勾选态（可勾选项才有）
+            if (IsItem && Selected == true) return "选中";  // 数据项当前项（下拉/页签/列表选中）
             return "";
         }
     }

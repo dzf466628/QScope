@@ -55,8 +55,11 @@ public static class UiTreeFilter
         if (!showHidden && !n.Visible) self = false;
 
         bool visible = self || kidVisible;
-        // 内部窗口（Qt 自建的隐藏顶层窗口）默认整支收起，即使它自己有可见子孙
-        if (n.IsWindow && n.Internal == true && !showInternal) visible = false;
+        // 内部件（Qt 自建的顶层窗口与子控件）默认整支收起，即使它自己有可见子孙。
+        // 以前只判顶层窗口（`IsWindow && Internal`），于是表格/列表里的
+        // qt_scrollarea_hcontainer、qt_scrollarea_viewport 一直挂在树上——
+        // 一个普通表格能多出三个纯噪声节点，真表头反而被埋掉。
+        if (n.Internal == true && !showInternal) visible = false;
 
         var newVis = visible ? Visibility.Visible : Visibility.Collapsed;
         if (n.UIVisible != newVis)

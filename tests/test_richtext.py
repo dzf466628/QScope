@@ -30,3 +30,5 @@ print("普通 label name =", repr(nnode.get("name")), " 误判富文本 =", "ric
 
 ok = node.get("name") == "RepoPulse" and "richText" in node and nnode.get("name") == "确定" and "richText" not in nnode
 print("RICHTEXT_TEST", "PASS" if ok else "FAIL")
+# 必须给退出码：run_all.py 只看 returncode
+raise SystemExit(0 if ok else 1)

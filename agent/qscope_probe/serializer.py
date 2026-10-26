@@ -12,6 +12,10 @@ import re
 from typing import Any
 
 # 控件类名 -> 归一化角色
+#
+# 这张表**不是全集**：查不到时 role_of() 会沿 MRO 往上找（见下方），
+# 所以自定义子类（class MyButton(QPushButton)）与没收录的派生类都能落到已有角色。
+# 表里放的是"精确到具体类才有意义"的那些，以及抽象基类（给 MRO 兜底用）。
 _ROLE_MAP: dict[str, str] = {
     "QPushButton": "Button", "QToolButton": "Button", "QCommandLinkButton": "Button",
     "QRadioButton": "Radio", "QCheckBox": "CheckBox",
@@ -33,6 +37,34 @@ _ROLE_MAP: dict[str, str] = {
     "QToolBar": "ToolBar",
     "QScrollArea": "Panel", "QFrame": "Panel", "QWidget": "Panel",
     "QStatusBar": "StatusBar",
+
+    # ---- 日期时间 / 日历 ----
+    # 这三个以前全是 Unknown（表头、日历、日期框在属性面板里被当"容器布局"处理）
+    "QDateTimeEdit": "DateTime", "QDateEdit": "DateTime", "QTimeEdit": "DateTime",
+    "QCalendarWidget": "Calendar", "QKeySequenceEdit": "Input",
+
+    # ---- 容器 / 布局类 ----
+    "QToolBox": "ToolBox",            # 折叠面板：以前误判成"输入表单"
+    "QDialogButtonBox": "Group",
+    "QMdiArea": "Mdi", "QMdiSubWindow": "MdiSub",
+
+    # ---- 视图 / 表头 ----
+    "QHeaderView": "Header",           # 表头段：以前 Unknown，表头文字拿不到
+    "QColumnView": "Tree", "QUndoView": "List",
+    "QGraphicsView": "Canvas", "QOpenGLWidget": "Canvas",
+    "QWebEngineView": "Canvas", "QQuickWidget": "Canvas",
+    "QPdfView": "Canvas", "QPrintPreviewWidget": "Canvas",
+    "QVideoWidget": "Media",
+
+    # ---- 对话框族（继承自 QDialog，走 MRO 也能命中，这里精确列出便于日志阅读）----
+    "QProgressDialog": "Dialog", "QColorDialog": "Dialog", "QFontDialog": "Dialog",
+    "QErrorMessage": "Dialog", "QWizardPage": "WizardPage", "QSplashScreen": "Window",
+
+    # ---- 抽象基类：给 MRO 兜底（自定义子类的父类常是这些）----
+    "QAbstractButton": "Button", "QAbstractSpinBox": "SpinBox",
+    "QAbstractSlider": "Slider", "QAbstractItemView": "List",
+    "QAbstractScrollArea": "Panel", "QSplitterHandle": "Splitter",
+    "QSizeGrip": "Panel", "QRubberBand": "Panel", "QFocusFrame": "Panel",
 }
 
 
@@ -57,8 +89,30 @@ def _safe(call, default=None):
         return default
 
 
-def role_of(cls_name: str) -> str:
-    return _ROLE_MAP.get(cls_name, "Unknown")
+def role_of(target) -> str:
+    """控件（或类名）→ 归一化角色。
+
+    两种入参：
+
+    · 字符串类名：只做精确查表（保持历史行为，日志与测试里都在用）；
+    · 控件实例：先精确查表，查不到就**沿 MRO 往上找**父类。
+
+    为什么必须支持 MRO：以前只按精确类名匹配，导致两类控件全变 `Unknown`——
+    用户自定义子类（`class MyButton(QPushButton)`）和没收录的标准派生类
+    （`QDateTimeEdit` / `QHeaderView` / `QCalendarWidget` / `QToolBox` …）。
+    Unknown 会连带把属性面板的段落、树的类别徽标一起带偏（`QToolBox` 被当成
+    "输入表单"、`QCalendarWidget` 被当成"容器布局"），根因是这里只认全等。
+    """
+    if isinstance(target, str):
+        return _ROLE_MAP.get(target, "Unknown")
+    try:
+        for base in type(target).__mro__:
+            role = _ROLE_MAP.get(base.__name__)
+            if role:
+                return role
+    except Exception:
+        pass
+    return "Unknown"
 
 
 def window_kind(w) -> str:
@@ -484,6 +538,88 @@ def set_custom_text(w, value: str) -> bool:
     return False
 
 
+# 树标题只需要一小段：文本编辑器的内容可能有几十万字，全塞进 JSON
+# 会让每次 dump 都变慢（1~2 秒一次），而树上 70 字就被截了。
+_MAX_TEXT_LEN = 200
+
+
+def _clip(t: str, limit: int = _MAX_TEXT_LEN) -> str:
+    t = (t or "").strip()
+    if len(t) <= limit:
+        return t
+    return t[:limit].rstrip() + "…"
+
+
+def control_text(w) -> str:
+    """按控件类型取"能代表它"的那段文字。
+
+    以前这里只有 `hasattr(w, "text")`，于是取不到文字的全是一类：
+    下拉框（值在 currentText）、文本域（内容在文档里）、分组框 / 菜单 / 向导页
+    （标题在 title）、选项卡（页签在 tabText）、状态栏（在 currentMessage）、
+    进度对话框（在 labelText）。它们在树里统统显示为空标题，用户没法区分
+    "哪一个是哪个"，更没法核对"这个下拉选的是哪一项"。
+    """
+    # 下拉框：当前选中项
+    ct = _safe(lambda: w.currentText(), "")
+    if isinstance(ct, str) and ct.strip():
+        return ct.strip()
+    # 文本域：内容在文档里，text() 不存在
+    tp = _safe(lambda: w.toPlainText(), "")
+    if isinstance(tp, str) and tp.strip():
+        return tp
+    # 分组框 / 菜单 / 向导页：标题在 title()
+    ti = _safe(lambda: w.title(), "")
+    if isinstance(ti, str) and ti.strip():
+        return ti.strip()
+    # 选项卡 / 页签栏：当前页签文字
+    cur = _safe(lambda: w.currentIndex(), None)
+    if isinstance(cur, int) and cur >= 0:
+        tt = _safe(lambda: w.tabText(cur), "")
+        if isinstance(tt, str) and tt.strip():
+            return tt.strip()
+        # 折叠面板（QToolBox）的页名不叫 tabText，叫 itemText
+        it = _safe(lambda: w.itemText(cur), "")
+        if isinstance(it, str) and it.strip():
+            return it.strip()
+    # 状态栏：当前提示
+    cm = _safe(lambda: w.currentMessage(), "")
+    if isinstance(cm, str) and cm.strip():
+        return cm.strip()
+    # 进度对话框：正文（比窗口标题更贴近"它正在干嘛"）
+    lt = _safe(lambda: w.labelText(), "")
+    if isinstance(lt, str) and lt.strip():
+        return lt.strip()
+    # 菜单栏自己没有文字，价值在"它挂了哪几个菜单"
+    acts = _safe(lambda: w.actions(), None)
+    if acts:
+        names = []
+        for act in acts[:6]:
+            t = _safe(lambda a=act: a.text(), "") or ""
+            if t.strip():
+                names.append(t.strip())
+        if names:
+            return "菜单栏：" + " / ".join(names)
+    # 数值型显示（LCD / 滑块 / 旋钮 / 滚动条）：名字就是它现在的值
+    val = _safe(lambda: w.value(), None)
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return f"{val:g}"
+    # 数据类控件：本体给「一共多少」，具体内容在子节点里
+    rows, cols = _safe(lambda: w.rowCount(), None), _safe(lambda: w.columnCount(), None)
+    if isinstance(rows, int) and isinstance(cols, int) and rows >= 0 and cols >= 0:
+        return f"{rows} 行 × {cols} 列"
+    tops = _safe(lambda: w.topLevelItemCount(), None)
+    if isinstance(tops, int):
+        return f"共 {tops} 个顶层项"
+    cnt = _safe(lambda: w.count(), None)
+    if isinstance(cnt, int):
+        # 表头段数（QHeaderView 有 orientation；"共 N 项"对它不准确）
+        if _safe(lambda: w.orientation(), None) is not None:
+            return f"共 {cnt} 段"
+        if cnt > 0:
+            return f"共 {cnt} 项"
+    return ""
+
+
 def widget_text(w) -> str:
     # 密码/掩码输入框：不回传明文（树界面与 %TEMP% JSON 都可能被旁观或留存）。
     # 注意 PyQt6 枚举不支持 int() 直转，必须取 .value。
@@ -503,13 +639,15 @@ def widget_text(w) -> str:
         except Exception:
             pass
     if not text:
+        text = control_text(w)
+    if not text:
         text = custom_painted_text(w)
     if not text and _safe(lambda: w.isWindow()):
         text = _safe(lambda: w.windowTitle(), "") or ""
     if not text:
         text = _safe(lambda: w.objectName(), "") or ""
     # 富文本（如 HTML 拼出的艺术字 Logo）转纯文本，避免树里显示一堆 <span>
-    return _plain_text(text).strip()
+    return _clip(_plain_text(text))
 
 
 def _find_parent_layout(w):
@@ -579,7 +717,8 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     node: dict[str, Any] = {
         "id": f"q{id(w):x}",
         "cls": cls_name,
-        "role": role_of(cls_name),
+        # 传实例而不是类名：自定义子类与未收录的派生类靠 MRO 兜底（见 role_of）
+        "role": role_of(w),
         "objectName": _safe(lambda: w.objectName(), "") or "",
         "name": widget_text(w),
         "x": g.x() if g else 0,
@@ -647,6 +786,29 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     val = _safe(lambda: w.value())
     if val is not None and isinstance(val, (int, float)):
         node["value"] = val
+
+    # 能不能改（宿主据此区分编辑器与只读行）
+    #
+    # 不是所有"有文字"的控件都能 setText：下拉框的当前项是 currentText、
+    # 分组框是 setTitle、页签是 setTabText(i)、状态栏是 showMessage——
+    # 这些改成编辑器就是"看着能改、一改就报错"的假入口。
+    # 同理 QLCDNumber 有 value() 却没有 setValue。
+    node["textEditable"] = callable(_safe(lambda: w.setText))
+    node["valueEditable"] = callable(_safe(lambda: w.setValue))
+
+    # 条数 / 当前页：数据类控件光有外壳不够，还要能回答"一共几条、现在停在第几个"
+    cnt = _safe(lambda: w.count())
+    if isinstance(cnt, int):
+        node["itemCount"] = cnt
+    ci = _safe(lambda: w.currentIndex())
+    if isinstance(ci, int):
+        node["currentIndex"] = ci
+    rows = _safe(lambda: w.rowCount())
+    if isinstance(rows, int):
+        node["rowCount"] = rows
+    cols = _safe(lambda: w.columnCount())
+    if isinstance(cols, int):
+        node["columnCount"] = cols
 
     # 工具提示 / 占位符
     tt = _safe(lambda: w.toolTip(), "")
@@ -854,6 +1016,212 @@ def child_widgets(w, include_windows: bool = False):
     return out
 
 
+# ---------------- 数据项（行 / 单元格 / 选项 / 页签 / 表头段） ----------------
+#
+# 与 menu_actions() 是同一类补丁：这些对象都**不是 QWidget**，child_widgets()
+# 只认 QWidget，所以列表 / 表格 / 树 / 下拉 / 选项卡在树里只有一个外壳——
+# 用户看不到"第三行那格写的是什么""这个下拉当前选的是哪一项""这个页签叫什么"，
+# 而这几个问题恰恰是查数据类界面的第一手信息。
+#
+# 三条硬约束：
+# · **只读**：数据项的写入在业务代码里（addItem / setItem / setText），不是控件
+#   属性，现有 AST 回写链路（定位控件创建语句）对不上。节点带 isItem=True，
+#   宿主据此给只读面板，不做"看着能改、保存不了"的假入口。
+# · **限量**：表格每个单元格都是节点，1000×20 会把树和 JSON 一起撑爆。只取前
+#   若干行/列/条，并把总量写进 itemNote，界面明确告知"只显示了一部分"。
+# · **id 是拼的**：数据项不是 QObject，没有稳定对象地址（表格单元格尤其），
+#   id 用「控件 id + 位置」保证树内唯一、跨 dump 稳定；因此不发 SELECT。
+_DATA_LIMITS = {
+    "list": 50, "combo": 50, "tree": 50, "tree_depth": 3,
+    "table_rows": 20, "table_cols": 12, "table_inline_cols": 8,
+    "tabs": 40, "header": 40, "cell_chars": 120,
+}
+
+
+def _item_node(w, key: str, cls: str, name: str, *,
+               checked=None, selected=None, note: str = "") -> dict[str, Any]:
+    node: dict[str, Any] = {
+        "id": f"d{id(w):x}:{key}",
+        "cls": cls,
+        "role": "Item",
+        "objectName": "",
+        "name": _clip(str(name or "")),
+        "x": 0, "y": 0, "w": 0, "h": 0,
+        "visible": True, "hidden": False, "enabled": True,
+        "isWindow": False,
+        "isItem": True,
+        "children": [],
+        "childCount": 0,
+    }
+    if checked is not None:
+        node["checked"] = bool(checked)
+    if selected is not None:
+        node["selected"] = bool(selected)
+    if note:
+        node["itemNote"] = note
+    return node
+
+
+def _item_checked(it) -> bool | None:
+    """数据项的勾选态；不可勾选的项返回 None（不要凭空造一个 false）。"""
+    if it is None:
+        return None
+    try:
+        state = it.checkState()
+        return getattr(state, "value", state) != 0
+    except Exception:
+        return None
+
+
+def _list_item_node(w, it, key: str) -> dict[str, Any]:
+    text = _safe(lambda: it.text(), "") or ""
+    return _item_node(w, key, "QListWidgetItem", text or "（空）",
+                      checked=_item_checked(it),
+                      selected=bool(_safe(lambda: it.isSelected(), False)))
+
+
+def _tree_item_node(w, it, key: str, depth: int) -> dict[str, Any]:
+    text = _safe(lambda: it.text(0), "") or ""
+    node = _item_node(w, key, "QTreeWidgetItem", text or "（空）",
+                      checked=_item_checked(it),
+                      selected=bool(_safe(lambda: it.isSelected(), False)))
+    kids: list[dict[str, Any]] = []
+    if depth < _DATA_LIMITS["tree_depth"]:
+        count = _safe(lambda: it.childCount(), 0) or 0
+        for i in range(min(count, _DATA_LIMITS["tree"])):
+            child = _safe(lambda i=i: it.child(i))
+            if child is not None:
+                kids.append(_tree_item_node(w, child, f"{key}.{i}", depth + 1))
+        if count > _DATA_LIMITS["tree"]:
+            kids.append(_item_node(w, f"{key}.more", "QTreeWidgetItem",
+                                   f"…共 {count} 个子项，仅显示前 {_DATA_LIMITS['tree']} 项",
+                                   note="truncated"))
+    node["children"] = kids
+    node["childCount"] = len(kids)
+    return node
+
+
+def data_items(w) -> list[dict[str, Any]]:
+    """枚举不是 QWidget 的数据项；不适用时返回空列表。"""
+    from PyQt6.QtWidgets import (QComboBox, QHeaderView, QListWidget, QTableWidget,
+                                 QTabBar, QTabWidget, QTreeWidget)
+
+    out: list[dict[str, Any]] = []
+    try:
+        # 选项卡内部的 QTabBar 不再单列：页签由 QTabWidget 统一上报，
+        # 否则同一组页签会在树里出现两遍（QTabBar 是它的内部子控件）。
+        if isinstance(w, QTabBar):
+            if isinstance(_safe(lambda: w.parentWidget()), QTabWidget):
+                return out
+    except Exception:
+        return out
+
+    try:
+        if isinstance(w, QComboBox):
+            count = _safe(lambda: w.count(), 0) or 0
+            cur = _safe(lambda: w.currentIndex(), -1)
+            for i in range(min(count, _DATA_LIMITS["combo"])):
+                text = _safe(lambda i=i: w.itemText(i), "") or ""
+                is_cur = i == cur
+                out.append(_item_node(
+                    w, f"c{i}", "QComboBoxItem",
+                    f"{text}（当前）" if is_cur else text,
+                    selected=is_cur))
+            if count > _DATA_LIMITS["combo"]:
+                out.append(_item_node(w, "c.more", "QComboBoxItem",
+                                      f"…共 {count} 项，仅显示前 {_DATA_LIMITS['combo']} 项",
+                                      note="truncated"))
+
+        elif isinstance(w, QTabWidget):
+            count = _safe(lambda: w.count(), 0) or 0
+            cur = _safe(lambda: w.currentIndex(), -1)
+            for i in range(min(count, _DATA_LIMITS["tabs"])):
+                text = _safe(lambda i=i: w.tabText(i), "") or ""
+                is_cur = i == cur
+                out.append(_item_node(w, f"t{i}", "QTabText",
+                                      f"{text}（当前页）" if is_cur else text,
+                                      selected=is_cur))
+            if count > _DATA_LIMITS["tabs"]:
+                out.append(_item_node(w, "t.more", "QTabText",
+                                      f"…共 {count} 个页签，仅显示前 {_DATA_LIMITS['tabs']} 个",
+                                      note="truncated"))
+
+        elif isinstance(w, QListWidget):
+            count = _safe(lambda: w.count(), 0) or 0
+            for i in range(min(count, _DATA_LIMITS["list"])):
+                it = _safe(lambda i=i: w.item(i))
+                if it is not None:
+                    out.append(_list_item_node(w, it, f"l{i}"))
+            if count > _DATA_LIMITS["list"]:
+                out.append(_item_node(w, "l.more", "QListWidgetItem",
+                                      f"…共 {count} 项，仅显示前 {_DATA_LIMITS['list']} 项",
+                                      note="truncated"))
+
+        elif isinstance(w, QTreeWidget):
+            count = _safe(lambda: w.topLevelItemCount(), 0) or 0
+            for i in range(min(count, _DATA_LIMITS["tree"])):
+                it = _safe(lambda i=i: w.topLevelItem(i))
+                if it is not None:
+                    out.append(_tree_item_node(w, it, f"n{i}", 0))
+            if count > _DATA_LIMITS["tree"]:
+                out.append(_item_node(w, "n.more", "QTreeWidgetItem",
+                                      f"…共 {count} 个顶层项，仅显示前 {_DATA_LIMITS['tree']} 个",
+                                      note="truncated"))
+
+        elif isinstance(w, QTableWidget):
+            rows = _safe(lambda: w.rowCount(), 0) or 0
+            cols = _safe(lambda: w.columnCount(), 0) or 0
+            show_rows = min(rows, _DATA_LIMITS["table_rows"])
+            show_cols = min(cols, _DATA_LIMITS["table_cols"])
+            for r in range(show_rows):
+                cells: list[str] = []
+                for c in range(show_cols):
+                    it = _safe(lambda r=r, c=c: w.item(r, c))
+                    text = (_safe(lambda it=it: it.text(), "") or "").strip() if it else ""
+                    if text:
+                        cells.append(text)
+                # 行标题就是"这一行写的是什么"——比逐格展开更好扫
+                joined = " | ".join(cells)[:_DATA_LIMITS["cell_chars"]]
+                row_node = _item_node(w, f"r{r}", "QTableRow",
+                                      f"第 {r + 1} 行：" + (joined or "（空行）"))
+                # 列不多时再展开单元格（否则节点数按行×列爆炸）
+                if cols <= _DATA_LIMITS["table_inline_cols"]:
+                    kids: list[dict[str, Any]] = []
+                    for c in range(cols):
+                        it = _safe(lambda r=r, c=c: w.item(r, c))
+                        text = (_safe(lambda it=it: it.text(), "") or "").strip() if it else ""
+                        if text:
+                            kids.append(_item_node(w, f"r{r}c{c}", "QTableCell",
+                                                   f"[{c + 1}] {text}"))
+                    row_node["children"] = kids
+                    row_node["childCount"] = len(kids)
+                out.append(row_node)
+            if rows > show_rows or cols > show_cols:
+                out.append(_item_node(
+                    w, "r.more", "QTableRow",
+                    f"…共 {rows} 行 × {cols} 列，仅显示前 {show_rows} 行 × {show_cols} 列",
+                    note="truncated"))
+
+        elif isinstance(w, QHeaderView):
+            model = _safe(lambda: w.model())
+            orientation = _safe(lambda: w.orientation())
+            count = _safe(lambda: w.count(), 0) or 0
+            if model is not None and orientation is not None:
+                for i in range(min(count, _DATA_LIMITS["header"])):
+                    # role 0 == Qt.ItemDataRole.DisplayRole（省一次枚举导入）
+                    text = _safe(lambda i=i: model.headerData(i, orientation, 0), "")
+                    out.append(_item_node(w, f"h{i}", "QHeaderSection",
+                                          str(text or "") or f"（第 {i + 1} 段无标题）"))
+                if count > _DATA_LIMITS["header"]:
+                    out.append(_item_node(w, "h.more", "QHeaderSection",
+                                          f"…共 {count} 段，仅显示前 {_DATA_LIMITS['header']} 段",
+                                          note="truncated"))
+    except Exception:
+        # 单个控件取不到就返回已有的，不能让整棵树挂掉
+        return out
+    return out
+
+
 def menu_actions(w):
     """枚举 QMenu / QMenuBar 上的菜单项（QAction）。
 
@@ -910,6 +1278,28 @@ def menu_actions(w):
     return out
 
 
+# Qt 自己创建的内部件（滚动区容器、分隔条手柄、焦点框…）：没有源码位置，
+# objectName 是 Qt 自动命名的 `qt_` 前缀。它们以前会挤在树里——实测一个普通
+# 表格会多出三个 `qt_scrollarea_*` 节点，对"不懂代码"的用户是纯噪声，
+# 还会把真正的表头/滚动条埋掉。
+#
+# 判定刻意保守：必须**同时**满足"没有源码位置"和"确实是内部命名/内部类"。
+# 只看"没有源码位置"会把 Designer 生成的 ui_*.py 整片误标成内部件（那类控件的
+# 创建栈不在工程源码里），那比噪声更糟。
+_INTERNAL_SUBCLASSES = {"QSplitterHandle", "QFocusFrame", "QRubberBand", "QSizeGrip",
+                        "QScrollBar"}
+
+
+def _mark_internal(node: dict[str, Any]) -> None:
+    if node.get("internal") or node.get("srcPath"):
+        return
+    if node.get("isItem") or node.get("isAction"):
+        return
+    oname = node.get("objectName") or ""
+    if oname.startswith("qt_") or node.get("cls") in _INTERNAL_SUBCLASSES:
+        node["internal"] = True
+
+
 def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   pixmap_paths_from_icon: dict | None = None,
                   widget_pixmap_paths: dict | None = None,
@@ -945,9 +1335,12 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
         for c in child_widgets(w):
             cn = walk(c, depth + 1)
             if cn is not None:
+                _mark_internal(cn)
                 kids.append(cn)
-        # 菜单项不是控件，只能单独补：否则菜单在树里永远是空壳
+        # 菜单项（QAction）与数据项（列表行 / 表格单元格 / 下拉选项 / 页签 / 表头段）
+        # 都不是 QWidget，只能单独补：否则这些控件在树里永远是空壳。
         kids.extend(menu_actions(w))
+        kids.extend(data_items(w))
         node["children"] = kids
         node["childCount"] = len(kids)
         return node

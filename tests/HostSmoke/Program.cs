@@ -898,6 +898,33 @@ static bool RunUiTreeFilterChecks()
     UiTreeFilter.Apply(new[] { internalWin }, "", showInternal: true, showHidden: true);
     Check("内部窗口：勾选「内部」后可见", internalWin.UIVisible == Visibility.Visible);
 
+    // ---- 3b) 内部**子控件**（不是窗口）也默认收起 ----
+    // 以前判定是 `IsWindow && Internal`，于是表格里的 qt_scrollarea_hcontainer、
+    // qt_scrollarea_viewport 一直挂在树上：一个普通表格多出三个纯噪声节点。
+    var innerSub = Ui("QWidget", "qt_scrollarea_viewport", true, false, false, true);
+    var tableHost = Ui("QTableWidget", "", true, false, false, null, innerSub);
+    UiTreeFilter.Apply(new[] { tableHost }, "", showInternal: false, showHidden: true);
+    Check("内部子控件（非窗口）：默认收起",
+        innerSub.UIVisible == Visibility.Collapsed, $"inner={innerSub.UIVisible}");
+    UiTreeFilter.Apply(new[] { tableHost }, "", showInternal: true, showHidden: true);
+    Check("内部子控件：勾选「内部」后可见", innerSub.UIVisible == Visibility.Visible);
+
+    // ---- 3c) 数据项（列表行/表格单元格…）单独一类 ----
+    // 不单独给类别的话，QTableRow 会按类名兜底猜成"列表表格"、QComboBoxItem
+    // 猜成"输入表单"，树徽标与类别筛选都会指错。
+    var itemNode = new UiNode { Cls = "QTableRow", Name = "第 1 行：A1", Role = "Item", IsItem = true };
+    Check("数据项：类别是「数据项」，不按类名乱猜",
+        ElementProfile.Dominant(UiNodeFacts.Of(itemNode)) == ElementCategory.Item,
+        $"实际={(int)ElementProfile.Dominant(UiNodeFacts.Of(itemNode))}");
+    // HasText 反映"它确实有文字"这个事实（true），但 Text 特征不该给——
+    // 数据项没有可编辑的文本属性，面板给它摆文本段就是点不动的假入口。
+    var itemFacts = UiNodeFacts.Of(itemNode);
+    var itemTraits = ElementProfile.TraitsOf(itemFacts);
+    Check("数据项：不当作顶层",
+        !itemFacts.IsTopLevel, $"top={itemFacts.IsTopLevel}");
+    Check("数据项：不给「文字」特征（面板不摆改不动的文本段）",
+        !itemTraits.HasFlag(ElementTraits.Text), $"traits={itemTraits}");
+
     // ---- 4) 类别：只看图片媒体时，图片留住、文字收起、旁支收起 ----
     var pix = Ui("QLabel", "", true, hasPixmap: true);      // 只有 pixmap → 图片媒体
     var text = Ui("QLabel", "一段文字");                     // 有文字 → 文本

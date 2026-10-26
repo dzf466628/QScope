@@ -29,6 +29,13 @@ public class WebNode : INotifyPropertyChanged
     [JsonPropertyName("x")] public string Text { get; set; } = "";       // 直接文本内容（截断）
     /// <summary>文本是否被 MAX_TEXT 截断过。截断文本不能当撤销基准（会丢 80 字以后的内容）。</summary>
     [JsonPropertyName("xt")] public bool TextTruncated { get; set; }
+    /// <summary>文本写在子元素里时的只读摘要
+    /// （`&lt;button&gt;&lt;span&gt;保存&lt;/span&gt;&lt;/button&gt;` 是最常见的写法，
+    /// 直接文本节点为空，树里就成了一个没有名字的 BUTTON）。
+    /// setText 改的是直接文本节点，所以这段字**改不了**，面板必须标明来源。</summary>
+    [JsonPropertyName("tx")] public string DescendantText { get; set; } = "";
+    /// <summary>表单/媒体状态：禁用、只读、勾选、当前值、选中项、图片地址与破图。</summary>
+    [JsonPropertyName("st")] public WebStateInfo State { get; set; } = new();
     /// <summary>元素**自身**的内联声明（属性名小写 → 值），不含继承来的。
     /// 撤销靠它判断「该属性原本就写在内联里吗」：原本有 → 还原原值；
     /// 原本没有 → 移除内联，让样式回到样式表/默认。</summary>
@@ -73,7 +80,8 @@ public class WebNode : INotifyPropertyChanged
         {
             string label = !string.IsNullOrEmpty(IdAttr) ? "#" + IdAttr
                 : !string.IsNullOrEmpty(ClassAttr) ? "." + ClassAttr.Split(' ')[0]
-                : !string.IsNullOrEmpty(Text) ? Text : "";
+                : !string.IsNullOrEmpty(Text) ? Text
+                : !string.IsNullOrEmpty(DescendantText) ? DescendantText : "";
             string display = string.IsNullOrEmpty(label) ? Tag : $"{Tag}  {label}";
             if (display.Length > 70)
             {
@@ -90,10 +98,35 @@ public class WebNode : INotifyPropertyChanged
     {
         get
         {
+            if (State.Broken) return "破图";
+            if (State.Disabled) return "禁用";
             if (!Visible) return "隐藏";
             return "";
         }
     }
+}
+
+/// <summary>
+/// 网页元素的表单/媒体状态。与 PyQt 侧已有的 enabled / value / checked 对齐：
+/// 排查"按钮为什么点不动""这张图是不是破的""输入框里现在填的是什么"全靠这些，
+/// 而它们既不在 computed style 里，也不在属性白名单里。
+/// </summary>
+public class WebStateInfo
+{
+    [JsonPropertyName("dis")] public bool Disabled { get; set; }
+    [JsonPropertyName("ro")] public bool ReadOnly { get; set; }
+    /// <summary>只有 checkbox / radio 有值，其余为 null（不要凭空造一个 false）。</summary>
+    [JsonPropertyName("chk")] public bool? Checked { get; set; }
+    /// <summary>输入框当前值（密码框是掩码，不回传明文）。</summary>
+    [JsonPropertyName("val")] public string Value { get; set; } = "";
+    /// <summary>select 当前选中项的文本。</summary>
+    [JsonPropertyName("sel")] public string Selected { get; set; } = "";
+    /// <summary>img / video / audio / source 的资源地址。</summary>
+    [JsonPropertyName("src")] public string Src { get; set; } = "";
+    /// <summary>img 有 src 却解码不出尺寸 —— 就是页面上的破图。</summary>
+    [JsonPropertyName("broken")] public bool Broken { get; set; }
+    /// <summary>details 的展开状态。</summary>
+    [JsonPropertyName("open")] public bool? Open { get; set; }
 }
 
 public class WebStyleInfo

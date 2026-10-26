@@ -88,4 +88,7 @@ checks["回写后改动记录也清空"] = len(rt._user_changes) == 0
 
 for k, v in checks.items():
     print(f"  {k}: {'OK' if v else 'FAIL'}")
-print("UNDO_TEST", "PASS" if all(checks.values()) else "FAIL")
+_ok = all(checks.values())
+print("UNDO_TEST", "PASS" if _ok else "FAIL")
+# 必须给退出码：run_all.py 只看 returncode，只打印 FAIL 等于"红了也算过"
+raise SystemExit(0 if _ok else 1)

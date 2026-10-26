@@ -22,6 +22,9 @@ public enum ElementCategory
     Container,
     Root,
     Progress,
+    /// <summary>数据项：列表行 / 表格单元格 / 下拉选项 / 页签文字 / 表头段。
+    /// 不是控件，但要在树上和筛选里能单独认出来（探针 role=Item）。</summary>
+    Item,
 }
 
 /// <summary>
@@ -202,6 +205,11 @@ public static class ElementProfile
         ["Menu"] = ElementCategory.Container,
         ["Window"] = ElementCategory.Root, ["Dialog"] = ElementCategory.Root,
         ["Progress"] = ElementCategory.Progress,
+        // 数据项（不是控件）：单独一类，树徽标与类别筛选要能把它和控件区分开
+        ["Item"] = ElementCategory.Item,
+        // 菜单项（QAction）：命令语义，不是容器。没有这一项时 QtClassFallback 会把
+        // "QAction" 猜成「容器布局」——菜单项挨个标成容器显然不对。
+        ["Action"] = ElementCategory.Button,
     };
 
     /// <summary>role 未知时按类名兜底（探针的 role 表没收录的自定义子类）。</summary>
@@ -343,6 +351,7 @@ public static class ElementProfile
         ElementCategory.Container => "容器布局",
         ElementCategory.Root => "窗口根",
         ElementCategory.Progress => "进度指示",
+        ElementCategory.Item => "数据项",
         _ => "未知",
     };
 

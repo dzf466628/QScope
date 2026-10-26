@@ -45,7 +45,10 @@ internal static class WebTreeFilter
             || n.Tag.Contains(kw, StringComparison.OrdinalIgnoreCase)
             || n.IdAttr.Contains(kw, StringComparison.OrdinalIgnoreCase)
             || n.ClassAttr.Contains(kw, StringComparison.OrdinalIgnoreCase)
-            || n.Text.Contains(kw, StringComparison.OrdinalIgnoreCase);
+            || n.Text.Contains(kw, StringComparison.OrdinalIgnoreCase)
+            // 文字在子元素里的按钮/链接（<button><span>保存</span></button>）：
+            // 搜"保存"也要能命中，否则"树上有字却搜不到"比不显示更让人困惑
+            || n.DescendantText.Contains(kw, StringComparison.OrdinalIgnoreCase);
 
         // 隐藏元素默认不显示；但它的子孙若可见，父节点仍要留着当路径。
         // 类别过滤：只留命中类别的节点自身；它的祖先仍保留作路径（kidVisible）

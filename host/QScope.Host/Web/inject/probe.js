@@ -110,6 +110,61 @@
     return false;
   }
 
+  // 文字写在子元素里（`<button><span>保存</span></button>` 是最常见的写法）：
+  // 直接文本节点是空的，树里就只剩一个没名字的 BUTTON。
+  // 这里只做**只读**摘要 —— setText 改的是直接文本节点，所以这段字改不了，
+  // 面板必须标明"来自子元素"，不能让用户以为改得动。
+  // 只对交互/表单类标签兜底：容器（div/section）也取 textContent 的话，
+  // 树会变成一整片重复的正文，反而更难找东西。
+  var TEXT_FALLBACK_TAGS = { BUTTON: 1, A: 1, LABEL: 1, SUMMARY: 1, OPTION: 1,
+                             LEGEND: 1, FIGCAPTION: 1 };
+
+  function descendantText(el) {
+    if (!TEXT_FALLBACK_TAGS[el.tagName]) return "";
+    var t = (el.textContent || "").replace(/\s+/g, " ").trim();
+    return t.slice(0, MAX_TEXT);
+  }
+
+  // 表单/媒体状态。这些既不在样式里、也不在属性白名单里，但排查
+  // 「按钮为什么点不动 / 这张图是不是破的 / 输入框里现在是什么」全靠它们。
+  // 与 PyQt 侧已有 enabled/value/checked 对齐 —— 两边不该一个有一个没有。
+  function stateOf(el) {
+    var out = {};
+    var tag = el.tagName;
+    if (el.disabled === true || el.getAttribute("aria-disabled") === "true") out.dis = true;
+    if (el.readOnly === true) out.ro = true;
+
+    if (tag === "INPUT") {
+      var type = (el.getAttribute("type") || "text").toLowerCase();
+      if (type === "checkbox" || type === "radio") out.chk = el.checked === true;
+      if (type === "password") {
+        // 密码框不回传明文（与 PyQt 探针同一口径：树界面与 %TEMP% JSON 都可能被旁观）
+        if (el.value) out.val = "••••";
+      } else if (type !== "file") {
+        var v = el.value;
+        if (typeof v === "string" && v) out.val = v.slice(0, MAX_TEXT);
+      }
+    } else if (tag === "TEXTAREA") {
+      if (el.value) out.val = String(el.value).slice(0, MAX_TEXT);
+    } else if (tag === "SELECT") {
+      var opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+      if (opt) out.sel = String(opt.text || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+    }
+
+    if (tag === "IMG") {
+      var src = el.getAttribute("src") || "";
+      if (src) out.src = src.length > 120 ? src.slice(0, 120) + "…" : src;
+      // 破图判定：有 src、已加载完、却没有解码出宽度
+      if (src && el.complete && el.naturalWidth === 0) out.broken = true;
+    } else if (tag === "VIDEO" || tag === "AUDIO" || tag === "SOURCE") {
+      var s2 = el.getAttribute("src");
+      if (s2) out.src = s2.length > 120 ? s2.slice(0, 120) + "…" : s2;
+    }
+
+    if (tag === "DETAILS") out.open = el.open === true;
+    return out;
+  }
+
   // 元素**自身**的内联声明（不含继承来的）。撤销要靠它判断
   // 「这个属性原本就写在内联里吗」：原本有 → 还原成原值；原本没有 → 直接移除，
   // 让样式回到样式表/默认（否则会把继承值钉成内联，越撤越脏）。
@@ -163,8 +218,12 @@
       a: identityPath(el),
       x: ownText(el),
       xt: ownTextTruncated(el),
+      // 文本在子元素里时的只读摘要（树标题用；面板会标明"来自子元素，不能直接改"）
+      tx: ownText(el) ? "" : descendantText(el),
       il: inlineDecls(el),
       at: attrsOf(el),
+      // 表单/媒体状态（禁用、只读、勾选、当前值、选中项、图片地址与破图、details 展开）
+      st: stateOf(el),
       r: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)],
       v: visible,
       s: {

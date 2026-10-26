@@ -570,7 +570,9 @@ public static class Program
         if (rootEl.ValueKind == JsonValueKind.Object && rootEl.TryGetProperty("tree", out var treeEl))
         {
             hasTree = treeEl.ValueKind == JsonValueKind.Object;
-            tree = treeEl;
+            // 必须 Clone：JsonElement 只是 JsonDocument 的视图，using 结束后文档被释放，
+            // 后面再遍历 tree 会 ObjectDisposedException（实测踩过）。
+            tree = treeEl.Clone();
         }
         title = rootEl.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
         count = rootEl.TryGetProperty("count", out var c) ? c.GetInt32() : 0;
@@ -602,6 +604,102 @@ public static class Program
 
     Check("页面标题读取", title.Contains("QScope", StringComparison.OrdinalIgnoreCase), $"title={title}");
     Check("元素数量合理", count is > 5 and < 5000, $"count={count}");
+
+    // ---- 状态位：disabled / readonly / checked / value / selected / src / 破图 / 嵌套文字 ----
+    //
+    // 这批字段在 computed style 里看不到，也不在属性白名单里，但排查
+    // 「按钮为什么点不动 / 这张图是不是破的 / 输入框里现在是什么」全靠它们。
+    // PyQt 侧一直有 enabled / value / checked，网页侧以前一条都没有 —— 两边不对称，
+    // 同一个问题在两种工程上能查到的信息完全不同。
+    {
+        var byId = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        void WalkNode(JsonElement el)
+        {
+            if (el.ValueKind != JsonValueKind.Object) return;
+            if (el.TryGetProperty("id", out var idEl))
+            {
+                string idAttr = idEl.GetString() ?? "";
+                if (!string.IsNullOrEmpty(idAttr)) byId[idAttr] = el;
+            }
+            if (el.TryGetProperty("k", out var kids) && kids.ValueKind == JsonValueKind.Array)
+                foreach (var kid in kids.EnumerateArray()) WalkNode(kid);
+        }
+        WalkNode(tree);
+
+        static bool StateBool(JsonElement node, string key, bool? expect)
+        {
+            if (!node.TryGetProperty("st", out var st) || st.ValueKind != JsonValueKind.Object) return false;
+            if (!st.TryGetProperty(key, out var v)) return expect == null;
+            if (v.ValueKind == JsonValueKind.True) return expect == true;
+            if (v.ValueKind == JsonValueKind.False) return expect == false;
+            return false;
+        }
+        static string StateStr(JsonElement node, string key)
+        {
+            if (!node.TryGetProperty("st", out var st) || st.ValueKind != JsonValueKind.Object) return "";
+            return st.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "" : "";
+        }
+
+        Check("状态位：demo 页带 id 的元素都进了树（后续断言的取样范围）",
+            byId.ContainsKey("remember") && byId.ContainsKey("name-field")
+            && byId.ContainsKey("city") && byId.ContainsKey("disabled-btn"),
+            $"命中 {byId.Count} 个带 id 的元素");
+
+        if (byId.TryGetValue("remember", out var chk))
+            Check("状态位：checkbox 上报勾选=true（不是凭空造出来的）",
+                StateBool(chk, "chk", true), $"chk={StateStr(chk, "chk")}");
+        else Check("状态位：checkbox 上报勾选=true（不是凭空造出来的）", false, "节点缺失");
+
+        if (byId.TryGetValue("name-field", out var nameField))
+            Check("状态位：输入框上报当前值", StateStr(nameField, "val") == "张三",
+                $"val={StateStr(nameField, "val")}");
+        else Check("状态位：输入框上报当前值", false, "节点缺失");
+
+        if (byId.TryGetValue("pwd-field", out var pwd))
+            Check("状态位：密码框不回传明文（只给掩码）",
+                StateStr(pwd, "val") == "••••", $"val={StateStr(pwd, "val")}");
+        else Check("状态位：密码框不回传明文（只给掩码）", false, "节点缺失");
+
+        if (byId.TryGetValue("readonly-field", out var ro))
+            Check("状态位：只读输入框上报 readonly", StateBool(ro, "ro", true), "ro 未上报");
+        else Check("状态位：只读输入框上报 readonly", false, "节点缺失");
+
+        if (byId.TryGetValue("city", out var sel))
+            Check("状态位：select 上报当前选中项文本", StateStr(sel, "sel") == "上海",
+                $"sel={StateStr(sel, "sel")}");
+        else Check("状态位：select 上报当前选中项文本", false, "节点缺失");
+
+        if (byId.TryGetValue("disabled-btn", out var dis))
+            Check("状态位：禁用按钮上报 disabled（这是它点不动的原因）",
+                StateBool(dis, "dis", true), "dis 未上报");
+        else Check("状态位：禁用按钮上报 disabled（这是它点不动的原因）", false, "节点缺失");
+
+        if (byId.TryGetValue("broken-img", out var broken))
+        {
+            Check("状态位：图片上报资源地址",
+                StateStr(broken, "src").Contains("missing-screenshot.png", StringComparison.Ordinal),
+                $"src={StateStr(broken, "src")}");
+            Check("状态位：加载失败的图片被认成破图",
+                StateBool(broken, "broken", true), "broken 未上报");
+        }
+        else
+        {
+            Check("状态位：图片上报资源地址", false, "节点缺失");
+            Check("状态位：加载失败的图片被认成破图", false, "节点缺失");
+        }
+
+        if (byId.TryGetValue("icon-btn", out var iconBtn))
+        {
+            // <button><span>图标按钮</span></button>：直接文本节点为空，
+            // 必须回退到子元素文字，否则树上就是一个没名字的 BUTTON
+            string ownText = iconBtn.TryGetProperty("x", out var xEl) ? xEl.GetString() ?? "" : "";
+            string fallback = iconBtn.TryGetProperty("tx", out var txEl) ? txEl.GetString() ?? "" : "";
+            Check("嵌套文字：button 无直接文本时回退取子元素文字",
+                ownText.Length == 0 && fallback == "图标按钮", $"x=<{ownText}> tx=<{fallback}>");
+        }
+        else Check("嵌套文字：button 无直接文本时回退取子元素文字", false, "节点缺失");
+    }
 
     // 2) 找 h1（demo: body > header > h1）
     string h1Path = "body > header > h1";

@@ -86,9 +86,25 @@ public static class WebTreeMerge
         return a.Tag != b.Tag || a.IdAttr != b.IdAttr || a.ClassAttr != b.ClassAttr
             || !a.IdentityPath.SequenceEqual(b.IdentityPath)
             || a.Text != b.Text || a.Visible != b.Visible
+            || a.DescendantText != b.DescendantText
+            || !StateEquals(a.State, b.State)
             || !a.Rect.SequenceEqual(b.Rect)
             || !StyleEquals(a.Style, b.Style)
             || a.Children.Count != b.Children.Count;
+    }
+
+    /// <summary>
+    /// 表单/媒体状态是否变化。这一条不能省：用户点了复选框、禁用了按钮、
+    /// 换掉了图片，重抓时全靠它触发节点刷新——漏了的话树上的「选中 / 禁用 / 破图」
+    /// 标记会一直僵在旧值上，比不显示更容易误导。
+    /// </summary>
+    private static bool StateEquals(WebStateInfo x, WebStateInfo y)
+    {
+        if (ReferenceEquals(x, y)) return true;
+        if (x is null || y is null) return false;
+        return x.Disabled == y.Disabled && x.ReadOnly == y.ReadOnly
+            && x.Checked == y.Checked && x.Value == y.Value && x.Selected == y.Selected
+            && x.Src == y.Src && x.Broken == y.Broken && x.Open == y.Open;
     }
 
     private static bool StyleEquals(WebStyleInfo x, WebStyleInfo y)
@@ -117,6 +133,8 @@ public static class WebTreeMerge
         dst.ClassAttr = src.ClassAttr;
         dst.IdentityPath = src.IdentityPath;
         dst.Text = src.Text;
+        dst.DescendantText = src.DescendantText;
+        dst.State = src.State;
         dst.Rect = src.Rect;
         dst.Visible = src.Visible;
         dst.Style = src.Style;
