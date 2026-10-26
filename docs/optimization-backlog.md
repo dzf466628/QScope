@@ -39,6 +39,7 @@
 | OPT-022 | 全面检查 + 界面离屏检查落地为 tests/UiSmoke | 工程卫生 | 高 | **已完成（2026-10-26）** |
 | OPT-023 | 菜单栏 + 关于/MCP/快捷键窗口（MCP 仅界面） | 宿主 UI | 高 | **已完成（2026-10-26）** |
 | OPT-024 | 第二轮全面检查 + 数字框宽度修正 | 工程卫生 | 高 | **已完成（2026-10-26）** |
+| OPT-025 | MCP 只读服务端（stdio 文件协议） | 宿主 UI | 高 | **已完成（2026-10-26）** |
 
 ---
 
@@ -1094,3 +1095,26 @@ Web Components 的 shadow root 内部、同源 iframe 的子文档。现代组�
 1. 空值输入框无占位提示——要做需给 TextBox 自定义模板，单独立项。
 2. 8 个 `Collapsed` 死按钮清理——需动 `SyncModeButtons` 状态同步，风险大于收益。
 3. QScope 版本号 1.0.0 → 1.1.0（发布时一并做）；26+ 文件未提交。
+
+---
+
+## OPT-025 MCP 只读服务端落地（OPT-023 的延续）
+
+**状态：已完成（2026-10-26）**
+
+**架构（文件协议，同家族 B/C 口径）**：主壳每次抓树后把快照序列化写到
+`%TEMP%\qscope-mcp\tree.json`（临时文件 + rename；`ReferenceHandler.IgnoreCycles`
+防止 LinkNode 建立的 Parent 回指），MCP 服务端只读文件——**不开端口、不加管道**。
+
+- 服务端：`agent/mcp_server.py`（约 160 行，纯 Python 标准库），MCP stdio 逐行 JSON-RPC，
+  实现 initialize / tools/list / tools/call；随 `agent/` 目录一起分发（publish 自动带上）。
+- 工具（只读闭环）：`get_tree`（可按 cls / 文字过滤）、`get_node`（按 id / objectName）、
+  `get_meta`（快照元信息）。
+- 总开关：`settings.McpEnabled`，关掉后主壳不导出，客户端读不到新数据。
+- 受控边界：`set_property` / `save_patch` 是写回类，需要主壳反向通道（轮询 cmd 文件），
+  待定——本轮不做半成品。
+
+**验证**：手测 initialize / tools/list / get_meta / get_tree(cls 过滤) / get_node(objectName)
+全部正确返回；`UiSmoke` 75 项全过（MCP 窗口文案与配置模板断言已同步为真实能力）。
+
+**遗留**：写回类工具（反向通道设计）；快照只含 PyQt 模式（网页模式的 WebNode 树未导出）。
