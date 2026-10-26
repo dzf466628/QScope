@@ -25,7 +25,7 @@ public static class McpDialog
         ("get_node ✅", "读某个控件的全部属性与源码位置"),
         ("find_nodes ✅", "按类名 / 文字 / objectName 搜索节点"),
         ("get_meta ✅", "快照元信息：exportedAt、窗口数、节点数"),
-        ("screenshot ✅", "对指定控件截屏，直接返回 PNG 图片"),
+        ("screenshot ✅", "对指定控件截屏，直接返回 PNG 图片（100% 缩放最准；高 DPI 下可能偏移）"),
         ("set_property ✅", "改一个属性（仅 PyQt 模式，实时生效并记入改动历史）"),
         ("save_patch ✅", "触发保存流程回写源码（如弹确认窗请点确认）"),
         ("undo ✅", "撤销上一条改动"),

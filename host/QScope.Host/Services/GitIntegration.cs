@@ -53,6 +53,15 @@ internal static class GitIntegration
     /// <summary>找 git：PATH → 常见安装目录。找不到返回 false。</summary>
     public static (bool, string) FindGitExe()
     {
+        // ① 用户指定优先（settings.json 的 GitExe，完整路径）；写错了会静默回落到 PATH——
+        //    指定错不该让保存/git 功能直接失效
+        try
+        {
+            var configured = Services.AppSettings.Load().GitExe;
+            if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
+                return (true, configured);
+        }
+        catch { /* settings 读不到就走默认探测 */ }
         foreach (var name in new[] { "git.exe", "git" })
         {
             try
