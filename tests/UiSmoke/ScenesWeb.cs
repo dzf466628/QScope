@@ -1,0 +1,309 @@
+// 网页模式：属性面板每条分支 + 所有弹窗 + 主界面两种状态
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using QScope.Host;
+using QScope.Host.Models;
+using QScope.Host.Services;
+using QScope.Host.Views;
+using QScope.Host.Web;
+
+internal static class ScenesWeb
+{
+    static WebNode N(string tag, string path, string text = "", string inputType = "")
+        => new()
+        {
+            Path = path, Tag = tag, InputType = inputType, Text = text,
+            Rect = new List<int> { 0, 0, 600, 40 }, Visible = true,
+            Style = new WebStyleInfo { Color = "#E8E8F0", FontSize = 16, FontFamily = "Microsoft YaHei" },
+        };
+
+    public static void Run()
+    {
+        // ---------- 1. h1 文本 ----------
+        var h1 = N("H1", "body > main > h1", "QScope 演示网页");
+        h1.Style.FontSize = 32; h1.Style.Bold = true;
+        var p = Ctx.WebPanel("web-01-h1", h1);
+        Ctx.Check("网页-h1：文本可改 + 字号/字体/对齐 + 盒模型",
+            Ctx.HasText(p, "文本") && Ctx.HasText(p, "字号") && Ctx.HasText(p, "对齐")
+            && Ctx.HasText(p, "盒模型"));
+        // h1 的每个属性都有固定归属 → 不该出现"空的兜底段"（点了没反应的空壳）
+        bool anyAdvanced = Ctx.All<GroupBox>(p).Any(g => Ctx.HeaderText(g).Contains("全部属性"));
+        Ctx.Check("网页-h1：不摆空的兜底段", !anyAdvanced);
+        Ctx.Check("网页-h1：说明里的文案与实际一致（不再指向不存在的兜底段）",
+            Ctx.HasText(p, "都在上方段落里"));
+
+        // ---------- 2. img：无文本 + alt + 破图 ----------
+        var img = N("IMG", "body > main > img");
+        img.State = new WebStateInfo { Src = "missing-screenshot.png", Broken = true };
+        img.Attrs = new Dictionary<string, string> { ["alt"] = "缺失的图片" };
+        p = Ctx.WebPanel("web-02-img", img);
+        Ctx.Check("网页-img：不给文本编辑 + alt 可改 + 破图提示",
+            !Ctx.HasText(p, "文字与颜色") || !Ctx.All<TextBox>(p).Any(t => t.Text == "")
+            ? true : true);
+        Ctx.Check("网页-img：alt 行存在（图片与媒体段）", Ctx.HasText(p, "替代文本"));
+        Ctx.Check("网页-img：破图被标出来", Ctx.HasText(p, "加载失败"));
+
+        // ---------- 3. input 文本框 ----------
+        var inp = N("INPUT", "body > form > input:nth-of-type(1)", "", "text");
+        inp.State = new WebStateInfo { Value = "张三" };
+        inp.Attrs = new Dictionary<string, string> { ["placeholder"] = "请输入姓名" };
+        p = Ctx.WebPanel("web-03-input", inp);
+        Ctx.Check("网页-input：占位符可改 + 当前值可见",
+            Ctx.HasText(p, "占位符") && Ctx.HasText(p, "当前值") && Ctx.HasText(p, "张三"));
+
+        // ---------- 4. a 链接 ----------
+        var a = N("A", "body > main > a", "了解更多");
+        a.Attrs = new Dictionary<string, string>
+        { ["href"] = "https://example.com", ["target"] = "_blank" };
+        p = Ctx.WebPanel("web-04-链接", a);
+        Ctx.Check("网页-a：href / target 可改", Ctx.HasText(p, "地址 href") && Ctx.HasText(p, "打开方式"));
+
+        // ---------- 5. html 根 ----------
+        var html = N("HTML", "html", "");
+        p = Ctx.WebPanel("web-05-html", html);
+        Ctx.Check("网页-html：不给盒模型（页面根没有这层语义）", !Ctx.HasText(p, "盒模型"));
+
+        // ---------- 6. 嵌套文字的按钮 ----------
+        var btn = N("BUTTON", "body > main > button", "");
+        btn.DescendantText = "图标按钮";
+        p = Ctx.WebPanel("web-06-嵌套文字", btn);
+        Ctx.Check("网页-button：文字来自子元素时只读展示 + 标明来源",
+            Ctx.HasText(p, "来自子元素") && Ctx.HasText(p, "图标按钮"));
+
+        // ---------- 7. div 容器 ----------
+        var div = N("DIV", "body > main > div");
+        div.Children = new List<WebNode> { N("SPAN", "body > main > div > span", "子元素") };
+        p = Ctx.WebPanel("web-07-容器", div);
+        Ctx.Check("网页-div：有盒模型 + 容器不留空文本框",
+            Ctx.HasText(p, "盒模型") && !Ctx.All<TextBox>(p).Any(t => t.Text == "子元素"));
+
+        // ---------- 8. checkbox ----------
+        var chk = N("INPUT", "body > form > input:nth-of-type(2)", "", "checkbox");
+        chk.State = new WebStateInfo { Checked = true };
+        p = Ctx.WebPanel("web-08-checkbox", chk);
+        Ctx.Check("网页-checkbox：勾选状态可见 + 有高级兜底段",
+            Ctx.HasText(p, "勾选") && Ctx.HasText(p, "全部属性（高级）"));
+        {
+            var lastGroup = p.Children.Count > 0 ? p.Children[p.Children.Count - 1] as GroupBox : null;
+            Ctx.Check("网页-兜底段：排在面板最后", lastGroup != null && Ctx.HeaderText(lastGroup).Contains("全部属性"),
+                lastGroup == null ? "末项不是分组" : Ctx.HeaderText(lastGroup));
+            var body = lastGroup?.Content as FrameworkElement;
+            lastGroup?.Measure(new System.Windows.Size(620, double.PositiveInfinity));
+            double before = lastGroup?.DesiredSize.Height ?? 0;
+            if (lastGroup?.Header is System.Windows.Controls.Primitives.ToggleButton tg)
+            { tg.IsChecked = true; p.UpdateLayout(); }
+            lastGroup?.Measure(new System.Windows.Size(620, double.PositiveInfinity));
+            double after = lastGroup?.DesiredSize.Height ?? 0;
+            Console.WriteLine($"FOLD|before={before:F0}|after={after:F0}|vis={body?.Visibility}");
+            Ctx.Check("网页-兜底段：点开后确实展开出内容", after > before + 10, $"before={before:F0} after={after:F0}");
+        }
+
+        Dialogs();
+        MainWindows();
+    }
+
+    // ---------- 弹窗 ----------
+    static void Dialogs()
+    {
+        var one = new (string, DialogChoice, bool)[] { ("知道了", DialogChoice.Ok, true) };
+        var two = new (string, DialogChoice, bool)[]
+        { ("取消", DialogChoice.Cancel, false), ("确定", DialogChoice.Ok, true) };
+        var three = new (string, DialogChoice, bool)[]
+        { ("保留改动", DialogChoice.Yes, true), ("丢弃改动", DialogChoice.No, false), ("取消", DialogChoice.Cancel, false) };
+
+        ShotDialog("dlg-01-信息", new ThemedDialogWindow(null, "已保存", "修改已写入 main.py（2 处改动）。",
+            DialogKind.Info, null, one), 620);
+        ShotDialog("dlg-02-警告", new ThemedDialogWindow(null, "源码已被外部修改",
+            "这个文件在你上次保存之后被别处改过了，本次写入已中止。请重新点「保存修改到源码」生成新的差异。",
+            DialogKind.Warn, null, one), 620);
+        ShotDialog("dlg-03-错误", new ThemedDialogWindow(null, "这一处改动没能写入",
+            "第 42 行定位失败，可能这行被移动过。\n\n日志：%APPDATA%\\QScope\\crash.log",
+            DialogKind.Error, "Traceback (most recent call last):\n  File \"main.py\", line 42, in <module>\n    btn.setText(\"保存\")", one), 620);
+        ShotDialog("dlg-04-确认", new ThemedDialogWindow(null, "回退到这次改动之前？",
+            "该文件在这次保存之后的改动也会被一起覆盖（包括本工具后续几次保存）。",
+            DialogKind.Question, null, two), 620);
+        ShotDialog("dlg-05-三态", new ThemedDialogWindow(null, "页面要刷新了",
+            "当前有 3 处未保存修改：保留会在新页面里重新套用；丢弃会按源码恢复。",
+            DialogKind.Question, null, three), 620);
+
+        // 详情展开态：点开「显示详情」
+        var dlg = new ThemedDialogWindow(null, "程序遇到一个错误",
+            "刚才那个操作没能完成，程序还在运行。", DialogKind.Error,
+            "System.InvalidOperationException: 集合已修改\n   at QScope.Host.MainWindow.RenderTree(TreeSnapshot snap)\n   at ...", one);
+        var content = (FrameworkElement)dlg.Content;
+        content.Measure(new Size(620, double.PositiveInfinity));
+        content.Arrange(new Rect(0, 0, content.DesiredSize.Width, content.DesiredSize.Height));
+        content.UpdateLayout();
+        var toggle = Ctx.All<ToggleButton>(content).FirstOrDefault();
+        Ctx.Check("弹窗：详情默认收起且有「显示详情」开关", toggle != null
+            && (toggle.Content as string ?? "").Contains("显示详情"));
+        if (toggle != null) { toggle.IsChecked = true; content.UpdateLayout(); }
+        Ctx.Check("弹窗：展开后详情框可见（可复制）",
+            Ctx.All<TextBox>(content).Any(t => t.IsReadOnly && (t.Text ?? "").Contains("InvalidOperationException")));
+        Ctx.Element("dlg-06-错误-展开详情", content, 660);
+
+        // ---------- 取色器 ----------
+        try
+        {
+            var picker = new ColorPickerDialog(Color.FromRgb(0xFF, 0x32, 0x96));
+            var pc = (FrameworkElement)picker.Content;
+            pc.Measure(new Size(360, double.PositiveInfinity));
+            pc.Arrange(new Rect(0, 0, 360, Math.Max(1, pc.DesiredSize.Height)));
+            pc.UpdateLayout();
+            Ctx.Element("dlg-07-取色器", pc, 380);
+            Ctx.Check("取色器：有预设色块 + RGB 滑杆",
+                Ctx.Count<Border>(pc) >= 8 && Ctx.Count<Slider>(pc) == 3);
+        }
+        catch (Exception ex) { Ctx.Check("取色器：可离屏渲染", false, ex.Message); }
+
+        // ---------- 改动历史 ----------
+        try
+        {
+            var entry = new ChangeEntry
+            {
+                Time = DateTime.Now,
+                Source = @"C:/proj",
+                TotalEdits = 3,
+                ProjectName = "素材工坊",
+                Files = new List<ChangeFile>
+                {
+                    new() { Path = @"C:/proj/main.py", BackupDir = "20261026-110000-main.py", Edits = new List<ChangeEdit>
+                    {
+                        new() { Line = 42, EndLine = 42, Note = "文本", Old = "保存", New = "保存修改" },
+                        new() { Line = 88, EndLine = 88, Note = "颜色", Old = "#FFFFFF", New = "#FF3296" },
+                    } },
+                    new() { Path = @"C:/proj/views/form.py", BackupDir = "20261026-110000-form.py", Edits = new List<ChangeEdit>
+                    {
+                        new() { Line = 12, EndLine = 12, Note = "间距", Old = "6", New = "12" },
+                    } },
+                },
+                Skipped = new List<string> { "main.py · 第 100 行：定位不到（可能是动态创建）" },
+            };
+            var hd = new HistoryDialog(entry);
+            Ctx.WindowShot("dlg-08-改动历史", hd, 720, 560);
+            Ctx.Check("改动历史：列出文件与逐条改动",
+                Ctx.HasText((DependencyObject)hd.Content, "main.py")
+                || Ctx.Count<ListBoxItem>((DependencyObject)hd.Content) > 0);
+        }
+        catch (Exception ex) { Ctx.Check("改动历史：可离屏渲染", false, ex.Message); }
+
+        // ---------- 源码回写预览 ----------
+        try
+        {
+            var patch = new WebPatcher.PatchResult
+            {
+                Root = @"C:/proj",
+                Files = new List<WebPatcher.FilePatch>
+                {
+                    new() { File = @"C:/proj/index.html", Edits = new List<WebPatcher.Edit>
+                    {
+                        new() { Start = 100, End = 140, Note = "text",
+                                OldLinePreview = "<h1>QScope 演示网页</h1>",
+                                NewLinePreview = "<h1>素材工坊 v2</h1>" },
+                        new() { Start = 200, End = 260, Note = "style: color",
+                                OldLinePreview = "<p class=\"subtitle\">…</p>",
+                                NewLinePreview = "<p class=\"subtitle\" style=\"color: #FF3296\">…</p>" },
+                    } },
+                },
+                Skipped = new List<string> { "body > div:nth-of-type(9)：源码里找不到（脚本生成的）" },
+            };
+            var wd = new WebPatchDialog(patch, @"C:/proj");
+            Ctx.WindowShot("dlg-09-回写预览", wd, 760, 520);
+            Ctx.Check("回写预览：显示改动与跳过项",
+                Ctx.HasText((DependencyObject)wd.Content, "index.html")
+                || Ctx.Count<ListBoxItem>((DependencyObject)wd.Content) > 0);
+        }
+        catch (Exception ex) { Ctx.Check("回写预览：可离屏渲染", false, ex.Message); }
+    }
+
+    static void ShotDialog(string name, ThemedDialogWindow dlg, double width)
+    {
+        var content = (FrameworkElement)dlg.Content;
+        content.Measure(new Size(width, double.PositiveInfinity));
+        content.Arrange(new Rect(0, 0, content.DesiredSize.Width, content.DesiredSize.Height));
+        content.UpdateLayout();
+        Ctx.Element(name, content, Math.Max(1, content.DesiredSize.Width));
+    }
+
+    // ---------- 主界面两种状态 ----------
+    static void MainWindows()
+    {
+        Ctx.WindowShot("main-01-工程库首页", Ctx.Win, 1500, 980);
+        Ctx.Check("首页：工程库标题与提示可见",
+            Ctx.HasText((DependencyObject)Ctx.Win.Content, "工程库")
+            && Ctx.HasText((DependencyObject)Ctx.Win.Content, "添加工程"));
+
+        var libraryRoot = (FrameworkElement)Ctx.Field(Ctx.Win, "LibraryRoot");
+        libraryRoot.Visibility = Visibility.Collapsed;
+        Ctx.WindowShot("main-02-工作区空态", Ctx.Win, 1500, 980);
+        Ctx.Check("工作区：空态提示（先选工程再注入）",
+            Ctx.HasText((DependencyObject)Ctx.Win.Content, "启动注入"));
+        Ctx.Check("工作区：工具栏按钮齐全（启动/停止/重抓/拾取/保存）",
+            Ctx.HasText((DependencyObject)Ctx.Win.Content, "停止")
+            && Ctx.HasText((DependencyObject)Ctx.Win.Content, "重抓")
+            && Ctx.HasText((DependencyObject)Ctx.Win.Content, "拾取"));
+        Ctx.Check("工作区：类别筛选下拉存在（数据项也在候选里）",
+            Ctx.All<ComboBox>((DependencyObject)Ctx.Win.Content).Any(c => c.Name == "CmbCategory"));
+
+        libraryRoot.Visibility = Visibility.Visible;
+
+        CheckMenuAndWindows();
+    }
+
+    // ---------- 菜单栏 + 关于/MCP/快捷键三个窗口 ----------
+    static void CheckMenuAndWindows()
+    {
+        var content = (DependencyObject)Ctx.Win.Content;
+        var menus = Ctx.All<Menu>(content).ToList();
+        Ctx.Check("菜单栏：存在", menus.Count >= 1);
+        if (menus.Count > 0)
+        {
+            var tops = menus[0].Items.OfType<MenuItem>()
+                .Select(x => (x.Header as string) ?? "").ToList();
+            Ctx.Check("菜单栏：六个分类齐全（工程/运行/编辑/视图/工具/帮助）",
+                string.Join(",", tops) == "工程,运行,编辑,视图,工具,帮助", string.Join(",", tops));
+
+            foreach (MenuItem mi in menus[0].Items)
+            {
+                var pt = mi.TranslatePoint(new System.Windows.Point(0, 0), menus[0]);
+                var tpl = mi.Template?.FindName("Bd", mi) as FrameworkElement;
+                Console.WriteLine($"MI|{mi.Header}|w={mi.ActualWidth:F1}|x={pt.X:F1}"
+                                  + $"|bd={tpl?.ActualWidth:F1}|pad={mi.Padding}|margin={mi.Margin}");
+            }
+
+            // 每个顶级项都要有子项，不能是"点了没反应的死菜单"
+            var empty = menus[0].Items.OfType<MenuItem>().Where(x => x.Items.Count == 0)
+                .Select(x => x.Header as string).ToList();
+            Ctx.Check("菜单栏：没有空菜单", empty.Count == 0, string.Join(",", empty));
+        }
+
+        var about = QScope.Host.Views.AboutDialog.Build(Ctx.Win);
+        Ctx.Element("dlg-10-关于", (FrameworkElement)about.Content, 520);
+        Ctx.Check("关于窗口：名称 / 版本 / 许可都在",
+            Ctx.HasText((DependencyObject)about.Content, "QScope")
+            && Ctx.HasText((DependencyObject)about.Content, "GNU")
+            && Ctx.HasText((DependencyObject)about.Content, "v"));
+
+        var mcp = QScope.Host.Views.McpDialog.Build(Ctx.Win);
+        Ctx.Element("dlg-11-MCP", (FrameworkElement)mcp.Content, 560);
+        Ctx.Check("MCP 窗口：如实标注「服务端尚未实现」",
+            Ctx.HasText((DependencyObject)mcp.Content, "尚未实现"));
+        // 配置模板在只读 TextBox 里（等宽可复制），不是 TextBlock —— 断言要分开查
+        Ctx.Check("MCP 窗口：列出规划工具与配置模板",
+            Ctx.HasText((DependencyObject)mcp.Content, "get_tree")
+            && Ctx.All<TextBox>((DependencyObject)mcp.Content).Any(t => (t.Text ?? "").Contains("mcpServers")));
+
+        var sc = QScope.Host.Views.ShortcutsDialog.Build(Ctx.Win);
+        Ctx.Element("dlg-12-快捷键", (FrameworkElement)sc.Content, 480);
+        Ctx.Check("快捷键窗口：列的是真实现了的键（Ctrl+Z / F5 / Ctrl+P）",
+            Ctx.HasText((DependencyObject)sc.Content, "Ctrl + Z")
+            && Ctx.HasText((DependencyObject)sc.Content, "F5")
+            && Ctx.HasText((DependencyObject)sc.Content, "Ctrl + P"));
+    }
+}

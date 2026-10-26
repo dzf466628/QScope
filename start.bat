@@ -13,6 +13,10 @@ set "WEB_SMOKE_EXE=tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe"
 set "WEB_SMOKE_PROJ=tests\WebSmoke\WebSmoke.csproj"
 set "WEB_ACC_EXE=tests\WebAcceptance\bin\Debug\net8.0-windows\WebAcceptance.exe"
 set "WEB_ACC_PROJ=tests\WebAcceptance\WebAcceptance.csproj"
+set "VP_SMOKE_EXE=tests\ViewportSmoke\bin\Debug\net8.0-windows\ViewportSmoke.exe"
+set "VP_SMOKE_PROJ=tests\ViewportSmoke\ViewportSmoke.csproj"
+set "UI_SMOKE_EXE=tests\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe"
+set "UI_SMOKE_PROJ=tests\UiSmoke\UiSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
@@ -39,6 +43,10 @@ if /i "%~1"=="smoke" goto :test_smoke
 if /i "%~1"=="--smoke" goto :test_smoke
 if /i "%~1"=="web-smoke" goto :test_websmoke
 if /i "%~1"=="--web-smoke" goto :test_websmoke
+if /i "%~1"=="vp-smoke" goto :test_viewportsmoke
+if /i "%~1"=="--vp-smoke" goto :test_viewportsmoke
+if /i "%~1"=="ui-smoke" goto :test_uismoke
+if /i "%~1"=="--ui-smoke" goto :test_uismoke
 if /i "%~1"=="accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="--accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="accept-web" goto :accept_web
@@ -261,6 +269,74 @@ if "%RC%"=="0" (
 pause
 exit /b %RC%
 
+rem Viewport scaling smoke: real WebView2 + CDP device emulation, then measure
+rem the geometry to answer "does the right edge get cut off".
+:test_viewportsmoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building viewportsmoke...
+"%DOTNET%" build "%VP_SMOKE_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] viewportsmoke build failed.
+    pause
+    exit /b 1
+)
+if not exist "%VP_SMOKE_EXE%" (
+    echo [QScope] viewportsmoke executable was not produced.
+    pause
+    exit /b 1
+)
+echo [QScope] Running viewportsmoke...
+"%VP_SMOKE_EXE%"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] viewportsmoke passed.
+) else (
+    echo [QScope] viewportsmoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+rem Off-screen UI smoke: renders every panel/dialog to PNG without showing
+rem any window (no desktop interference), then asserts 67 key facts.
+:test_uismoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building uismoke...
+"%DOTNET%" build "%UI_SMOKE_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] uismoke build failed.
+    pause
+    exit /b 1
+)
+if not exist "%UI_SMOKE_EXE%" (
+    echo [QScope] uismoke executable was not produced.
+    pause
+    exit /b 1
+)
+echo [QScope] Running uismoke...
+"%UI_SMOKE_EXE%"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] uismoke passed.
+) else (
+    echo [QScope] uismoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
 :accept_pyqt
 rem Full-chain acceptance on a real PyQt project (injection -> tree -> SET ->
 rem patch -> apply). Stage two runs on a COPY, the real project is never modified.
@@ -402,6 +478,8 @@ echo   start.bat wtest       Run the multi-dialog probe regression
 echo   start.bat smoke       Build and run the C# HostSmoke test
 echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
 echo   start.bat web-smoke   Build and run the web mode smoke test
+echo   start.bat vp-smoke    Build and run the viewport scaling smoke test
+echo   start.bat ui-smoke    Build and run the off-screen UI smoke test
 echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
 echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
 echo   start.bat publish [DIR]   Build a distributable folder (host + agent probe)
