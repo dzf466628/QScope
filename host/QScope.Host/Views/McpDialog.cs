@@ -21,11 +21,12 @@ public static class McpDialog
     /// <summary>规划中的工具。等 server 实现后，这里就是 TOOLS 注册表的展示来源。</summary>
     private static readonly (string Name, string Desc)[] Tools =
     {
-        ("get_tree", "把当前控件树 / 元素树读成结构化数据"),
-        ("get_node", "读某个控件的全部属性与源码位置"),
-        ("set_property", "改一个属性（走现有实时修改通道）"),
-        ("screenshot", "对某个控件 / 元素出图"),
-        ("save_patch", "把改动回写源码（复用现有差异预览与写前校验）"),
+        ("get_tree ✅", "把当前控件树 / 元素树读成结构化数据（可按类名、文字过滤）"),
+        ("get_node ✅", "读某个控件的全部属性与源码位置"),
+        ("get_meta ✅", "快照元信息：抓取时间、窗口数、节点数"),
+        ("set_property ✅", "改一个属性（仅 PyQt 模式，实时生效并记入改动历史）"),
+        ("save_patch ✅", "触发保存流程回写源码（PyQt 需先选中控件；如弹确认窗请点确认）"),
+        ("screenshot ⚠ 待实现", "对某个控件 / 元素出图——需要探针新增截图命令，见 backlog"),
     };
 
     private static string ConfigText =>
@@ -73,9 +74,9 @@ public static class McpDialog
             Padding = new Thickness(10, 8, 10, 8),
             Child = new TextBlock
             {
-                Text = "✅ 只读服务已实现：get_tree / get_node / get_meta 可以直接用"
-                     + "（数据来自主壳每次抓树后落盘的快照）。"
-                     + "写回类工具（set_property / save_patch）尚未实现。",
+                Text = "✅ 五个工具已实现：只读的 get_tree / get_node / get_meta，与写回的"
+                     + " set_property（仅 PyQt）/ save_patch（回写源码时如弹确认窗需要你点确认）。"
+                     + " screenshot 待实现（探针需新增截图命令）。",
                 Foreground = text,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,

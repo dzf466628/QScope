@@ -1098,7 +1098,7 @@ Web Components 的 shadow root 内部、同源 iframe 的子文档。现代组�
 
 ---
 
-## OPT-025 MCP 只读服务端落地（OPT-023 的延续）
+## OPT-025 MCP 服务端落地（OPT-023 的延续；第二轮补齐写回与网页快照）
 
 **状态：已完成（2026-10-26）**
 
@@ -1114,7 +1114,16 @@ Web Components 的 shadow root 内部、同源 iframe 的子文档。现代组�
 - 受控边界：`set_property` / `save_patch` 是写回类，需要主壳反向通道（轮询 cmd 文件），
   待定——本轮不做半成品。
 
-**验证**：手测 initialize / tools/list / get_meta / get_tree(cls 过滤) / get_node(objectName)
-全部正确返回；`UiSmoke` 75 项全过（MCP 窗口文案与配置模板断言已同步为真实能力）。
+**第二轮补齐（同日）**：
 
-**遗留**：写回类工具（反向通道设计）；快照只含 PyQt 模式（网页模式的 WebNode 树未导出）。
+- **写回类工具**：`set_property`（仅 PyQt，直发 SET 命令）与 `save_patch`（PyQt 走保存流程需先
+  选中控件；网页走 `_web.SaveAll()`）。反向通道 = 服务端写 `commands\cmd-<uuid>.json`、
+  主壳 DispatcherTimer 1 秒轮询执行、结果写 `result-<uuid>.json`（server 最长等 12 秒）。
+- **网页模式快照**：`PullTreeAsync` 里导出同一个 `tree.json`（`mode=web` 区分 schema）。
+- 工具清单状态：五个 ✅，`screenshot` ⚠ 待实现（探针需新增截图命令，无现成通道）。
+
+**验证**：手测 initialize / tools/list / get_meta / get_tree(cls 过滤) / get_node(objectName) /
+save_patch（无主壳时正确超时并给出人话提示）全部正确；`UiSmoke` **75 项全过**（MCP 断言已同步为
+真实能力）。`Debug`/`Release` 均 0 警告 0 错误。
+
+**遗留**：`screenshot`（需探针新增截图命令）；网页模式的 set_property（当前写回仅 PyQt 直接支持）。

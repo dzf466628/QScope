@@ -308,6 +308,9 @@ public class WebModeController
         // 不在这里无条件展开顶层：那会把用户手动折叠的分支在每次 SET 后
         // 又弹开。新加入的顶层节点由 Merge 负责默认展开（见 WebTreeMerge）。
 
+        // MCP：网页树也导出快照（同一个 tree.json，mode=web 区分；内部自判总开关）
+        if (_owner is MainWindow mw) mw.ExportMcpWebSnapshot(snap.Tree, snap.Page ?? "", snap.Title ?? "");
+
         StatsText?.Invoke($"{snap.Title}  ·  元素 {snap.Count}" + (snap.Truncated ? "（已截断）" : ""));
         if (snap.Truncated)
             Log?.Invoke("⚠ 页面元素超过枚举上限，树已截断到前 4000 个节点；搜索/定位可能不全，可按 id/class 精确拾取");

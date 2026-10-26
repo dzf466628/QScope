@@ -292,9 +292,9 @@ internal static class ScenesWeb
 
         var mcp = QScope.Host.Views.McpDialog.Build(Ctx.Win);
         Ctx.Element("dlg-11-MCP", (FrameworkElement)mcp.Content, 560);
-        Ctx.Check("MCP 窗口：只读已实现、写回待实现，两句话都在",
-            Ctx.HasText((DependencyObject)mcp.Content, "只读服务已实现")
-            && Ctx.HasText((DependencyObject)mcp.Content, "尚未实现"));
+        Ctx.Check("MCP 窗口：五个工具已实现 + screenshot 待实现，都如实标注",
+            Ctx.HasText((DependencyObject)mcp.Content, "五个工具已实现")
+            && Ctx.HasText((DependencyObject)mcp.Content, "待实现"));
         Ctx.Check("MCP 窗口：配置模板指向随包分发的 mcp_server.py",
             Ctx.All<TextBox>((DependencyObject)mcp.Content).Any(t => (t.Text ?? "").Contains("mcp_server.py")));
         // 配置模板在只读 TextBox 里（等宽可复制），不是 TextBlock —— 断言要分开查

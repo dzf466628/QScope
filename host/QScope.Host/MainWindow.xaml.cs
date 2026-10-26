@@ -291,6 +291,7 @@ public partial class MainWindow : Window
             AppendLog("警告：未找到 agent 目录（应位于仓库根 agent\\），请检查程序位置");
         else
             AppendLog($"探针目录就绪：{_agentDir}");
+        EnsureMcpPoller();   // MCP 写回类工具的反向通道（内部自判开关，空转成本极低）
 
         // 旧版本的 settings.json 只存了一个 PyQt 目录 + 一个网页目录，
         // 首次启动时把它们迁成工程库里的两条记录（只在库为空时做一次）。
@@ -1863,21 +1864,130 @@ public partial class MainWindow : Window
             if (!Services.AppSettings.Load().McpEnabled) return;
             if (snap.Windows == null || snap.Windows.Count == 0) return;
 
-            var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp");
-            Directory.CreateDirectory(dir);
-            var final = Path.Combine(dir, "tree.json");
-            var tmp = final + ".tmp";
-            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(snap,
-                new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = false,
-                    // LinkNode 会建 Parent 回指（Kids/Parent 循环），忽略循环引用只写树本身
-                    ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles,
-                }));
-            if (File.Exists(final)) File.Delete(final);
-            File.Move(tmp, final);
+            WriteMcpFile("tree.json", new
+            {
+                mode = "qt",
+                reason = snap.Reason,
+                pid = snap.Pid,
+                workdir = snap.Workdir,
+                windows = snap.Windows,
+            });
         }
         catch { /* MCP 是附加能力，导出失败静默 */ }
+    }
+
+    /// <summary>网页模式的树快照（同一个 tree.json，mode=web 区分 schema）。</summary>
+    internal void ExportMcpWebSnapshot(Web.WebNode tree, string page, string title)
+    {
+        try
+        {
+            if (!Services.AppSettings.Load().McpEnabled) return;
+            WriteMcpFile("tree.json", new
+            {
+                mode = "web",
+                page,
+                title,
+                windows = new[] { tree },
+            });
+        }
+        catch { /* MCP 是附加能力，导出失败静默 */ }
+    }
+
+    /// <summary>统一写入：临时文件 + rename，防 MCP 客户端读到半份 JSON。</summary>
+    private void WriteMcpFile(string name, object payload)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp");
+        Directory.CreateDirectory(dir);
+        var final = Path.Combine(dir, name);
+        var tmp = final + ".tmp";
+        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(payload,
+            new System.Text.Json.JsonSerializerOptions
+            {
+                WriteIndented = false,
+                // LinkNode / WebTreeMerge 会建 Parent 回指，忽略循环引用只写树本身
+                ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles,
+            }));
+        if (File.Exists(final)) File.Delete(final);
+        File.Move(tmp, final);
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _mcpPollTimer;
+
+    private sealed record McpCommand(string Id, string Tool, System.Text.Json.JsonElement Args);
+
+    /// <summary>写回类工具的反向通道轮询，进程级常驻（内部自判开关与状态）。</summary>
+    private void EnsureMcpPoller()
+    {
+        if (_mcpPollTimer != null) return;
+        _mcpPollTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _mcpPollTimer.Tick += (_, _) => PollMcpCommands();
+        _mcpPollTimer.Start();
+    }
+
+    /// <summary>
+    /// MCP 写回类工具的反向通道：服务端把命令写进 %TEMP%\qscope-mcp\commands\cmd-*.json，
+    /// 这里 1 秒一轮取出执行、结果写 result-*.json。
+    /// 轮询跑在 UI 线程（DispatcherTimer）——set_property 直接走 _session，
+    /// save_patch 走保存流程（可能弹确认窗；模态循环不影响 DispatcherTimer）。
+    /// </summary>
+    private void PollMcpCommands()
+    {
+        try
+        {
+            if (!Services.AppSettings.Load().McpEnabled) return;
+            var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "commands");
+            if (!Directory.Exists(dir)) return;
+            foreach (var file in Directory.GetFiles(dir, "cmd-*.json"))
+            {
+                McpCommand? cmd = null;
+                try { cmd = System.Text.Json.JsonSerializer.Deserialize<McpCommand>(File.ReadAllText(file)); }
+                catch { File.Delete(file); continue; }
+                if (cmd == null || string.IsNullOrWhiteSpace(cmd.Id)) { File.Delete(file); continue; }
+
+                string result;
+                try
+                {
+                    result = cmd.Tool switch
+                    {
+                        "set_property" => McpSetProperty(cmd.Args),
+                        "save_patch" => McpSavePatch(),
+                        _ => $"未知工具：{cmd.Tool}",
+                    };
+                }
+                catch (Exception ex) { result = "执行失败：" + ex.Message; }
+
+                var resultFile = Path.Combine(dir, $"result-{cmd.Id}.json");
+                var tmp = resultFile + ".tmp";
+                File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(
+                    new { id = cmd.Id, tool = cmd.Tool, ok = !result.StartsWith("执行失败"), result }));
+                if (File.Exists(resultFile)) File.Delete(resultFile);
+                File.Move(tmp, resultFile);
+                File.Delete(file);
+            }
+        }
+        catch { /* 轮询失败静默 */ }
+    }
+
+    private string McpSetProperty(System.Text.Json.JsonElement args)
+    {
+        string Get(string k) => args.TryGetProperty(k, out var el) ? el.GetString() ?? "" : "";
+        var nodeId = Get("nodeId");
+        var prop = Get("prop");
+        var value = Get("value");
+        if (nodeId.Length < 2 || prop.Length == 0) return "参数需要 nodeId / prop / value";
+        if (_mode != "qt" || !_session.IsRunning) return "PyQt 工程未运行（set_property 仅支持 PyQt 模式）";
+        // 与属性面板同一约定：id 首字符是模式前缀，SET 用余下的 hexid
+        _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{value}");
+        return $"ok：已发送 SET {prop}（改动会记入改动历史，源码回写仍需确认）";
+    }
+
+    private string McpSavePatch()
+    {
+        if (_mode == "web") { _web.SaveAll(); return "ok：网页保存流程已触发（如弹出预览窗，请在 QScope 里确认）"; }
+        if (_selected == null) return "请先在 QScope 的树里选中一个控件（保存以选中控件所在文件为目标）";
+        if (!_session.IsRunning) return "PyQt 工程未运行";
+        BtnSaveAll_Click(this, new RoutedEventArgs());
+        return "ok：保存流程已触发（如弹出确认窗，请在 QScope 里确认）";
     }
 
     private ScrollViewer? FindTreeScrollViewer()

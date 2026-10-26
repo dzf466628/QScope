@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 SNAPSHOT = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "qscope-mcp" / "tree.json"
@@ -48,6 +50,24 @@ TOOLS = [
                 "objectName": {"type": "string"},
             },
         },
+    },
+    {
+        "name": "set_property",
+        "description": "改一个控件的属性（仅 PyQt 模式，走实时修改通道；改动会记入 QScope 的改动历史，源码回写仍需在 QScope 里确认）。参数：nodeId / prop / value。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "nodeId": {"type": "string", "description": "get_tree 返回的节点 id，如 q2"},
+                "prop": {"type": "string", "description": "属性名，如 text / fontSize / fg"},
+                "value": {"type": "string", "description": "新值（字符串）"},
+            },
+            "required": ["nodeId", "prop", "value"],
+        },
+    },
+    {
+        "name": "save_patch",
+        "description": "触发 QScope 的保存流程，把累积改动回写源码。PyQt 模式需先在 QScope 里选中一个控件；网页模式直接生效。如弹出确认窗，需要用户在 QScope 里点确认。",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "get_meta",
@@ -130,10 +150,41 @@ def tool_get_meta(_args: dict) -> str:
     }, ensure_ascii=False)
 
 
+def tool_set_property(args: dict) -> str:
+    return _send_command("set_property", args)
+
+
+def tool_save_patch(args: dict) -> str:
+    return _send_command("save_patch", args)
+
+
+def _send_command(tool: str, args: dict) -> str:
+    """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 12 秒）。"""
+    if not SNAPSHOT.exists():
+        return "QScope 还没有导出树快照——先打开工程并抓一次元素树。"
+    cmd_dir = SNAPSHOT.parent / "commands"
+    cmd_dir.mkdir(exist_ok=True)
+    cid = uuid.uuid4().hex
+    (cmd_dir / f"cmd-{cid}.json").write_text(
+        json.dumps({"id": cid, "tool": tool, "args": args}, ensure_ascii=False),
+        encoding="utf-8")
+    result_file = cmd_dir / f"result-{cid}.json"
+    for _ in range(60):
+        if result_file.exists():
+            try:
+                return json.loads(result_file.read_text(encoding="utf-8")).get("result", "")
+            finally:
+                result_file.unlink(missing_ok=True)
+        time.sleep(0.2)
+    return "超时：主壳 12 秒内没有响应。请确认 QScope 正在运行、MCP 开关已打开、且已打开一个工程。"
+
+
 HANDLERS = {
     "get_tree": tool_get_tree,
     "get_node": tool_get_node,
     "get_meta": tool_get_meta,
+    "set_property": tool_set_property,
+    "save_patch": tool_save_patch,
 }
 
 
