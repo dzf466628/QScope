@@ -1,55 +1,233 @@
-# QScope · PyQt UI 探测器
+<div align="center">
 
-把一个 PyQt6 桌面程序**正常启动、独立运行**，在一旁实时列出它的**所有窗口、所有 UI 元素**；
-点树或开拾取即可定位控件、看属性、改外观/布局，并能把改动**一键回写到源码**。
+<img src="docs/images/QScope.png" width="96" alt="QScope">
 
-**双模式**：除 PyQt 桌面程序外，还支持**网页工程模式**——内嵌浏览器打开静态网页工程，
-探测 DOM 树、拾取元素、实时改样式文字，并把改动回写 HTML/CSS 源码（详见下方「网页工程模式」）。
+# QScope · 桌面程序与网页的界面探测器
 
-面向**不懂代码的小白**：界面全中文，改颜色用取色器、改布局填数字，所见即所得。
+**看得见、改得动、能回写源码**
 
-- 主壳：**WPF / C# / .NET 8**（深色主题，玫红主色）
-- 探针：**Python，零第三方依赖**（注入到目标进程内运行）
-- 通信：stdin 发命令、stdout 发短通知、`%TEMP%` 原子 JSON 传大数据 —— **无端口、无第三方包**
+[![version](https://img.shields.io/badge/version-v1.1.0-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
+[![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
+[![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)
+[![windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square)]()
+[![mcp](https://img.shields.io/badge/MCP-server-8A2BE2?style=flat-square)]()
+[![website](https://img.shields.io/badge/website-duadu.cc-ff879c?style=flat-square)](https://duadu.cc)
+
+<sub>一个编程小白用AI捣鼓出来的工具，代码可能稀烂但真心好用 · 觉得有用点个 ⭐ Star</sub>
+
+</div>
+
+QScope 是一款界面探测器：把一个 PyQt 桌面程序**正常启动、独立运行**，在一旁实时列出它的
+所有窗口、所有控件层级；点树或开拾取即可定位控件、看属性、改外观布局，并把改动**一键回写源码**。
+同一个工具还支持**网页工程模式**：内嵌浏览器打开网页，探测 DOM、实时改样式，回写 HTML/CSS。
+
+还在用截图 + 肉眼对比界面？改个按钮文字要开 IDE、改代码、重新编译？打开 QScope，
+**点一下控件，直接改，实时预览，确认后回写源码。**
 
 ---
 
-## 一、使用步骤
+## 核心能力
 
-启动后先进**工程库首页**：点已有工程卡片进入，或点右上角【添加工程】选一个新目录。
+### 零侵入探测：不改被测工程一个字
 
-> QScope 的「工程」= 一个**已存在**的工程文件夹。工具只探测并记住它，
-> **不创建工程、不生成代码、不往工程目录里写任何东西**。
+把目标程序**正常启动、独立运行**，QScope 只在一旁看——被测工程目录里不落任何文件、
+不改一行源码，探针代码全部在 QScope 自己的目录里。
 
-1. 双击 `start.bat`（启动前自动增量编译 WPF 壳，保证运行的永远是最新代码）。
-   - `start.bat --no-build` 跳过编译直接启动（秒开）；`start.bat --build` 强制重建。
-   - 构建需 **.NET 8 SDK**，运行需 **.NET 8 Desktop Runtime**（SDK 已内含）。
-     缺失时脚本会提示：https://dotnet.microsoft.com/download/dotnet/8.0
-   - dotnet 探测顺序：PATH → Program Files → Program Files (x86) → `%LOCALAPPDATA%\Microsoft\dotnet`，
-     用户级安装也能识别，并会自动补 `DOTNET_ROOT`。
-   - 双击一闪而过/起不来时，在 cmd 里手动运行 `start.bat` 看报错；
-     出现 `0x80008083` 即缺少 .NET 8 Desktop Runtime。
-2. 在首页点【添加工程】，选 PyQt 工程根目录（含 `main.py`）或网页工程目录
-   （含 `index.html` 等）。自动分型后进入工作区。
-   - PyQt 工程会自动识别工程内 `.venv` / `venv` / `env`；没有则按注册表、常见安装目录、
-     py launcher、PATH 顺序探测全局 Python，也可点【更改】手选。**这个选择按工程记住**。
-3. 点【启动并注入】。工具先结束同工程残留进程，再以**环境变量注入**方式启动目标程序，
-   目标程序的原生窗口照常出现，工程文件一个都不会被改动。
-4. 左侧树立即出现「主窗口 / 对话框 / 悬浮窗 / 菜单」等全部顶层窗口及完整控件层级。
-5. 在目标程序里正常操作（打开设置、右键菜单……），**新窗口一出现就自动进树**。
-6. 两种定位方式：
-   - 点左侧树节点 → 右侧看全部属性，目标窗口上画框，并可【在 VSCode 中打开】源码行；
-   - 点顶部【拾取控件】→ 到目标窗口点任意控件（点击被拦截，不触发业务）→ 自动选中树节点。
-7. **改属性**：在右侧直接改文本、颜色、字号、加粗、布局边距/间距/拉伸，**实时预览**。
-8. **保存**：改完点顶部统一的【保存修改到源码】→ 弹出「旧 → 新」差异预览 →
-   确认【保存修改】才真正写文件；写前会校验源码没被外部改动。
-   - 落盘前会把原件备份到 `%APPDATA%\QScope\backup\<时间戳>-<文件名>\`
-     （含 `manifest.txt` 记录原路径），改错了能拿回改前内容；只保留最近 50 份
-     （与改动历史同一条上限，见 `ProjectStore.HistoryKeep`）。
-   - 回写结果会用 `ast.parse` 校验，语法不合法就**拒绝写入**并报出行号，原文件保持不动。
-9. 回首页：点标题栏左侧的【◀ 工程库】。
-10. 顶部搜索框可按 objectName / 类名 / 文本过滤；勾选【显示 Qt 内部窗口】可看 Qt 自建隐藏窗口。
-11. 【停止】结束目标程序；关闭工具窗口也会自动收尾。
+- 运行中的全部窗口**出现即自动入树**：主窗口、对话框、悬浮窗、菜单、弹一下就关的浮层（快照形式保留）
+- 控件创建时抓调用栈，每个控件都带**源码位置**（`file:line`，可在 VSCode 中直接打开）
+- 双模式自动识别：PyQt 工程 / 网页工程（内嵌 WebView2 浏览器）
+
+![工作区全景](docs/images/shot-workspace.png)
+
+### 属性面板：看得见、改得动
+
+点树节点或开拾取（Ctrl+P），右侧面板列出该控件全部属性，**改完立即在目标程序里生效**。
+
+- 文本、颜色（取色器）、字号、加粗、布局边距/间距/拉伸，全部实时预览
+- 富文本（HTML）控件：不同文字片段可分别改颜色、字号、字体、粗斜下划线，仍是同一个控件
+- 改不了的属性（下拉框当前项、分组框标题等）明确标**只读**，不会让你改完才知道改不了
+
+![属性面板](docs/images/shot-panel.png)
+
+### 树里连"不是控件的东西"都看得见
+
+菜单项（QAction）、表格行、列表项、下拉选项、页签文字、表头段——这些都不是 QWidget，
+普通探测器里就是空壳。QScope 逐个枚举并标出来。
+
+- 菜单项：文案 / 快捷键 / 是否禁用 / 是否勾选 / 分隔线，全都能看到
+- 数据项：表格行（含单元格）、列表行、下拉选项（标出当前项）、页签（标出当前页）
+- 状态位：图片是否破图、控件是否禁用、复选框是否勾选，一眼可辨
+
+![控件树与数据项](docs/images/shot-tree.png)
+
+### 改动回写源码：AST 定位 + 差异预览 + 备份回退
+
+改完点【保存修改到源码】，探针用 **AST 解析源码**把运行时改动映射回对应行：
+
+- 弹出「旧 → 新」差异预览，**确认才落盘**；写前校验源码没被外部改动，被改过就安全中止
+- 落盘前原件自动备份，改动历史（时间 / 文件 / 逐条改动）可**一键回退**
+- 回写结果用 `ast.parse` 校验，语法不合法直接拒绝写入，绝不会被改成跑不起来的样子
+
+### MCP 接入：让 AI 直接读你的界面
+
+内置 MCP（Model Context Protocol）服务端，Claude Desktop / Cursor 可以直接调用：
+
+- `get_tree` / `get_node` / `get_meta`：读控件树与控件详情（只读，走快照文件）
+- `set_property` / `save_patch`：改属性、触发回写（PyQt 模式）
+- 纯标准库实现，文件协议通信，不监听端口
+
+![MCP 接入窗口](docs/images/shot-mcp.png)
+
+---
+
+## 快速开始
+
+### 下载安装包
+
+前往 [软件官网](https://duadu.cc/app/qscope/index.html) 或
+[GitHub Releases](https://github.com/dzf466628/QScope/releases) 获取最新版本。
+
+```powershell
+# 构建发布文件夹（含主壳 + 探针，拷到别的机器就能用）
+git clone https://github.com/dzf466628/QScope.git
+cd QScope
+start.bat publish          # 输出到 dist\QScope
+```
+
+**目标机运行时依赖**：
+
+| 依赖 | 何时需要 |
+|---|---|
+| .NET 8 Desktop Runtime | 总是（[下载](https://dotnet.microsoft.com/download/dotnet/8.0)） |
+| Python + PyQt6 | 只探测 PyQt 工程时（**装在被测工程里**，不是装在 QScope 上） |
+| WebView2 Runtime | 只用网页模式时（Win10/11 多数已内置） |
+
+### 从源码运行
+
+```powershell
+git clone https://github.com/dzf466628/QScope.git
+cd QScope
+start.bat                  # 自动探测 dotnet、增量编译后启动（需 .NET 8 SDK）
+start.bat --no-build       # 跳过编译直接启动
+```
+
+### 启用 MCP 服务器
+
+1. 在 QScope 里打开工程并抓一次元素树（快照自动导出）
+2. 「工具 → MCP 接入…」复制配置，加进 Claude Desktop / Cursor：
+
+```json
+{
+  "mcpServers": {
+    "qscope": {
+      "command": "python",
+      "args": ["C:\\QScope\\agent\\mcp_server.py"]
+    }
+  }
+}
+```
+
+服务端是 `agent/mcp_server.py`，纯 Python 标准库实现，零第三方依赖。
+
+---
+
+## 四步上手
+
+| 步骤 | 动作 | 说明 |
+|------|------|------|
+| **1** | 打开工程 | 选 PyQt 工程根（含 `main.py`）或网页工程目录（含 `index.html`），自动分型 |
+| **2** | 启动注入 | 目标程序正常启动运行，树里立即出现全部窗口与控件；新窗口出现即自动入树 |
+| **3** | 定位并修改 | 点树或开拾取（Ctrl+P）→ 右侧面板直接改，实时预览 |
+| **4** | 保存回写 | 【保存修改到源码】→ 差异预览 → 确认落盘（自动备份，可回退） |
+
+---
+
+## 常见问题
+
+<details>
+<summary><b>我需要安装什么？</b></summary>
+
+跑 QScope 自己需要 .NET 8 Desktop Runtime。探测 PyQt 工程时，Python + PyQt6 装在**被测的那个
+工程里**（QScope 会自动识别工程内的 venv，也可以手动指定）；网页模式需要 WebView2 Runtime，
+Win10/11 多数已内置。
+
+</details>
+
+<details>
+<summary><b>会不会弄坏我的工程？</b></summary>
+
+探测阶段**零写入**：不改源码、不落文件。只有你在差异预览里点了【保存修改】才会写文件，
+且写前有 `ast.parse` 校验（语法不合法拒绝写入）、原件自动备份、改动历史可回退。
+
+</details>
+
+<details>
+<summary><b>改错了怎么撤？</b></summary>
+
+两条路：①每次保存前的原件都备份在 `%APPDATA%\QScope\` 下，改动历史里可以一键回退到某次保存之前；
+②QScope 还在运行时，Ctrl+Z 可以单步撤销界面上的改动（还没回写源码的）。
+
+</details>
+
+<details>
+<summary><b>支持哪些技术栈？</b></summary>
+
+PyQt6 / PySide6 桌面程序（注入式探测），以及静态网页工程（WebView2 探测）。
+React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但源码定位不到会明确提示、不硬写。
+
+</details>
+
+<details>
+<summary><b>为什么菜单项、表格行是只读的？</b></summary>
+
+菜单项（QAction）和数据行不是控件、也不在你的源码里以可定位的写法存在——它们是运行时
+动态对象。QScope 把它们完整展示出来，但写入需要在业务代码里调用 `addAction` / `setItem`，
+这超出静态回写的安全边界，所以只读不写（诚实标注，不假装能改）。
+
+</details>
+
+<details>
+<summary><b>数据存在哪？会动我的工程吗？</b></summary>
+
+全部在 `%APPDATA%\QScope\`（工程记录、缩略图、备份、改动历史）。你的工程目录里
+**不会有任何 QScope 的文件**。
+
+</details>
+
+---
+
+<div align="center">
+
+### 界面里每个功能都在菜单里
+
+</div>
+
+---
+
+<!-- ============ 以下为技术文档 ============ -->
+
+## 菜单栏与快捷键
+
+| 菜单 | 里面有什么 |
+|---|---|
+| 工程 | 打开工程… / 返回工程库 |
+| 运行 | 启动注入 / 停止 / 重新抓取元素树（F5） |
+| 编辑 | 拾取元素（Ctrl+P） / 撤销上一条改动（Ctrl+Z） / 保存修改到源码… / 放弃未保存改动 |
+| 视图 | 显示 Qt 内部件 / 显示隐藏元素（带勾选态） |
+| 工具 | MCP 接入… |
+| 帮助 | 快捷键一览 / 关于 QScope |
+
+菜单只做入口，逻辑全在原有按钮处理器里，且能用的项直接绑对应按钮的 `IsEnabled`——
+这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
+左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
+
+> **MCP 已可用（OPT-025）**：`agent/mcp_server.py`（纯标准库）实现五个工具——
+> get_tree / get_node / get_meta（只读，走快照文件）+ set_property（仅 PyQt）/ save_patch（回写源码）。
+> 数据协议是文件：主壳每次抓树后导出快照到 `%TEMP%\qscope-mcp\tree.json`，服务端只读该文件，
+> 不监听端口。把窗口里的配置加进 Claude Desktop / Cursor 即可让 AI 读到界面。
+
+## 使用细节
 
 ### 网页模式的内嵌浏览器
 
@@ -116,27 +294,7 @@
 
 ---
 
-## 二、菜单栏（标题栏下方，所有功能的分类入口）
-
-| 菜单 | 里面有什么 |
-|---|---|
-| 工程 | 打开工程… / 返回工程库 |
-| 运行 | 启动注入 / 停止 / 重新抓取元素树（F5） |
-| 编辑 | 拾取元素（Ctrl+P） / 撤销上一条改动（Ctrl+Z） / 保存修改到源码… / 放弃未保存改动 |
-| 视图 | 显示 Qt 内部件 / 显示隐藏元素（带勾选态） |
-| 工具 | MCP 接入… |
-| 帮助 | 快捷键一览 / 关于 QScope |
-
-菜单只做入口，逻辑全在原有按钮处理器里，且能用的项直接绑对应按钮的 `IsEnabled`——
-这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
-左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
-
-> **MCP 已可用（OPT-025）**：`agent/mcp_server.py`（纯标准库）实现五个工具——
-> get_tree / get_node / get_meta（只读，走快照文件）+ set_property（仅 PyQt）/ save_patch（回写源码）。
-> 数据协议是文件：主壳每次抓树后导出快照到 `%TEMP%\qscope-mcp\tree.json`，服务端只读该文件，
-> 不监听端口。把窗口里的配置加进 Claude Desktop / Cursor 即可让 AI 读到界面。
-
-## 三、网页工程模式
+## 网页工程模式
 
 **同一个窗口、同一套界面，自动识别**：点【选择工程】选文件夹即可——含 `main.py` 进入 PyQt 注入模式；
 含 `index.html` 等网页入口则自动切换为网页模式：**还是那棵树、那个属性面板、那排按钮**，
@@ -164,7 +322,7 @@
 
 ---
 
-## 四、整体架构与思路
+## 整体架构与思路
 
 QScope 分两部分：**主壳（宿主）** 在目标进程之外，负责界面和进程管理；
 **探针**被注入到目标 Python 进程之内，负责真正地枚举和操作控件。
@@ -224,7 +382,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ---
 
-## 五、每个文件的作用
+## 每个文件的作用
 
 ### 探针 `agent/`（注入到目标进程，零第三方依赖）
 
@@ -306,7 +464,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ---
 
-## 六、探测能力与边界
+## 探测能力与边界
 
 | 项 | 情况 |
 |---|---|
@@ -338,7 +496,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 ---
 
-## 七、已验证结果
+## 已验证结果
 
 - **22 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
   测试脚本当前以独立进程运行，`pytest` 尚未接管这些顶层脚本。
@@ -359,7 +517,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**108 项 PASS**（+5：内部子控件 2、数据项 3）；
   `WebSmoke`（demo-web + WebView2）**160 项 PASS**（+10：表单状态位与嵌套文字）；
   `ViewportSmoke`（真实 WebView2 + CDP）**PASS**；
-  `UiSmoke`（离屏渲染 35 个界面）**67 项 PASS**；
+  `UiSmoke`（离屏渲染 38 张截图）**75 项 PASS**；
   `dotnet build QScope.sln` **0 警告 0 错误**。
 - **2026-10-20 基线（历史对照）**：Python 回归 **21/21**；`HostSmoke` **103 项 PASS**；
   `WebSmoke` **150 项 PASS**；`WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，
@@ -386,7 +544,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 编码回退到 latin-1 的文件（既不是 UTF-8 也不是 GB18030）里写入非 ASCII 字符会退化为 `?`。
 - 布局定义与控件创建跨文件时，由 `addWidget` 反推的方案可能失败并提示手动处理。
 
-## 八、后续可加（当前未做）
+## 后续可加（当前未做）
 
 > 长期待办统一维护在 **[docs/optimization-backlog.md](docs/optimization-backlog.md)**（编号制，
 > 只增不改，含动机 / 方案 / 验收 / 待定问题）。下面这份是历史遗留的简述，新增条目请写进清单。
@@ -397,15 +555,15 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
 - 「撤销上次回写」的一键还原 UI（目前备份已落盘，需手动从备份目录取回）。
-- **MCP 写回类工具**（OPT-025：只读服务端 `agent/mcp_server.py` 已实现——get_tree / get_node /
-  get_meta 走文件协议；set_property / save_patch 需要主壳轮询反向通道，待定）。
+- **MCP screenshot 工具**（OPT-025：只读 + 写回五个工具已实现——get_tree / get_node / get_meta /
+  set_property / save_patch；screenshot 需要探针新增截图命令，见 backlog）。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
 - pytest 测试入口（当前 22 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
 - 网页 Shadow DOM / 同源 iframe 里的内容不进树（见 OPT-016）。
 
 ---
 
-## 九、打包与分发
+## 打包与分发
 
 ```bat
 start.bat publish                 :: 输出到 dist\QScope
@@ -430,4 +588,19 @@ start.bat publish D:\some\where   :: 或指定目录
 | Python + PyQt6 | 只用 PyQt 模式时 | **装在你要探测的那个工程里**，不是装在 QScope 上 |
 
 版本号在 `host/QScope.Host/QScope.Host.csproj` 的 `<Version>`，标题栏会显示
-（形如 `QScope · UI 探测器  v1.0.0`），便于用户报版本时核对。
+（形如 `QScope · UI 探测器  v1.1.0`），便于用户报版本时核对。
+
+---
+
+<div align="center">
+
+**[duadu.cc](https://duadu.cc)** · 软件官网：[QScope](https://duadu.cc/app/qscope/index.html) · [GitHub](https://github.com/dzf466628/QScope)
+
+如果这个工具对你有帮助，点个 ⭐ **Star** 支持一下吧！
+邮箱 3140992714@qq.com · 微信 vime1230 · 欢迎聊天交流
+
+本软件以 **GNU GPL v3** 开源，可自由使用、修改与再分发。改了啥好玩的欢迎告诉我一声。
+
+**完全离线运行**：无遥测、无联网统计、不采集任何数据。
+
+</div>
