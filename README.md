@@ -6,7 +6,7 @@
 
 **看得见、改得动、能回写源码**
 
-[![version](https://img.shields.io/badge/version-v1.2.0-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![version](https://img.shields.io/badge/version-v1.3.0-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
 [![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
 [![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)
@@ -258,6 +258,12 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 - **📷 截视口**：当前预览视口存 PNG（`%TEMP%\QScope\`），路径写日志
 - **页面错误自动转发**：页面自己的 `console.error` / 未捕获异常 / 被拒绝的 Promise
   自动出现在日志面板（`[page] [console.error] …`），不用开 F12
+
+**自动更新**（帮助 → 检查更新；启动 3 秒后也会静默检查一次，设置可关）：
+发现新版本会在下载窗里显示进度与速度，一键静默安装并自动重启新版。
+更新源是自建 NAS 目录（`dudua.synology.me:8443/download/QScope/`），
+发版流程：改 csproj 版本号 → 跑 build_installer.ps1 →
+把 `build\release\QScope_Setup_*.exe` 上传到 NAS 更新目录。
 
 ### 关于退出
 

@@ -282,6 +282,7 @@
                 </MenuItem>
 
                 <MenuItem Header="帮助">
+                    <MenuItem Header="检查更新" Click="MenuCheckUpdate_Click"/>
                     <MenuItem Header="快捷键一览" Click="MenuShortcuts_Click"/>
                     <Separator Style="{StaticResource MenuSeparatorStyle}"/>
                     <MenuItem Header="关于 QScope" Click="MenuAbout_Click"/>

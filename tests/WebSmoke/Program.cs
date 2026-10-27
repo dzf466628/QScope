@@ -169,6 +169,24 @@ public static class Program
             && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("")
             && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses(null));
 
+        // ---- 自动更新的版本解析（纯逻辑）：NAS 目录页 nginx autoindex 格式 ----
+        var dirPage = "<a href=\"../\">../</a>\n"
+            + "<a href=\"QScope_Setup_1.2.0.exe\">QScope_Setup_1.2.0.exe</a>\n"
+            + "<a href=\"QScope_Setup_1.3.0.exe\">QScope_Setup_1.3.0.exe</a>";
+        var latest = QScope.Host.Services.Updater.FindLatest(dirPage, "QScope");
+        Check("更新解析：目录页取最新版本（1.2.0 与 1.3.0 并存取 1.3.0）",
+            latest != null && latest.Value.VersionText == "1.3.0"
+            && latest.Value.FileName == "QScope_Setup_1.3.0.exe",
+            latest?.ToString() ?? "null");
+        var latest2 = QScope.Host.Services.Updater.FindLatest(
+            "<a href=\"QScope_Setup_1.10.0.exe\">QScope_Setup_1.10.0.exe</a>"
+            + "<a href=\"QScope_Setup_1.9.0.exe\">QScope_Setup_1.9.0.exe</a>", "QScope");
+        Check("更新解析：版本数字比较（1.10.0 > 1.9.0，不是字符串比）",
+            latest2 != null && latest2.Value.VersionText == "1.10.0",
+            latest2?.ToString() ?? "null");
+        Check("更新解析：目录里没有安装包返回 null",
+            QScope.Host.Services.Updater.FindLatest("<p>empty</p>", "QScope") == null);
+
         // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）        changed.Clear();
         var hiddenMatch = Mk("div", false);
         hiddenMatch.ClassAttr = "modal";

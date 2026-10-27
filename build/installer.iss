@@ -7,8 +7,9 @@
 ;（published host + agent 探针）。缺 agent\sitecustomize.py 时本文件会直接报错——
 ; 纯 dotnet publish 的输出 PyQt 模式是死的，不能让它静默出货。
 ;
-; 向导语言：英文 Default.isl（Inno 自带）。简中翻译在 Unofficial 目录，本次构建
-; 环境（GitHub 直连与镜像均失败）拉不到，回落英文；产品界面本身全中文不受影响。
+; 向导语言：简中（ChineseSimplified.isl，来自 issrc is-6_4_3 tag 的 Unofficial 目录；
+; main 分支已移除该文件，404 时从旧 tag 拉取）。拉不到时改回
+; Name: "english"; MessagesFile: "compiler:Default.isl" 即可。
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
@@ -54,7 +55,7 @@ CloseApplications=yes
 RestartApplications=yes
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Files]
 ; dist\QScope = start.bat publish 的产物（host + agent 探针）

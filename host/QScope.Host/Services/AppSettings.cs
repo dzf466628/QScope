@@ -25,6 +25,9 @@ public class AppSettings
     // ---- 全局状态 ----
     /// <summary>上次打开的工程绝对路径：仅用于首页高亮"上次用的那个"，不再用于自动进入。</summary>
     public string? LastProject { get; set; }
+
+    /// <summary>启动后自动检查更新（3 秒延迟）。默认开：更新是静默检查，发现新版才弹窗。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
     /// <summary>首页（工程库）自己的窗口尺寸，与各工程的布局分开记。</summary>
     public double? HomeLeft { get; set; }
     public double? HomeTop { get; set; }

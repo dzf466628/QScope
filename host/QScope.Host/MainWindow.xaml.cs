@@ -300,6 +300,14 @@ public partial class MainWindow : Window
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
 
+        // 启动 3 秒后静默检查更新（可关）：延迟是因为刚开机网络/代理未必就绪
+        Loaded += async (_, _) =>
+        {
+            if (!_settings.AutoCheckUpdates) return;
+            await Task.Delay(3000);
+            await AutoCheckUpdateAsync();
+        };
+
         // ---- 预览浏览器工具条：暗色切换 / 视口截图（OPT-055） ----
         BtnDarkScheme.Checked += (_, _) => SetPreferredColorScheme(shouldDark: true);
         BtnDarkScheme.Unchecked += (_, _) => SetPreferredColorScheme(shouldDark: false);
@@ -922,6 +930,46 @@ public partial class MainWindow : Window
         => ChkHidden.IsChecked = !(ChkHidden.IsChecked == true);
 
     private void MenuAbout_Click(object sender, RoutedEventArgs e) => Views.AboutDialog.Show(this);
+
+    /// <summary>手动检查更新：结果无论如何都给用户看得见的反馈。</summary>
+    private async void MenuCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        AppendLog("正在检查更新…");
+        try
+        {
+            var found = await Services.Updater.CheckLatestAsync();
+            if (found == null)
+            {
+                Views.ThemedDialog.Info(this, "软件更新",
+                    $"已是最新版本（v{Services.Updater.CurrentVersion.ToString(3)}）。");
+                return;
+            }
+            Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url);
+        }
+        catch (Exception ex)
+        {
+            Views.ThemedDialog.Warn(this, "软件更新",
+                "检查更新失败：" + ex.Message + "\n\n请确认网络能访问更新源。");
+        }
+    }
+
+    /// <summary>启动 3 秒后的静默检查：失败只写日志（刚开机网络未必就绪），发现新版才弹窗。</summary>
+    private async Task AutoCheckUpdateAsync()
+    {
+        try
+        {
+            var found = await Services.Updater.CheckLatestAsync();
+            if (found != null)
+            {
+                AppendLog($"发现新版本 v{found.Value.VersionText}，可在「帮助 → 检查更新」里安装");
+                Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog("自动检查更新失败（不影响使用）：" + ex.Message);
+        }
+    }
 
     private void MenuMcp_Click(object sender, RoutedEventArgs e)
     {

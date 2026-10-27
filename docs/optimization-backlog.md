@@ -1476,6 +1476,35 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 自动更新链路 + 中文安装包 1.3.0（2026-10-27，已推送并上传 NAS）
+
+**OPT-058 软件自动更新**（dudu 家族更新链路的 C# 版）：
+- `Services/Updater.cs`：目录页（`.index.php` 与裸路径双试）正则取版本 →
+  `System.Version` 数字比较（1.10.0 > 1.9.0）→ 当前版本单一来源 = csproj（与关于页同源）；
+  下载到 `%TEMP%\QScopeUpdate\`（1MB/0.2s 限频进度 + 100KB 下限防半截包）→
+  静默安装 `/SILENT /CLOSEAPPLICATIONS`，装完由 iss [Run] 段拉起新版。
+  **自签证书放行**写在类注释里（私有 NAS 源，只传公开安装包，风险面成立）。
+- `Views/UpdateDialog.cs`：主按钮一个、文案与行为随状态走（下载并安装 → 立即安装 /
+  重试）；下载完成**不**自动重启——安装会关掉当前进程，用户该有一瞬知情。
+- 入口：帮助菜单「检查更新」（手动，结果必给反馈）+ 启动 3 秒静默检查
+  （AppSettings.AutoCheckUpdates，默认开；失败只写日志——刚开机网络未必就绪）。
+- WebSmoke +3：目录页解析（1.2.0+1.3.0 并存取 1.3.0 / 数字比较 / 空目录 null）。
+
+**中文安装包**：简中 ISL 终于拉到——main 分支已移除 `ChineseSimplified.isl`（404 根因），
+从 **issrc is-6_4_3 tag** 拿到正版翻译（20.6KB）。iss 切回简中，向导全中文。
+版本 1.2.0 → **1.3.0**（新增自动更新）。
+
+**上传 NAS**：nasmanager 上传 1.3.0 安装包到 `/volume1/web/download/QScope/`，
+curl 实测更新目录同时有 1.2.0 与 1.3.0，下载 URL 200——**更新闭环成立**：
+装着 1.2.0 的用户启动后会自动发现 1.3.0 并可一键升级。
+
+**覆盖边界**（如实）：检查/解析有单测；下载与安装器启动为 IO 代码（结构简单、
+参数与 dudu 模板一致），以代码审查验证；"1.2.0 装机 → 弹窗 → 升级到 1.3.0"的真机
+端到端需要人工点弹窗，留给首次使用验证。
+
+**验收**：WebSmoke **209**、run_all 23/23、HostSmoke / UiSmoke 77 / smoke_windows /
+e2e_injection 全过；Release `-warnaserror` 0 警告 0 错误。
+
 ## 预览浏览器增强（2026-10-27，用户点名 + 新增三项）
 
 **OPT-054 视口预设按钮组**：两级下拉（点开→选）改为一排互斥 ToggleButton
