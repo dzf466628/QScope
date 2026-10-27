@@ -1,0 +1,63 @@
+﻿# QScope 安装包构建（Inno Setup 6）
+# 用法：
+#   powershell -File build\build_installer.ps1            # 用 csproj 当前版本
+#   powershell -File build\build_installer.ps1 -Version 1.2.1
+#
+# 流程：发布 host + agent 探针到 dist\QScope（start.bat publish 的等价物）→
+# 从 csproj 读版本号（单一来源）→ ISCC 编译安装包 → 产物校验。
+# 硬规则：任何缺件（dotnet / ISCC / agent 探针）直接失败并给出下一步，不静默。
+param(
+    [string]$Version = ""
+)
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot   # 仓库根
+
+# ---- 1) 版本号：单一来源 = csproj 的 <Version>；-Version 可覆盖 ----
+$csproj = Join-Path $Root "host\QScope.Host\QScope.Host.csproj"
+if (-not $Version) {
+    $line = (Get-Content $csproj | Select-String -Pattern "<Version>([\d\.]+)</Version>").Matches[0]
+    if (-not $line) { throw "csproj 里找不到 <Version>：$csproj" }
+    $Version = $line.Groups[1].Value
+}
+Write-Host "[QScope] 版本：$Version（来源 csproj <Version>）"
+
+# ---- 2) dotnet ----
+$dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
+if (-not $dotnet) {
+    foreach ($c in @("$env:ProgramFiles\dotnet\dotnet.exe", "${env:ProgramFiles(x86)}\dotnet\dotnet.exe")) {
+        if (Test-Path $c) { $dotnet = $c; break }
+    }
+}
+if (-not $dotnet) { throw "找不到 dotnet。请先安装 .NET 8 SDK：https://dotnet.microsoft.com/download/dotnet/8.0" }
+
+# ---- 3) ISCC（Inno Setup 6）----
+$iscc = $null
+foreach ($c in @("$env:ProgramFiles\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+    if (Test-Path $c) { $iscc = $c; break }
+}
+if (-not $iscc) { throw "找不到 ISCC.exe。请先安装 Inno Setup 6：https://jrsoftware.org/isdl.php（winget install JRSoftware.InnoSetup）" }
+
+# ---- 4) 发布 host + agent 探针 ----
+$Dist = Join-Path $Root "dist\QScope"
+Write-Host "[QScope] 发布 host → $Dist"
+& $dotnet publish (Join-Path $Root "host\QScope.Host\QScope.Host.csproj") -c Release -o $Dist --nologo -v minimal
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败。" }
+Copy-Item (Join-Path $Root "agent") (Join-Path $Dist "agent") -Recurse -Force
+# 不带字节码缓存出货：别的 Python 版本留下的陈旧 .pyc 会遮住 sitecustomize.py
+Get-ChildItem (Join-Path $Dist "agent") -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
+if (-not (Test-Path (Join-Path $Dist "agent\sitecustomize.py"))) {
+    throw "agent\sitecustomize.py 没进发布目录——纯 publish 的包 PyQt 模式是死的，禁止出货。"
+}
+
+# ---- 5) ISCC 编译安装包 ----
+Write-Host "[QScope] 编译安装包（Inno Setup）…"
+& $iscc "/DMyAppVersion=$Version" (Join-Path $Root "build\installer.iss")
+if ($LASTEXITCODE -ne 0) { throw "ISCC 编译失败。" }
+
+# ---- 6) 产物校验 ----
+$exe = Join-Path $Root "build\release\QScope_Setup_$Version.exe"
+if (-not (Test-Path $exe)) { throw "安装包没生成：$exe" }
+$size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+Write-Host ""
+Write-Host "[QScope] 安装包就绪：$exe（$size MB）"
+Write-Host "[QScope] 默认安装到 D:\QScope（D 盘不存在时回落系统默认目录）。"

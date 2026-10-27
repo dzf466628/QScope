@@ -16,7 +16,10 @@ node_modules/
 npm-debug.log*
 
 # 构建产物
-build/
+build/*
+!build/installer.iss
+!build/build_installer.ps1
+
 dist/
 out/
 target/
