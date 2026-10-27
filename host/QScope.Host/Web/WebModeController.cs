@@ -98,6 +98,9 @@ public class WebModeController
 
     public bool CanRecordSourceChanges => (_workdir != null && _url == null) || _mappedDir != null;
 
+    /// <summary>未保存的改动条数（更新前守门用：有改动就别让用户装完丢数据）。</summary>
+    public int PendingChangeCount => _changes.Count;
+
     public int ChangesCount => _changes.Count;
 
     /// <summary>当前 DOM 树集合（主窗口切到网页模式时作为 Tree 的 ItemsSource）。</summary>

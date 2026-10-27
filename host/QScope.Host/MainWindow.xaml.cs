@@ -943,7 +943,7 @@ public partial class MainWindow : Window
                     $"已是最新版本（v{Services.Updater.CurrentVersion.ToString(3)}）。");
                 return;
             }
-            Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url);
+            Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url, PendingChangesGuard);
         }
         catch (Exception ex)
         {
@@ -951,6 +951,16 @@ public partial class MainWindow : Window
                 "检查更新失败：" + ex.Message + "\n\n请确认网络能访问更新源。");
         }
     }
+
+    /// <summary>
+    /// 更新安装前的守门：网页模式还有未保存改动时返回提示文本（阻止安装）。
+    /// 装新版本会重启进程，没保存的改动等于丢了——不能靠用户自己记得。
+    /// </summary>
+    private string? PendingChangesGuard()
+        => _web.PendingChangeCount > 0
+            ? $"网页模式还有 {_web.PendingChangeCount} 处未保存的改动。"
+              + "请先「保存修改」或撤销后再更新（更新会重启程序，未保存的改动会丢失）。"
+            : null;
 
     /// <summary>启动 3 秒后的静默检查：失败只写日志（刚开机网络未必就绪），发现新版才弹窗。</summary>
     private async Task AutoCheckUpdateAsync()
@@ -961,7 +971,7 @@ public partial class MainWindow : Window
             if (found != null)
             {
                 AppendLog($"发现新版本 v{found.Value.VersionText}，可在「帮助 → 检查更新」里安装");
-                Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url);
+                Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url, PendingChangesGuard);
             }
         }
         catch (Exception ex)
