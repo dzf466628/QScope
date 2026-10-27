@@ -938,6 +938,136 @@ public partial class MainWindow : Window
 
     private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => Views.ShortcutsDialog.Show(this);
 
+    // ---------------- 复制 / 粘贴样式 ----------------
+
+    /// <summary>
+    /// 样式剪贴板。键用两侧通用的名字：复制时各自从自己的模型里读，
+    /// 粘贴时各自翻译成自己的命令（PyQt → SETMANY，网页 → ApplySet 批量），
+    /// 剪贴板里不掺任何模式细节。
+    /// </summary>
+    private sealed record StyleClip(string Source, List<KeyValuePair<string, string>> Items);
+    private StyleClip? _styleClip;
+
+    private static KeyValuePair<string, string> Kv(string key, string value) => new(key, value);
+
+    /// <summary>
+    /// 提取"外观"类属性。**刻意不复制尺寸与边距**：把 A 的 40×24、8px 边距搬到 B 上，
+    /// 那不是"样式像"，那是把布局一起搬过去——多数时候是破坏而不是想要的效果。
+    /// </summary>
+    private List<KeyValuePair<string, string>>? CollectStyleClip()
+    {
+        var items = new List<KeyValuePair<string, string>>();
+        if (_mode == "qt")
+        {
+            var n = _selected;
+            if (n == null) return null;
+            var f = n.Font;
+            if (f != null)
+            {
+                // 文字颜色只认 fg（QSS color 通道，与面板「文字颜色」同一条路）
+                if (!string.IsNullOrWhiteSpace(n.Fg)) items.Add(Kv("fg", n.Fg));
+                if (f.Size > 0) items.Add(Kv("fontSize", f.Size.ToString()));
+                if (!string.IsNullOrWhiteSpace(f.Family)) items.Add(Kv("fontFamily", f.Family));
+                items.Add(Kv("bold", f.Bold ? "1" : "0"));
+                items.Add(Kv("italic", f.Italic ? "1" : "0"));
+                items.Add(Kv("underline", f.Underline ? "1" : "0"));
+            }
+            if (!string.IsNullOrWhiteSpace(n.Bg)) items.Add(Kv("bg", n.Bg));
+            if (n.Alignment is { } al) items.Add(Kv("alignment", al.ToString()));
+            if (!string.IsNullOrWhiteSpace(n.Radius)) items.Add(Kv("radius", n.Radius));
+            if (!string.IsNullOrWhiteSpace(n.HoverBg)) items.Add(Kv("hoverBg", n.HoverBg));
+            if (!string.IsNullOrWhiteSpace(n.HoverFg)) items.Add(Kv("hoverFg", n.HoverFg));
+        }
+        else if (_mode == "web")
+        {
+            var n = _web.SelectedNode;
+            if (n == null) return null;
+            var s = n.Style;
+            if (!string.IsNullOrWhiteSpace(s.Color)) items.Add(Kv("color", s.Color));
+            if (!string.IsNullOrWhiteSpace(s.Background)
+                && !string.Equals(s.Background, "transparent", StringComparison.OrdinalIgnoreCase))
+                items.Add(Kv("background-color", s.Background));
+            if (s.FontSize > 0) items.Add(Kv("font-size", s.FontSize.ToString("0.##") + "px"));
+            if (!string.IsNullOrWhiteSpace(s.FontFamily)) items.Add(Kv("font-family", s.FontFamily));
+            items.Add(Kv("font-weight", s.Bold ? "bold" : "normal"));
+            items.Add(Kv("font-style", s.Italic ? "italic" : "normal"));
+            // computed 的 text-align 可能是 start/end，统一归一成 left/right 再复制
+            var ta = (s.TextAlign ?? "").Trim().ToLowerInvariant();
+            if (ta is "left" or "center" or "right" or "justify") items.Add(Kv("text-align", ta));
+            else if (ta == "start") items.Add(Kv("text-align", "left"));
+            else if (ta == "end") items.Add(Kv("text-align", "right"));
+            if (s.BorderWidth > 0) items.Add(Kv("border-width", s.BorderWidth.ToString("0.##") + "px"));
+            if (!string.IsNullOrWhiteSpace(s.BorderStyle)
+                && !string.Equals(s.BorderStyle, "none", StringComparison.OrdinalIgnoreCase))
+                items.Add(Kv("border-style", s.BorderStyle));
+            if (!string.IsNullOrWhiteSpace(s.BorderColor)) items.Add(Kv("border-color", s.BorderColor));
+            if (s.BorderRadius > 0) items.Add(Kv("border-radius", s.BorderRadius.ToString("0.##") + "px"));
+            if (s.Opacity < 0.999) items.Add(Kv("opacity", s.Opacity.ToString("0.##")));
+            if (!string.IsNullOrWhiteSpace(s.ZIndex)) items.Add(Kv("z-index", s.ZIndex));
+            if (!string.IsNullOrWhiteSpace(s.Cursor)) items.Add(Kv("cursor", s.Cursor));
+            if (!string.IsNullOrWhiteSpace(s.BackgroundImage)
+                && !string.Equals(s.BackgroundImage, "none", StringComparison.OrdinalIgnoreCase))
+                items.Add(Kv("background-image", s.BackgroundImage));
+        }
+        return items;
+    }
+
+    private void MenuCopyStyle_Click(object sender, RoutedEventArgs e)
+    {
+        var items = CollectStyleClip();
+        if (items == null)
+        {
+            AppendLog("先选中一个控件（或网页元素），再复制样式");
+            return;
+        }
+        if (items.Count == 0)
+        {
+            AppendLog("这个节点没有可复制的外观属性");
+            return;
+        }
+        string source = _mode == "qt"
+            ? (string.IsNullOrWhiteSpace(_selected?.Name) ? _selected?.Role ?? "控件" : _selected!.Name)
+            : $"{_web.SelectedNode?.Tag}#{_web.SelectedNode?.IdAttr}";
+        _styleClip = new StyleClip(source, items);
+        AppendLog($"已复制 {items.Count} 项外观样式（来自 {source}）：{string.Join(" / ", items.Select(i => i.Key))}");
+    }
+
+    private async void MenuPasteStyle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_styleClip == null)
+        {
+            AppendLog("样式剪贴板是空的：先选中来源控件，点「编辑 → 复制样式」");
+            return;
+        }
+        var items = _styleClip.Items;
+        if (_mode == "qt")
+        {
+            var n = _selected;
+            if (n == null)
+            {
+                AppendLog("先选中要套样式的控件");
+                return;
+            }
+            // 一次 SETMANY 只重抓一次树：逐条 SET 会把 N 次全树 dump 排在 UI 线程上
+            var json = System.Text.Json.JsonSerializer.Serialize(
+                items.Select(i => new[] { i.Key, i.Value }));
+            _session.SendCommand($"SETMANY:{n.Id[1..]}:{json}");
+            AppendLog($"粘贴 {items.Count} 项样式 → {n.Name}（来自 {_styleClip.Source}）");
+        }
+        else if (_mode == "web")
+        {
+            var target = _web.SelectedNode;
+            if (target == null)
+            {
+                AppendLog("先选中要套样式的元素");
+                return;
+            }
+            string name = $"{target.Tag}#{target.IdAttr}";
+            int applied = await _web.PasteStyleAsync(items);
+            AppendLog($"粘贴 {applied} 项样式 → {name}（来自 {_styleClip.Source}）");
+        }
+    }
+
     /// <summary>
     /// 「按网址打开」：dev server / 远程页面的只读会话。
     ///

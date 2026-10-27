@@ -309,6 +309,35 @@ public class WebModeController
         }
     }
 
+    /// <summary>当前选中的网页节点（主窗口「复制样式」用）。</summary>
+    public WebNode? SelectedNode => _selected;
+
+    /// <summary>
+    /// 把一组样式套到当前选中的元素上（「粘贴样式」）。
+    /// 走的是 ApplySet 同一条通道，所以每一项都会进改动记录 ——
+    /// 网页模式下粘贴出来的样式一样能「保存修改」写回源码。
+    /// </summary>
+    public async Task<int> PasteStyleAsync(IReadOnlyList<KeyValuePair<string, string>> items)
+    {
+        var n = _selected;
+        if (n == null || items.Count == 0) return 0;
+        var identity = n.IdentityPath.ToList();
+        int applied = 0;
+        foreach (var kv in items)
+        {
+            try
+            {
+                await ApplySet(n.Path, n.IdAttr, n.ClassAttr, n.Tag, identity, kv.Key, kv.Value);
+                applied++;
+            }
+            catch (Exception ex)
+            {
+                Log?.Invoke($"粘贴样式失败（{kv.Key}）：{ex.Message}");
+            }
+        }
+        return applied;
+    }
+
     // ---------------- 刷新（由 MainWindow「重抓」按钮路由） ----------------
     /// <summary>重新加载页面。有未保存改动时先弹窗确认去留；返回是否真正执行了刷新。</summary>
     public bool ReloadPage()

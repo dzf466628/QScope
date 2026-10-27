@@ -291,6 +291,56 @@ def main() -> None:
         except OSError:
             pass
 
+        # 6.6) SETMANY：一次下发多条属性、只重抓一次树（「粘贴样式」走这条通道）。
+        # 同时钉住一条曾经不一致的口径：fg 面板写的是 QSS、以前却只从调色板读，
+        # 于是"改完文字颜色，下一帧又跳回原色"。现在读跟着写走。
+        try:
+            with open(tree_file, "r", encoding="utf-8") as f:
+                many_before = json.load(f).get("version", 0)
+        except (OSError, json.JSONDecodeError):
+            many_before = 0
+        proc.stdin.write(f'SETMANY:{updated["id"][1:]}:'
+                         '[["fg","#FF0000"],["fontSize","18"]]\n')
+        proc.stdin.flush()
+
+        many_node = None
+
+        def setmany_applied(line: str) -> bool:
+            nonlocal many_node
+            if not line.startswith("QSCOPE=tree"):
+                return False
+            try:
+                with open(tree_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                return False
+            if data.get("version", 0) <= many_before:
+                return False
+
+            def find(n):
+                if n.get("objectName") == "okButton":
+                    return n
+                for c in n.get("children", []):
+                    hit = find(c)
+                    if hit:
+                        return hit
+                return None
+
+            for w in data.get("windows", []):
+                hit = find(w)
+                if hit:
+                    many_node = hit
+                    return True
+            return False
+
+        if read_until(setmany_applied, 10) is None:
+            fail("SETMANY 后未收到更新的树")
+        if (many_node.get("fg") or "").upper() != "#FF0000":
+            fail(f"SETMANY 未改文字颜色（或 QSS 没被读回来）：{many_node.get('fg')!r}")
+        if (many_node.get("font") or {}).get("size") != 18:
+            fail(f"SETMANY 未改字号：{(many_node.get('font') or {}).get('size')!r}")
+        print("[e2e] SETMANY 一次应用 fg + fontSize，且 fg 以 QSS 为准读回")
+
         # 7) QUIT 应让进程自行退出
         proc.stdin.write("QUIT\n")
         proc.stdin.flush()

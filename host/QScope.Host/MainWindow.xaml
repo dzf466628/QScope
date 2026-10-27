@@ -256,6 +256,9 @@
                     <MenuItem Header="拾取元素" InputGestureText="Ctrl+P" Click="MenuPick_Click"/>
                     <MenuItem Header="撤销上一条改动" InputGestureText="Ctrl+Z" Click="MenuUndo_Click"/>
                     <Separator Style="{StaticResource MenuSeparatorStyle}"/>
+                    <MenuItem Header="复制样式" Click="MenuCopyStyle_Click"/>
+                    <MenuItem Header="粘贴样式" Click="MenuPasteStyle_Click"/>
+                    <Separator Style="{StaticResource MenuSeparatorStyle}"/>
                     <MenuItem Header="保存修改到源码…" Click="BtnSaveAll_Click"
                               IsEnabled="{Binding IsEnabled, ElementName=BtnSaveAll}"/>
                     <MenuItem Header="放弃未保存改动" Click="BtnDiscardAll_Click"

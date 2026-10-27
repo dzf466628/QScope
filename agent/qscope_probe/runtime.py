@@ -1134,6 +1134,48 @@ class ProbeRuntime:
         except Exception as e:
             self.log(f"SET {prop} error: {e!r}")
 
+    def handle_set_many(self, payload: str) -> None:
+        """格式 SETMANY:<hexid>:<json [[prop, value], ...]>。
+
+        用途是「粘贴样式」：一次套十几项属性。逐个 SET 会触发同样多次全树 dump
+        （200 控件约 0.13s/次，粘一次就卡一秒多），这里合并成一次。
+        每一项仍然单独记 undo 和 user_changes，所以 Ctrl+Z 与源码回写的行为
+        跟逐条改完全一致 —— 批量只是省掉中间那些 dump。
+        """
+        try:
+            hexid, raw = payload.split(":", 1)
+        except ValueError:
+            self.log(f"bad SETMANY: {payload!r}")
+            return
+        w = self.find_widget(hexid)
+        if w is None:
+            self.log(f"SETMANY widget not found: {hexid}")
+            return
+        try:
+            pairs = json.loads(raw)
+        except Exception as e:
+            self.log(f"SETMANY bad json: {e!r}")
+            return
+        applied = 0
+        errors: list[str] = []
+        for item in pairs:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            prop, value = str(item[0]), str(item[1])
+            try:
+                self._push_undo(w, prop)
+                self.apply_set(w, prop, value)
+                self._user_changes.setdefault(w, {})[prop] = value
+                applied += 1
+            except Exception as e:
+                errors.append(f"{prop}: {e!r}")
+        if applied and w is self.selected_widget:
+            self.highlight(w, "#FF3296", select=True)
+        suffix = f"（{len(errors)} 项失败：{'; '.join(errors[:3])}）" if errors else ""
+        self.log(f"SETMANY_OK: {applied}/{len(pairs)}{suffix}")
+        if applied:
+            self.dump("setmany")
+
     def handle_set_segment(self, payload: str) -> None:
         """格式 SETSEG:<hexid>:<segmentIndex>:<prop>:<value>。"""
         parts = payload.split(":", 3)
@@ -1904,6 +1946,8 @@ class ProbeRuntime:
                     self.select_by_id(line[7:].strip())
                 elif line.startswith("SET:"):
                     self.handle_set(line[4:])
+                elif line.startswith("SETMANY:"):
+                    self.handle_set_many(line[8:])
                 elif line.startswith("UNSET:"):
                     self.handle_unset(line[6:])
                 elif line.startswith("SETSEG:"):

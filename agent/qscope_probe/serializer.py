@@ -82,6 +82,26 @@ def _ptr(obj):
         return id(obj)
 
 
+def _qss_color(css: str, prop: str) -> str | None:
+    """从控件 QSS 里取一条颜色声明（只认 #hex，取不到返回 None）。
+
+    面板改颜色走的是 QSS（`_style_override`），但以前 `fg`/`bg` 只从调色板读——
+    两边不是同一个来源，于是"改完文字颜色，下一帧面板又跳回原色"。
+    这里让读跟着写走：QSS 里有 #hex 就用它，没有才回落调色板。
+    只认 #hex 是刻意的：命名色/rgb() 解析不可靠，宁可不认也别显示错。
+    """
+    if not css:
+        return None
+    try:
+        pattern = (r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})"
+                   if prop == "color"
+                   else r"background-color\s*:\s*(#[0-9a-fA-F]{6})")
+        m = re.search(pattern, css)
+        return m.group(1).upper() if m else None
+    except Exception:
+        return None
+
+
 def _safe(call, default=None):
     try:
         return call()
@@ -885,10 +905,14 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
         except Exception:
             pass
     pal = _safe(lambda: w.palette())
+    css_now = _safe(lambda: w.styleSheet(), "") or ""
     if pal is not None:
-        node["fg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.WindowText)))
-        node["bg"] = _hex(_safe(lambda: pal.color(QPalette.ColorRole.Window)))
-    node["styleSheet"] = _safe(lambda: w.styleSheet(), "") or ""
+        # QSS 优先（面板改颜色写的就是 QSS），否则回落调色板 —— 读写同源
+        node["fg"] = (_qss_color(css_now, "color")
+                      or _hex(_safe(lambda: pal.color(QPalette.ColorRole.WindowText))))
+        node["bg"] = (_qss_color(css_now, "background-color")
+                      or _hex(_safe(lambda: pal.color(QPalette.ColorRole.Window))))
+    node["styleSheet"] = css_now
     # 圆角当前值：从控件 QSS 里解析 border-radius（面板回显用；没有就留空）
     node["radius"] = _safe(
         lambda: re.search(r"border-radius\s*:\s*(\d+(?:\.\d+)?)px",
