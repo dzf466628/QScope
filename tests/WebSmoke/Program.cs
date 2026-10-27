@@ -1453,6 +1453,84 @@ public static class Program
         }
     }
 
+    // 9.5) OPT-016：Shadow DOM（open）与同源 iframe 的枚举、实时改、预览定位、回写跳过。
+    // 路径模型用 " >>> " 标记文档边界：host路径 >>> 子文档内相对段。
+    {
+        var navShadow = new TaskCompletionSource<bool>();
+        void ShadowNavHandler(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+            => navShadow.TrySetResult(e.IsSuccess);
+        cv.NavigationCompleted += ShadowNavHandler;
+        cv.Navigate("https://qscope.app/shadow-test.html");
+        bool shadowNavOk = await Task.WhenAny(navShadow.Task, Task.Delay(20000)) == navShadow.Task && navShadow.Task.Result;
+        cv.NavigationCompleted -= ShadowNavHandler;
+        Check("shadow/iframe 夹具页面加载成功", shadowNavOk);
+
+        bool probeReady = false;
+        for (int i = 0; i < 80 && !probeReady; i++)
+        {
+            await Task.Delay(200);
+            var r0 = await cv.ExecuteScriptAsync(
+                "typeof window.__qscope === 'object' && window.__qscope.enum ? 'ready' : ''");
+            probeReady = r0.Contains("ready");
+        }
+        var shadowDom = await cv.ExecuteScriptAsync("__qscope.enum()");
+        Check("枚举：shadow 内元素进树（卡片标题）",
+            shadowDom.Contains("卡片标题") && shadowDom.Contains(">>>"),
+            shadowDom.Length > 200 ? shadowDom[..200] : shadowDom);
+        Check("枚举：同源 iframe 内容进树（内嵌文字）",
+            shadowDom.Contains("内嵌文字") && shadowDom.Contains("body > iframe >>> body > b"),
+            "");
+
+        // 实时改：resolve 逐段降入 shadowRoot，改完在 shadow 内读 computed
+        var setShadow = await cv.ExecuteScriptAsync(
+            "__qscope.set('body > my-card >>> h3', 'color', '#00AA33')");
+        var shadowColor = await cv.ExecuteScriptAsync(
+            "var el=__qscope.resolve('body > my-card >>> h3');" +
+            "el?getComputedStyle(el).color:'(resolve 失败)'");
+        Check("实时改：shadow 内元素生效（resolve 逐段降入）",
+            setShadow.Contains("\"ok\":true") && shadowColor.Contains("0, 170, 51"),
+            $"{setShadow} / {shadowColor}");
+
+        // iframe 内元素：经 contentDocument 解析
+        var setIframe = await cv.ExecuteScriptAsync(
+            "__qscope.set('body > iframe >>> body > b', 'color', '#AA0000')");
+        var iframeColor = await cv.ExecuteScriptAsync(
+            "var f=document.getElementById('inner');var el=f.contentDocument.getElementById('ib');" +
+            "el?getComputedStyle(el).color:'(iframe 不可达)'");
+        Check("实时改：同源 iframe 内元素生效",
+            setIframe.Contains("\"ok\":true") && iframeColor.Contains("170, 0, 0"),
+            $"{setIframe} / {iframeColor}");
+
+        // 预览定位：截图脚本复用 __qscope.resolve（这里只验证矩形能取到）
+        var rect = await cv.ExecuteScriptAsync(
+            QScope.Host.Web.WebBridge.BuildElementRectScript("body > my-card >>> h3"));
+        Check("元素预览：跨文档路径能取到矩形（走 __qscope.resolve）",
+            rect.Contains("\"w\":") && !rect.Contains("null"), rect.Length > 120 ? rect[..120] : rect);
+
+        // 回写：跨文档路径必须明确 Skipped——shadow 内容是脚本渲染的，iframe 内容在另一文档
+        var crossPatch = QScope.Host.Web.WebPatcher.Build(root, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "index.html", ElementPath = "body > my-card >>> h3",
+                Prop = "color", Value = "#00AA33",
+            },
+        });
+        Check("回写：跨文档路径明确跳过（不猜源码位置）",
+            crossPatch.TotalEdits == 0
+            && crossPatch.Skipped.Any(m => m.Contains("Shadow DOM") || m.Contains("iframe")),
+            string.Join(" | ", crossPatch.Skipped));
+
+        // 恢复主页面，不影响后续用例
+        var navBack3 = new TaskCompletionSource<bool>();
+        void NavBack3Handler(object? s2, CoreWebView2NavigationCompletedEventArgs e2)
+            => navBack3.TrySetResult(e2.IsSuccess);
+        cv.NavigationCompleted += NavBack3Handler;
+        cv.Navigate("https://qscope.app/index.html");
+        await Task.WhenAny(navBack3.Task, Task.Delay(20000));
+        cv.NavigationCompleted -= NavBack3Handler;
+    }
+
     // 10) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
     string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_" + Guid.NewGuid().ToString("N"));
     string envBehavior;

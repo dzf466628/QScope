@@ -209,6 +209,15 @@ public static class WebPatcher
         foreach (var c in changes)
         {
             if (string.IsNullOrEmpty(c.PagePath) || string.IsNullOrEmpty(c.ElementPath)) continue;
+            // 跨文档路径（shadow DOM / iframe 内容，cssPath 用 " >>> " 标记边界）：
+            // shadow 内容是脚本渲染的、源码里根本没有；iframe 内容在另一个文档里，
+            // 对应哪个文件与哪段源码都不是本页能回答的。如实跳过，不猜。
+            if (c.ElementPath.Contains(">>>", StringComparison.Ordinal))
+            {
+                result.Skipped.Add($"{c.PagePath} · {c.ElementPath} · {c.Prop}：Shadow DOM / iframe "
+                    + "内容不在本页源码里（脚本渲染或另一文档），无法回写；页面上的实时效果保留");
+                continue;
+            }
             if (!byFile.TryGetValue(c.PagePath, out var byElement))
             {
                 byElement = new Dictionary<string, List<Change>>(StringComparer.Ordinal);

@@ -11,6 +11,11 @@
  */
 (() => {
   if (window.__qscope) return;
+  // 只在顶层文档运行：iframe 里的文档由主文档的枚举/resolve 统一处理
+  // （否则 iframe 内的探针会用自己的短路径上报，在主文档里错误命中同名元素）
+  try {
+    if (window.top !== window) return;
+  } catch (_) { /* 跨源访问 top 被拒：说明在 iframe 里，同样不运行 */ }
   try {
 
   var IGNORE_TAGS = { SCRIPT: 1, STYLE: 1, META: 1, LINK: 1, TITLE: 1,
@@ -36,12 +41,11 @@
 
   // CSS 路径：body > section:nth-of-type(2) > h1 —— 与宿主/回写共用同一寻径规则。
   // nth-of-type 只数同标签元素兄弟，与空白文本节点无关。
-  function cssPath(el) {
-    if (el === document.documentElement) return "html";
-    if (el === document.body) return "body";
+  // 段内公共逻辑：相对某个根（shadowRoot / iframe 的 documentElement / 主文档 body）的一段
+  function pathSegs(el, stopAt) {
     var parts = [];
     var cur = el;
-    while (cur && cur.nodeType === 1 && cur !== document.body) {
+    while (cur && cur.nodeType === 1 && cur !== stopAt) {
       var seg = cur.tagName.toLowerCase();
       var parent = cur.parentElement;
       if (parent) {
@@ -54,6 +58,38 @@
       parts.unshift(seg);
       cur = parent;
     }
+    return parts;
+  }
+
+  // 在 el.ownerDocument（主文档）里找承载该 iframe 文档的 <iframe> 元素。
+  // 只查主文档：iframe 套 iframe 的二级嵌套不支持（路径会退化为主文档同段）。
+  function findFrameHost(doc) {
+    try {
+      var frames = document.querySelectorAll("iframe");
+      for (var i = 0; i < frames.length; i++) {
+        if (frames[i].contentDocument === doc) return frames[i];
+      }
+    } catch (e) { /* 跨源 contentDocument 抛错：当不支持 */ }
+    return null;
+  }
+
+  function cssPath(el) {
+    if (el === document.documentElement) return "html";
+    if (el === document.body) return "body";
+    // 跨文档边界 1：open shadow root（closed 拿不到 root，天然不支持）。
+    // 形如 host路径 >>> shadow内相对段（shadowRoot 里没有 body，段不带 body 前缀）
+    var root = el.getRootNode ? el.getRootNode() : null;
+    if (root && root !== document && root.nodeType === 11) {
+      return cssPath(root.host) + " >>> " + pathSegs(el, root).join(" > ");
+    }
+    // 跨文档边界 2：同源 iframe 文档。段保留 body 前缀（querySelector 在那个文档里解析）
+    if (el.ownerDocument && el.ownerDocument !== document) {
+      var host = findFrameHost(el.ownerDocument);
+      if (host) {
+        return cssPath(host) + " >>> " + pathSegs(el, el.ownerDocument.documentElement).join(" > ");
+      }
+    }
+    var parts = pathSegs(el, document.body);
     parts.unshift("body");
     return parts.join(" > ");
   }
@@ -76,8 +112,24 @@
   function resolve(path) {
     if (path === "html") return document.documentElement;
     try {
-      // :nth-of-type 的 CSS 选择器语义与我们的生成规则一致
-      return document.querySelector(path);
+      // 跨文档边界（cssPath 的 " >>> "）：第一段在主文档，之后每段
+      // 降入前一元素的 shadowRoot（优先）或同源 iframe 的 contentDocument
+      if (path.indexOf(" >>> ") < 0) return document.querySelector(path);
+      var segs = path.split(" >>> ");
+      var cur = document.querySelector(segs[0]);
+      for (var i = 1; cur && i < segs.length; i++) {
+        var sel = segs[i];
+        var next = null;
+        try {
+          if (cur.shadowRoot) next = cur.shadowRoot.querySelector(sel);
+          else if (cur.tagName === "IFRAME") {
+            var d = cur.contentDocument;
+            next = d ? d.querySelector(sel) : null;
+          }
+        } catch (_) { next = null; }
+        cur = next;
+      }
+      return cur;
     } catch (e) {
       return null;
     }
@@ -201,6 +253,31 @@
         if (c.hasAttribute && c.hasAttribute("data-qscope")) continue; // 我们的 overlay
         var kn = enumNode(c, depth + 1, isSvgRoot(c));
         if (kn) kids.push(kn);
+      }
+      // open shadow root：内容当 host 的孩子枚举（closed 拿不到，天然不支持）
+      if (el.shadowRoot) {
+        var sc = el.shadowRoot.children;
+        for (var si = 0; si < sc.length; si++) {
+          var sc2 = sc[si];
+          if (IGNORE_TAGS[sc2.tagName]) continue;
+          if (sc2.hasAttribute && sc2.hasAttribute("data-qscope")) continue;
+          var skn = enumNode(sc2, depth + 1, false);
+          if (skn) kids.push(skn);
+        }
+      }
+      // 同源 iframe：内容当 iframe 的孩子枚举（跨源 contentDocument 不可达，保持叶子）
+      if (el.tagName === "IFRAME") {
+        try {
+          var idoc = el.contentDocument;
+          if (idoc && idoc.body) {
+            var ic = idoc.body.children;
+            for (var ii = 0; ii < ic.length; ii++) {
+              if (IGNORE_TAGS[ic[ii].tagName]) continue;
+              var ikn = enumNode(ic[ii], depth + 1, false);
+              if (ikn) kids.push(ikn);
+            }
+          }
+        } catch (_) { /* 跨源：保持 iframe 为叶子 */ }
       }
     }
     var rect = el.getBoundingClientRect();
@@ -546,6 +623,7 @@
     unset: unsetProp,
     pick: setPick,
     path: cssPath,
+    resolve: resolve,
   };
 
   send({ t: "ready" });

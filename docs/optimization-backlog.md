@@ -30,7 +30,7 @@
 | OPT-013 | 控件文本取值与角色覆盖（MRO 兜底 + 只读/可写标记） | PyQt 探针 | 高 | **已完成（2026-10-26）** |
 | OPT-014 | 网页表单/媒体状态位（disabled / value / checked / src / 破图） | 网页模式 | 中 | **已完成（2026-10-26）** |
 | OPT-015 | 回归可靠性：脚本退出码 + 孤儿回归入口 | 工程卫生 | 高 | **已完成（2026-10-26）** |
-| OPT-016 | 网页 Shadow DOM / iframe 内容枚举 | 网页模式 | 中 | 待定 |
+| OPT-016 | 网页 Shadow DOM / iframe 内容枚举 | 网页模式 | 中 | **已完成（2026-10-27）** |
 | OPT-017 | 全功能离屏检查（57 项断言 + 35 张截图） | 工程卫生 | 高 | **已完成（2026-10-26）** |
 | OPT-018 | 窗口与属性面板密度（低频段折叠 + 尺寸夹取） | 宿主 UI | 高 | **已完成（2026-10-26）** |
 | OPT-019 | 空兜底段不显示 + 返回/放弃入口挪进图标栏 | 宿主 UI | 高 | **已完成（2026-10-26）** |
@@ -1475,6 +1475,31 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
+
+## OPT-016 Shadow DOM / iframe 进树（已完成 2026-10-27）
+
+**为什么当初排到后面**：路径模型（`body > tag:nth-of-type`）是树过滤、补丁、撤销、预览四条线
+共用的骨架，动它要全线跟进。做完后的结论：真正要改的只有三处，因为**把边界建模成路径标记**
+而不是"第二种节点"。
+
+**设计**：cssPath 遇到跨文档边界（shadowRoot / 同源 iframe 文档）就产出
+`host路径 >>> 子文档内相对段`；`resolve` 按同样的分界逐段降入 `shadowRoot`（优先）或
+`contentDocument`。于是 **set / setattr / unset / 撤销 / 定位全部自动支持**——它们都走 resolve。
+枚举侧把 shadow children 与 iframe body children 当 host 的孩子。
+
+**三处跟进**：
+- 探针：cssPath/resolve/enumNode（约 90 行）；`window.top !== window` 的文档不装探针
+  ——否则 iframe 里的探针用自己的短路径上报，会在主文档错误命中同名元素；
+- 元素预览：`BuildElementRectScript` 优先走 `__qscope.resolve`（探针未就绪回退主文档）；
+- 回写：ElementPath 含 `>>>` 的改动**明确 Skipped**（shadow 内容是脚本渲染的，
+  iframe 内容在另一文档——对应哪个文件不是本页能回答的），页面实时效果保留。
+
+**已知边界**（能力边界，不是 bug）：closed shadow（JS 拿不到 root）、跨源 iframe（安全限制）、
+iframe 套 iframe 的二级嵌套（findFrameHost 只查主文档）。
+
+**验收**：`demo-web/shadow-test.html` 夹具（Web Component + srcdoc iframe），
+`WebSmoke` +7：shadow/iframe 枚举进树、实时改在 shadow 内与 iframe 内分别用 computed 验证、
+预览矩形能取到、回写明确跳过。189 项 PASS。
 
 ## pytest 入口：不做（2026-10-27 判断）
 

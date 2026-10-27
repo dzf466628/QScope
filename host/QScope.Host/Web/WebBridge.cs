@@ -371,7 +371,10 @@ public class WebBridge
     /// 界面上只剩一句「暂无预览」。这个坑曾让整条预览链路静默失效。
     /// </summary>
     internal static string BuildElementRectScript(string cssPath) =>
-        "(function(){var el=document.querySelector(" + JsonEncode(cssPath) + ");" +
+        // 定位优先走 __qscope.resolve：它认识 shadow DOM / 同源 iframe 的 " >>> " 跨文档路径；
+        // 探针还没就绪（罕见）时回退主文档 querySelector
+        "(function(){var q=window.__qscope&&window.__qscope.resolve;" +
+        "var el=q?q(" + JsonEncode(cssPath) + "):document.querySelector(" + JsonEncode(cssPath) + ");" +
         "if(!el)return null;var r=el.getBoundingClientRect();" +
         "return {x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height," +
         "sx:window.scrollX,sy:window.scrollY,vw:window.innerWidth,vh:window.innerHeight};})()";

@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Copyright (C) 2026 dudu <https://duadu.cc> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- OPT-016 用夹具：open shadow root + 同源 iframe（srcdoc 继承父源）。
+     供 WebSmoke 验证「跨文档路径（>>> ）」的枚举、实时改与回写跳过。 -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Shadow</title>
+  <style>
+    #hostcard { display: block; border: 1px solid #999; padding: 8px; }
+  </style>
+</head>
+<body>
+  <my-card id="hostcard"></my-card>
+  <script>
+    class MyCard extends HTMLElement {
+      connectedCallback() {
+        if (!this.shadowRoot) {
+          var r = this.attachShadow({ mode: "open" });
+          r.innerHTML = '<h3 class="t">卡片标题</h3><p>阴影段落</p>';
+        }
+      }
+    }
+    customElements.define("my-card", MyCard);
+  </script>
+  <iframe id="inner" srcdoc="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;b id=&quot;ib&quot;&gt;内嵌文字&lt;/b&gt;&lt;/body&gt;&lt;/html&gt;" style="width:200px;height:60px;border:1px solid #ccc;"></iframe>
+</body>
+</html>
