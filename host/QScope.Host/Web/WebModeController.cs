@@ -136,7 +136,11 @@ public class WebModeController
             // 不再驱动控制器，否则会把 PyQt 模式的状态栏/搜索框冲掉。
             if (!IsActive) return;
             PageReady?.Invoke();
-            _owner.Dispatcher.InvokeAsync(async () => await PullTreeAsync("page"));
+            _owner.Dispatcher.InvokeAsync(async () =>
+            {
+                await PullTreeAsync("page");
+                await ReplayHoverChangesAsync();
+            });
         };
         _bridge.OnPageFailed += reason => _owner.Dispatcher.Invoke(() =>
         {
@@ -311,6 +315,38 @@ public class WebModeController
 
     /// <summary>当前选中的网页节点（主窗口「复制样式」用）。</summary>
     public WebNode? SelectedNode => _selected;
+
+    /// <summary>
+    /// 页面导航完成后，把本会话记录过的悬浮态（hover:）改动重新下发给探针。
+    ///
+    /// 为什么需要：:hover 的实时效果住在探针的内存记账表里，页面一刷新就没了；
+    /// 而宿主的改动记录还在——不重放的话，用户会面对"页面上看不见、保存时却
+    /// 会写进源码"的不一致。重放让三者（页面效果 / 面板回显 / 保存内容）重新对齐。
+    ///
+    /// 走 _bridge 直发而不是 ApplySet：改动已在 _changes 里，重放不能重复记录、
+    /// 不能压撤销栈。失败（元素不存在、结构变了）静默跳过——记录保留，仍可保存。
+    /// </summary>
+    private async Task ReplayHoverChangesAsync()
+    {
+        var hoverChanges = _changes
+            .Where(c => !c.IsAttribute && c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (hoverChanges.Count == 0) return;
+        int ok = 0;
+        foreach (var c in hoverChanges)
+        {
+            try
+            {
+                if (await _bridge.SetPropAsync(c.ElementPath, c.Prop, c.Value)) ok++;
+            }
+            catch { /* 单条失败不影响其余重放 */ }
+        }
+        if (ok > 0)
+        {
+            Log?.Invoke($"已恢复 {ok}/{hoverChanges.Count} 条悬浮态改动（页面刷新会清掉预览，这里自动重放）");
+            ScheduleTreeRefresh();
+        }
+    }
 
     /// <summary>
     /// 把一组样式套到当前选中的元素上（「粘贴样式」）。

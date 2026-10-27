@@ -1541,6 +1541,50 @@ public static class Program
         cv.NavigationCompleted -= NavBack3Handler;
     }
 
+    // 9.6) 悬浮态重放的**前提**验证（探针层）：:hover 的实时效果住在探针内存里，
+    // 导航到新文档后必须清空——宿主（WebModeController）据此在页面就绪后重放。
+    // 注意：宿主重放本身在这套测试里无法覆盖——WebSmoke 是裸探针层（不实例化
+    // WebModeController），UiSmoke 的网页场景是假树面板渲染（无 bridge/导航），
+    // HostSmoke 是 PyQt 工程。该链路以代码审查 + 编译验证，backlog 已标注。
+    {
+        async Task<bool> WaitProbeReadyAsync()
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                await Task.Delay(200);
+                var r = await cv.ExecuteScriptAsync(
+                    "typeof window.__qscope === 'object' && window.__qscope.enum ? 'ready' : ''");
+                if (r.Contains("ready")) return true;
+            }
+            return false;
+        }
+        async Task NavigateAndWaitAsync(string url)
+        {
+            var tcs = new TaskCompletionSource<bool>();
+            void H(object? sender, CoreWebView2NavigationCompletedEventArgs e) => tcs.TrySetResult(e.IsSuccess);
+            cv.NavigationCompleted += H;
+            cv.Navigate(url);
+            await Task.WhenAny(tcs.Task, Task.Delay(20000));
+            cv.NavigationCompleted -= H;
+            await WaitProbeReadyAsync();
+        }
+
+        Check("重放前提：主页探针就绪", await WaitProbeReadyAsync());
+        // index.html 真实存在的元素（之前误用了 attrs.html 的 nameBox，element not found）
+        var setReplay = await cv.ExecuteScriptAsync(
+            "__qscope.set('input#name-field', 'hover:background-color', '#00AA33')");
+        Check("重放前提：hover 改动已落账", setReplay.Contains("\"ok\":true"), setReplay);
+
+        await NavigateAndWaitAsync("https://qscope.app/shadow-test.html");
+        var goneAfterNav = await cv.ExecuteScriptAsync(
+            "(document.getElementById('qscope-hover')||{textContent:'(无样式表)'}).textContent");
+        Check("重放前提：导航到新文档后 hover 记账确已清空",
+            !goneAfterNav.Contains("#00AA33"),
+            "新文档样式表: " + goneAfterNav);
+
+        await NavigateAndWaitAsync("https://qscope.app/index.html");
+    }
+
     // 10) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
     string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_" + Guid.NewGuid().ToString("N"));
     string envBehavior;
