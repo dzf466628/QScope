@@ -520,13 +520,7 @@
                         <!-- 视口预设按钮组（OPT-054）：一击直达，取代两级下拉。
                              按钮由代码按 Viewports 列表生成，互斥选中 -->
                         <StackPanel x:Name="ViewportBtns" Orientation="Horizontal" Margin="8,0,0,0"/>
-                        <ToggleButton x:Name="BtnDarkScheme" Content="🌙 暗色" FontSize="11"
-                                      Padding="8,3" Margin="10,0,0,0"
-                                      Style="{StaticResource TogglePick}"
-                                      ToolTip="切换页面的暗色 / 亮色模式（prefers-color-scheme）。仅对支持暗色适配的页面生效"/>
-                        <Button x:Name="BtnViewportShot" Content="📷 截视口" FontSize="11"
-                                Padding="8,3" Margin="8,0,0,0"
-                                ToolTip="把当前预览视口截成 PNG 存到临时目录，路径写在日志里"/>
+
                     </StackPanel>
                 </Border>
                 <!-- 浏览器宿主：WebView2 由代码动态挂载/移除（HwndHost 常驻会在

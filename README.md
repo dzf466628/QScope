@@ -6,7 +6,7 @@
 
 **看得见、改得动、能回写源码**
 
-[![version](https://img.shields.io/badge/version-v1.3.0-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![version](https://img.shields.io/badge/version-v1.3.1-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
 [![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
 [![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)
@@ -254,8 +254,6 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 
 - **视口预设按钮组**：自适应 / 375 / 390 / 768 / 1024 / 1280 / 1920 一击直达，
   大于列宽时自动等比缩放整幅预览（CDP 设备模拟，media query / 响应式断点真实响应）
-- **🌙 暗色切换**：一键切换页面的 prefers-color-scheme，审查暗色适配用
-- **📷 截视口**：当前预览视口存 PNG（`%TEMP%\QScope\`），路径写日志
 - **页面错误自动转发**：页面自己的 `console.error` / 未捕获异常 / 被拒绝的 Promise
   自动出现在日志面板（`[page] [console.error] …`），不用开 F12
 

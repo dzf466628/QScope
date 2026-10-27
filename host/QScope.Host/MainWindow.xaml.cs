@@ -308,11 +308,6 @@ public partial class MainWindow : Window
             await AutoCheckUpdateAsync();
         };
 
-        // ---- 预览浏览器工具条：暗色切换 / 视口截图（OPT-055） ----
-        BtnDarkScheme.Checked += (_, _) => SetPreferredColorScheme(shouldDark: true);
-        BtnDarkScheme.Unchecked += (_, _) => SetPreferredColorScheme(shouldDark: false);
-        BtnViewportShot.Click += async (_, _) => await CaptureViewportAsync();
-
         // ---- Ctrl+Z：撤销上一条改动（目前网页模式支持，见 OPT-003） ----
         // 正在属性面板的输入框里打字时让给 TextBox 自己的文本撤销，不抢快捷键；
         // 其余情况一律当作"撤销上一条页面改动"。
@@ -1546,59 +1541,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---------------- 预览浏览器：暗色切换 / 视口截图 ----------------
-
-    /// <summary>
-    /// 切换页面的 prefers-color-scheme（暗 / 亮）。
-    /// 只对支持暗色适配的页面生效——不支持的话页面纹丝不动，这不丢人，说清楚就行。
-    /// </summary>
-    private void SetPreferredColorScheme(bool shouldDark)
-    {
-        if (_mode != "web") return;
-        var core = _browser.CoreWebView2;
-        if (core == null) return;
-        try
-        {
-            core.Profile.PreferredColorScheme = shouldDark
-                ? Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Dark
-                : Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Light;
-            AppendLog(shouldDark
-                ? "已请求页面使用暗色配色（prefers-color-scheme: dark）"
-                : "已请求页面使用亮色配色（prefers-color-scheme: light）");
-        }
-        catch (Exception ex)
-        {
-            AppendLog("暗色切换失败：" + ex.Message);
-            BtnDarkScheme.IsChecked = false;
-        }
-    }
-
-    /// <summary>
-    /// 把当前预览视口截成 PNG（CoreWebView2.CapturePreviewAsync，含页面全部可见内容），
-    /// 存进临时目录，路径写日志——审查界面时的"存证"按钮。
-    /// </summary>
-    private async Task CaptureViewportAsync()
-    {
-        if (_mode != "web") return;
-        var core = _browser.CoreWebView2;
-        if (core == null) return;
-        try
-        {
-            var dir = Path.Combine(Path.GetTempPath(), "QScope");
-            Directory.CreateDirectory(dir);
-            // 文件名带毫秒：连点两次不会互相覆盖
-            var path = Path.Combine(dir, $"web-viewport-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
-            await core.CapturePreviewAsync(
-                Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, fs);
-            AppendLog($"视口截图已保存：{path}");
-        }
-        catch (Exception ex)
-        {
-            AppendLog("视口截图失败：" + ex.Message);
-        }
-    }
-
     // ---------------- 浏览器视口预设 ----------------
 
 
@@ -1615,11 +1557,13 @@ public partial class MainWindow : Window
         var core = _browser.CoreWebView2;
         if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
 
-        // 缩放交给 CDP 的 scale（见 WebViewport 注释）：不要再设 ZoomFactor ——
-        // 两者会叠加，页面真实的布局宽度会变成「预设 ÷ 缩放」，
-        // 1280×800 这种横版预设就完全失效（实测按 3919px 排版）。
+        // 缩放组合必须与 ViewportSmoke 验证过的一致：ZoomFactor = scale 且
+        // width = 预设 × scale。两个文件的注释曾经互相矛盾，这里统一成实测结论：
+        // · width=预设 + ZoomFactor=scale   → 布局 = 预设/scale（1280 按 3919px 排版，坏）
+        // · width=预设×scale + ZoomFactor=1 → 布局 = 预设×scale（375 在窄预览区变 350，坏）
+        // · width=预设×scale + ZoomFactor=scale → 布局 = 预设 ✓（ViewportSmoke 实测）
         double scale = Web.WebViewport.ComputeZoom(BrowserHost.ActualWidth, opt.Width);
-        try { _browser.ZoomFactor = 1.0; } catch { /* 未就绪忽略 */ }
+        try { _browser.ZoomFactor = scale; } catch { /* 未就绪忽略 */ }
 
         if (Web.WebViewport.ZoomClampedLow(BrowserHost.ActualWidth, opt.Width))
             AppendLog($"预览区太窄（{BrowserHost.ActualWidth:F0}px），" +

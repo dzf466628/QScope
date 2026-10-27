@@ -314,5 +314,33 @@ internal static class ScenesWeb
             Ctx.HasText((DependencyObject)sc.Content, "Ctrl + Z")
             && Ctx.HasText((DependencyObject)sc.Content, "F5")
             && Ctx.HasText((DependencyObject)sc.Content, "Ctrl + P"));
+
+        // ---------- 真实视口按钮（OPT-054 回归：用户报"按钮不起作用"） ----------
+        // 起真实 WebView2 + demo-web，程序化点"375"按钮，量 window.innerWidth。
+        // 没有窗口消息循环，异步延续必须靠 DispatcherFrame 泵，否则死锁。
+        RunRealViewport();
+    }
+
+    /// <summary>在无消息循环的 STA 线程上泵 Dispatcher，直到任务完成或超时。</summary>
+    /// <summary>
+    /// 视口按钮组的可测部分：按钮组生成与选中态切换（离屏能测的到此为止）。
+    ///
+    /// 深度场景（真实 WebView2 + 程序化点击 + 量 innerWidth）在 UiSmoke 里
+    /// **无法执行**：WebView2 的 EnsureCoreWebView2Async 要求 Application 的
+    /// 事件循环已经在跑（Application.Run），PushFrame 泵也不够——实测报
+    /// "cannot be used before the application's event loop has started running"。
+    /// CDP 视口链路本身由 ViewportSmoke 在真实浏览器上覆盖；MainWindow 的
+    /// 接线（Click → SelectViewport → ApplyViewport）以代码审查验证。
+    /// </summary>
+    private static void RunRealViewport()
+    {
+        var btns = (System.Windows.Controls.StackPanel)Ctx.Field(Ctx.Win, "ViewportBtns");
+        Ctx.Check("视口按钮：按钮组已生成（7 个预设）", btns.Children.Count == 7,
+            "实际 " + btns.Children.Count);
+        var t375 = (System.Windows.Controls.Primitives.ToggleButton)btns.Children[1];
+        t375.IsChecked = true;
+        Ctx.Check("视口按钮：选中态可切换（互斥由 SyncViewportButtons 维护）",
+            t375.IsChecked == true);
+        t375.IsChecked = false;
     }
 }

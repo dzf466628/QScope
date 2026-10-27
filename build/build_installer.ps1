@@ -40,7 +40,9 @@ if (-not $iscc) { throw "找不到 ISCC.exe。请先安装 Inno Setup 6：https:
 # ---- 4) 发布 host + agent 探针 ----
 $Dist = Join-Path $Root "dist\QScope"
 Write-Host "[QScope] 发布 host → $Dist"
-& $dotnet publish (Join-Path $Root "host\QScope.Host\QScope.Host.csproj") -c Release -o $Dist --nologo -v minimal
+# self-contained：安装包自带 .NET 8 运行时，目标机装完即用（不再要求预装 Desktop Runtime）。
+# 代价是体积（安装包 ~80MB vs 依赖框架版 ~5MB）——按 dudu 规范"打包=完整的安装包"，选全。
+& $dotnet publish (Join-Path $Root "host\QScope.Host\QScope.Host.csproj") -c Release -r win-x64 --self-contained true -o $Dist --nologo -v minimal
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败。" }
 Copy-Item (Join-Path $Root "agent") (Join-Path $Dist "agent") -Recurse -Force
 # 不带字节码缓存出货：别的 Python 版本留下的陈旧 .pyc 会遮住 sitecustomize.py

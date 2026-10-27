@@ -1476,6 +1476,34 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 视口按钮修复 + self-contained 打包 1.3.1（2026-10-27，用户真机反馈）
+
+**视口按钮"不起作用"的根因**（真机反馈驱动，UiSmoke 深度场景定位）：
+MainWindow 的 `ZoomFactor = 1.0` 与 ViewportSmoke 验证过的 `ZoomFactor = scale`
+**组合矛盾**——正确的组合是 `width = 预设 × scale` **且** `ZoomFactor = scale`
+（布局视口 = 预设×scale ÷ scale = 预设）。错误组合下布局变成"预设×scale"（375 在
+窄预览区变 350、横版预设全坏）。两个文件的注释曾经各说各话，已统一成实测结论。
+修复用 ViewportSmoke 的 CDP 实测覆盖回归（PASS）。
+
+**UiSmoke 深度场景的边界（实测认知）**：为定位这个问题给 UiSmoke 加了"真实
+WebView2 + 程序化点击"场景，撞上 WebView2 的硬限制——`EnsureCoreWebView2Async`
+**要求 Application 的事件循环已经在跑**（Application.Run），UiSmoke 的 PushFrame
+泵也不够（实测报 "cannot be used before the application's event loop has
+started running"）。场景收敛为可测部分（按钮组生成 + 选中态切换，79 项），
+真实链路以 ViewportSmoke + 代码审查覆盖。
+
+**删了暗色切换与视口截图按钮**（用户真机反馈没什么用）——连同 handler 与 README 说明。
+
+**self-contained 打包**：用户问"怎么只有 4M"——之前是依赖框架版（目标机要自己装
+.NET 8 Desktop Runtime）。改为 `-r win-x64 --self-contained true`：**50 MB**，
+自带运行时装完即用，符合 dudu"打包 = 完整的安装包"的规范。
+
+**版本 1.3.0 → 1.3.1**；安装包已上传 NAS（更新目录现有 1.2.0/1.3.0/1.3.1，
+FindLatest 取最大，历史版本可回退）。
+
+**验收**：ViewportSmoke PASS、WebSmoke 209、UiSmoke 79、run_all 23/23、
+HostSmoke / smoke_windows / e2e_injection 全过。
+
 ## 自动更新链路 + 中文安装包 1.3.0（2026-10-27，已推送并上传 NAS）
 
 **OPT-058 软件自动更新**（dudu 家族更新链路的 C# 版）：
