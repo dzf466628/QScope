@@ -32,11 +32,14 @@ public static class ProbeCleanup
     /// <summary>
     /// 命令行是否指向"同一工程的入口"。
     ///
-    /// 命中条件：命令行含入口文件名，且**工程路径或解释器路径至少命中一个**。
-    /// - 入口以绝对路径启动时（QScope 就是这种），命令行里必然带工程目录；
-    /// - 有些工程用相对入口启动，此时命令行里只有 `main.py`，但解释器路径
-    ///   （venv 下的 python.exe）本身就是强标识；
-    /// - 只有入口名、两个路径都不沾的进程一律不动（避免误杀别人的 python）。
+    /// 命中条件：命令行含入口文件名，且**工程路径命中**；或者入口名命中、
+    /// 解释器位于**工程目录之内**（venv / 工程自带解释器）。
+    ///
+    /// 为什么解释器这条必须限定在工程目录内：`C:\Python311\python.exe` 这种全局解释器
+    /// 是同一台机器上所有 Python 工程共用的。只凭"命令行含同一个解释器 + 入口都叫 main.py"
+    /// 就认定同工程，会把用户另一个正在跑的 main.py 一起杀掉（未保存数据直接没了）。
+    /// 早先的实现就是这条不设限的兜底。现在：全局解释器 + 不同工程目录 → 一律不动，
+    /// 宁可留一个残留进程让用户手动关。
     /// </summary>
     public static bool CommandLineMatches(string? commandLine, string? workdir, string? entryName, string? pythonExe)
     {
@@ -44,12 +47,16 @@ public static class ProbeCleanup
         if (string.IsNullOrWhiteSpace(entryName)) return false;
         if (!commandLine.Contains(entryName, StringComparison.OrdinalIgnoreCase)) return false;
 
-        if (!string.IsNullOrWhiteSpace(workdir) &&
-            commandLine.Contains(workdir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        string wd = (workdir ?? "").TrimEnd('\\', '/');
+        bool hasWorkdir = !string.IsNullOrWhiteSpace(wd);
+        if (hasWorkdir && commandLine.Contains(wd, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        return !string.IsNullOrWhiteSpace(pythonExe) &&
-               commandLine.Contains(pythonExe, StringComparison.OrdinalIgnoreCase);
+        // 相对入口启动（命令行里只有 main.py）时，解释器路径是剩下的唯一线索。
+        // 但只有解释器**装在工程目录里**才算强标识（venv 的典型布局）。
+        if (!hasWorkdir || string.IsNullOrWhiteSpace(pythonExe)) return false;
+        return pythonExe.StartsWith(wd + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && commandLine.Contains(pythonExe, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

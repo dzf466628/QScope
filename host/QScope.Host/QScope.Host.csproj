@@ -9,6 +9,10 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>QScope.Host</RootNamespace>
     <AssemblyName>QScope</AssemblyName>
+    <!-- 注意：ApplicationHighDpiMode 是 WinForms 的 MSBuild 属性，在纯 WPF 工程里
+         不产生任何效果（别被它误导成"DPI 已经处理过了"）。WPF 的 DPI 感知由
+         应用程序清单（dpiAware / dpiAwareness）决定，本工程目前没有自带清单，
+         走框架默认行为。MCP 的 screenshot 在高缩放下偏移，根因就在这里。 -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- exe / 任务栏图标 -->
     <ApplicationIcon>Assets\QScope.ico</ApplicationIcon>

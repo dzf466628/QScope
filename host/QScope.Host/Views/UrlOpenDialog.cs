@@ -1,0 +1,104 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace QScope.Host.Views;
+
+/// <summary>
+/// 「按网址打开」输入窗：让用户填一个 dev server / 页面的 http(s) 地址。
+///
+/// 用自绘弹窗而不是系统输入框，理由与全项目一致：深色界面里弹一个白色系统框
+/// 既突兀，也没法写清楚"这是只读会话"这件事。地址这里只做最低限度的校验
+/// （协议必须是 http/https），剩下交给 WebView2——它会给出真实的加载错误，
+/// 比我们在输入框上瞎猜有用。
+/// </summary>
+internal static class UrlOpenDialog
+{
+    /// <summary>返回用户输入的地址；取消返回 null。</summary>
+    public static string? Show(Window? owner)
+    {
+        var dim = (Brush)Application.Current.FindResource("TextDimBrush");
+        var text = (Brush)Application.Current.FindResource("TextBrush");
+
+        var body = new StackPanel { Width = 480 };
+        body.Children.Add(new TextBlock
+        {
+            Text = "填 dev server 或任意页面的地址（http / https）。打开后控件树、属性面板、"
+                 + "实时改、拾取都和目录工程一样，只有「保存修改」不可用——"
+                 + "页面是服务端渲染出来的，对应不到磁盘上的源码。",
+            Foreground = dim,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        body.Children.Add(ModalShell.Section("地址"));
+        var input = new TextBox
+        {
+            Text = "http://localhost:5173",
+            Padding = new Thickness(7, 5, 7, 5),
+            FontSize = 13,
+            Foreground = text,
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+        };
+        body.Children.Add(input);
+
+        var hint = new TextBlock
+        {
+            Text = "常见：Vite 5173 / Next 3000 / Vue CLI 8080 / 静态服务 8000",
+            Foreground = dim,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        body.Children.Add(hint);
+
+        string? result = null;
+        var panel = new StackPanel();
+
+        void Accept()
+        {
+            var url = (input.Text ?? "").Trim();
+            if (url.Length == 0) return;
+            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                url = "http://" + url;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != "https"))
+            {
+                hint.Text = "地址看起来不对：需要 http:// 或 https:// 开头的完整地址。";
+                hint.Foreground = (Brush)Application.Current.FindResource("WarnBrush");
+                return;
+            }
+            result = url;
+            Close(panel);
+        }
+
+        panel.Children.Add(body);
+        panel.Children.Add(ModalShell.Buttons(
+            ("打开（只读）", true, Accept),
+            ("取消", false, () => Close(panel))));
+
+        // 回车直接开：地址输入框里回车＝提交，是所有人都有的肌肉记忆
+        input.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; Accept(); }
+        };
+
+        var win = ModalShell.Create(owner, "按网址打开（只读）", 520, panel);
+        input.Focus();
+        input.SelectAll();
+        win.ShowDialog();
+        return result;
+    }
+
+    private static void Close(DependencyObject node)
+    {
+        if (Window.GetWindow(node) is { } w) w.Close();
+    }
+}

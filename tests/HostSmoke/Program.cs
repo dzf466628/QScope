@@ -216,17 +216,30 @@ static bool RunElementProfileChecks()
     try
     {
         Directory.CreateDirectory(gitTmp);
-        File.WriteAllText(Path.Combine(gitTmp, "demo.py"), "print('hi')\n");
+        var demoPath = Path.Combine(gitTmp, "demo.py");
+        var otherPath = Path.Combine(gitTmp, "other.py");
+        File.WriteAllText(demoPath, "print('hi')\n");
+        File.WriteAllText(otherPath, "print('other')\n");
         RunGit(gitTmp, "init");
         RunGit(gitTmp, "add -A");
         RunGit(gitTmp, "-c user.email=t@t.local -c user.name=t commit -m init");
         var (gOk, gDetail) = GitIntegration.CommitChangedFiles(gitTmp, "1.1.0");
         Check("git：无变化时优雅跳过", gOk && gDetail.Contains("跳过"), gDetail);
-        File.AppendAllText(Path.Combine(gitTmp, "demo.py"), "# changed by QScope\n");
+        File.AppendAllText(demoPath, "# changed by QScope\n");
         (gOk, gDetail) = GitIntegration.CommitChangedFiles(gitTmp, "1.1.0");
         Check("git：改动文件自动提交", gOk, gDetail);
         var logOut = RunGit(gitTmp, "log --oneline");
         Check("git：提交进入历史", logOut.Contains("QScope"), logOut[..Math.Min(60, logOut.Length)]);
+
+        // 只提交清单里的文件：早先的实现走 `git add -u` 整仓暂存，
+        // 会把用户正在写的另一个文件一起提交掉（提交信息还写着"界面改动回写"）。
+        File.AppendAllText(demoPath, "# by qscope again\n");
+        File.AppendAllText(otherPath, "# user wip\n");
+        (gOk, gDetail) = GitIntegration.CommitChangedFiles(gitTmp, "1.1.0", new[] { demoPath });
+        Check("git：只提交清单里给的文件", gOk && gDetail.Contains("1 个文件"), gDetail);
+        var status = RunGit(gitTmp, "status --porcelain");
+        Check("git：清单外的改动留在工作区（没被顺手提交）",
+            status.Contains("other.py"), status.Trim());
     }
     catch (Exception ex)
     {
@@ -396,6 +409,11 @@ static bool RunProbeCleanupChecks(string pythonExe)
         !ProbeCleanup.CommandLineMatches($"\"{py}\" other.py", wd, "main.py", py));
     Check("匹配：只有入口名、两个路径都不沾 → 不命中（避免误杀）",
         !ProbeCleanup.CommandLineMatches("python main.py", wd, "main.py", py));
+    // 全局解释器是所有工程共用的：只凭「同一个 python.exe + 都叫 main.py」不能认定同工程，
+    // 否则用户在 QScope 里启动 B 会把正在跑的 A 一起杀掉（早先的实现就是这条不设限）。
+    Check("匹配：全局解释器 + 别的工程目录 → 不命中（防误杀同名入口）",
+        !ProbeCleanup.CommandLineMatches(
+            "\"C:\\Python311\\python.exe\" D:\\OtherProj\\main.py", wd, "main.py", @"C:\Python311\python.exe"));
     Check("匹配：命令行读不到（权限不足）→ 不命中",
         !ProbeCleanup.CommandLineMatches(null, wd, "main.py", py));
 
@@ -809,6 +827,36 @@ static bool RunWebCssChecks()
         ".x { color: red; }\n@import \"late.css\";\n");
     Check("规则之后的 @import 不被采信（与浏览器行为一致）",
         lateImport.Count == 0, $"imports={string.Join(",", lateImport)}");
+
+    // 注释 / 字符串里的 '}' 不能当成规则块结尾：手写 CSS 里 `/* 旧值: } */`、
+    // `content: "}"` 都很常见。按字符硬数括号会让规则块提前截断——
+    // 之后往里写声明会插进注释中间（改动静默失效，用户以为保存成功），
+    // 解析指针还会落在注释尾巴上，把后面的规则全部误读。
+    const string trickyCss =
+        ".card {\n  color: red; /* 旧写法: } */\n  padding: 4px;\n}\n" +
+        ".quote::before {\n  content: \"}\";\n}\n" +
+        ".tail { color: blue; }\n";
+    var tricky = QScope.Host.Web.CssPatcher.Parse(trickyCss, "t.css");
+    Check("CSS：注释里的 } 不截断规则块（块覆盖到真正的闭括号）",
+        tricky.Count == 3
+        && tricky[0].SelectorText == ".card"
+        && trickyCss.Substring(tricky[0].BlockStart, tricky[0].BlockEnd - tricky[0].BlockStart)
+            .Contains("padding: 4px;"),
+        $"规则={string.Join(" | ", tricky.Select(r => r.SelectorText))}");
+    Check("CSS：字符串里的 } 不截断规则块",
+        tricky.Count == 3
+        && tricky[1].SelectorText == ".quote::before"
+        && trickyCss.Substring(tricky[1].BlockStart, tricky[1].BlockEnd - tricky[1].BlockStart)
+            .Contains("content"),
+        $"规则={string.Join(" | ", tricky.Select(r => r.SelectorText))}");
+
+    // 结构闸门（CSS 侧的 ast.parse）：正常改动放行，规则被切开必须拒绝。
+    var (vOk, _) = QScope.Host.Web.CssPatcher.ValidateStructure(
+        ".a { color: red; }\n.b { color: blue; }\n", ".a { color: red; }\n.b { color: blue; }\n");
+    var (vCut, vCutWhy) = QScope.Host.Web.CssPatcher.ValidateStructure(
+        ".a { color: red; \n.b { color: blue; }\n", ".a { color: red; }\n.b { color: blue; }\n");
+    Check("CSS 结构闸门：正常改动放行、规则被切开拒绝",
+        vOk && !vCut, vCutWhy);
 
     // CSS 追加：新声明必须与原有声明同缩进，不能顶格写。
     string cssDir = Path.Combine(Path.GetTempPath(), "qscope_css_indent_" + Guid.NewGuid().ToString("N"));

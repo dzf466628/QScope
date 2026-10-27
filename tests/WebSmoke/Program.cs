@@ -978,6 +978,38 @@ public static class Program
                 $"__qscope.setattr('a#lnk', 'href', 'https://example.com')");
             Check("setattr 生效（href）", setHref.Contains("true")
                 && (await cv.ExecuteScriptAsync("document.querySelector('a#lnk').getAttribute('href')")).Contains("example.com"));
+
+            // ---- OPT-028：外观/层叠四项（opacity / z-index / cursor / 边框）----
+            // 这四项以前只在 computed 里看得到、面板改不了，而"半透明遮罩 / 被压住的
+            // 弹层 / 点不动的按钮"恰恰只能靠它们判断。这里走真实浏览器验证：
+            // 写入生效（computed 跟着变）+ 白名单没有被放宽。
+            async Task<string> SetAndRead(string prop, string value, string cssProp)
+            {
+                var r = await cv.ExecuteScriptAsync(
+                    $"__qscope.set({JsonEncode(boxPath)}, {JsonEncode(prop)}, {JsonEncode(value)})");
+                var got = await cv.ExecuteScriptAsync(
+                    $"getComputedStyle(document.querySelector({JsonEncode(boxPath)}))" +
+                    $".getPropertyValue({JsonEncode(cssProp)})");
+                return r + " | " + got;
+            }
+            var setOp = await SetAndRead("opacity", "0.5", "opacity");
+            Check("实时改：opacity 生效", setOp.Contains("\"ok\":true") && setOp.Contains("0.5"), setOp);
+            var setZ = await SetAndRead("z-index", "7", "z-index");
+            Check("实时改：z-index 生效", setZ.Contains("\"ok\":true") && setZ.Contains("7"), setZ);
+            var setCur = await SetAndRead("cursor", "pointer", "cursor");
+            Check("实时改：cursor 生效", setCur.Contains("\"ok\":true") && setCur.Contains("pointer"), setCur);
+            var setBw = await SetAndRead("border-width", "3px", "border-top-width");
+            Check("实时改：border-width 生效", setBw.Contains("\"ok\":true") && setBw.Contains("3px"), setBw);
+            var setBs = await SetAndRead("border-style", "dashed", "border-top-style");
+            Check("实时改：border-style 生效", setBs.Contains("\"ok\":true") && setBs.Contains("dashed"), setBs);
+            var setBc = await SetAndRead("border-color", "#ff0000", "border-top-color");
+            Check("实时改：border-color 生效", setBc.Contains("\"ok\":true") && setBc.Contains("255, 0, 0"), setBc);
+            // 新属性进白名单不等于"什么都能写"：display 仍必须被拒，
+            // 否则这个通道就等于给页面开了一个任意样式后门。
+            var denyDisplay = await cv.ExecuteScriptAsync(
+                $"__qscope.set({JsonEncode(boxPath)}, 'display', 'none')");
+            Check("样式白名单未放宽（display 仍被拒）",
+                denyDisplay.Contains("\"ok\":false") && denyDisplay.Contains("not settable"), denyDisplay);
         }
 
         // 纯逻辑：属性改动回写进标签（替换已有 + 新增不存在的）
@@ -1000,8 +1032,16 @@ public static class Program
                 PagePath = "attrs.html", ElementPath = "body > img", IdAttr = "pic",
                 Prop = "border-radius", Value = "6px",
             },
+            // 新增的属性（OPT-028）走同一条样式通道，必须能写进 style
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "attrs.html", ElementPath = "body > img", IdAttr = "pic",
+                Prop = "opacity", Value = "0.5",
+            },
         });
-        Check("属性补丁生成（2 处属性 + 1 处样式，共 3 处编辑）",
+        // 两条样式改动（border-radius + opacity）落在**同一个元素的同一个 style 属性**上，
+        // 合并成一条编辑——这是对的：分开改同一段区间必然互相覆盖。
+        Check("属性补丁生成（2 处属性 + 1 处合并后的样式，共 3 处编辑）",
             attrPatch.TotalEdits == 3, $"edits={attrPatch.TotalEdits}");
         var (attrApplyOk, attrApplyMsg) = QScope.Host.Web.WebPatcher.Apply(attrPatch);
         string attrAfter = File.ReadAllText(Path.Combine(attrRoot, "attrs.html"), System.Text.Encoding.UTF8);
@@ -1011,6 +1051,8 @@ public static class Program
             attrAfter.Contains("title=\"标题属性\""), attrAfter);
         Check("属性落盘：同一次提交里的样式改动仍写进 style",
             attrAfter.Contains("border-radius: 6px"), attrAfter);
+        Check("属性落盘：新增的属性（opacity）也写进 style",
+            attrAfter.Contains("opacity: 0.5"), attrAfter);
 
         // 测完导航回主页面：后面的用例都基于 index.html 的 h1，留在 attrs 页会让
         // 它们全部拿到 null（本次就是这么踩的）
@@ -1229,7 +1271,65 @@ public static class Program
         fsAfterNoUnit == fsBefore && fsAfterPx != fsBefore,
         $"before={fsBefore} noUnit={fsAfterNoUnit} withPx={fsAfterPx}");
 
-    // 9) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
+    // 9) 按网址打开（dev server 只读会话）：不做目录映射，直接导航到 HTTP 页面。
+    // 这条链路是给 Vite/Next 这类"源码必须经 dev server 转译"的工程用的：
+    // 用文件协议打开它们连样式和脚本都加载不出来，等于整个网页模式用不了。
+    {
+        // WebBridge 自己建 WebView2 环境：这里让它用独立临时目录，
+        // 并沿用本次冒烟的禁用 GPU 参数（远程/虚拟会话里 GPU 进程会反复崩）
+        Environment.SetEnvironmentVariable(
+            "QSCOPE_WEBVIEW_DATA",
+            Path.Combine(Path.GetTempPath(), "qscope_ws_url_" + Guid.NewGuid().ToString("N")));
+        Environment.SetEnvironmentVariable(
+            "QSCOPE_WEBVIEW_ARGS", "--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox");
+        var (srv, port) = StartTinyHttpServer(
+            "<!doctype html><html><head><title>DevServer</title></head><body>"
+            + "<h1 id=\"urlOnly\">来自 dev server</h1>"
+            + "<button id=\"urlBtn\">按钮</button></body></html>");
+        var wvUrl = new Microsoft.Web.WebView2.Wpf.WebView2();
+        ((System.Windows.Controls.Grid)window.Content).Children.Add(wvUrl);
+        try
+        {
+            var bridge = new QScope.Host.Web.WebBridge();
+            await bridge.OpenUrlAsync(wvUrl, $"http://127.0.0.1:{port}/");
+
+            bool probeReady = false;
+            for (int i = 0; i < 80 && !probeReady; i++)
+            {
+                await Task.Delay(200);
+                var r = await wvUrl.CoreWebView2.ExecuteScriptAsync(
+                    "typeof window.__qscope === 'object' && window.__qscope.enum ? 'ready' : ''");
+                probeReady = r.Contains("ready");
+            }
+            Check("按网址打开：探测脚本注入到 HTTP 页面", probeReady);
+
+            var urlDom = await wvUrl.CoreWebView2.ExecuteScriptAsync("__qscope.enum()");
+            Check("按网址打开：HTTP 页面能枚举出 DOM（#urlOnly 与按钮文字都在树里）",
+                urlDom.Contains("urlOnly") && urlDom.Contains("来自 dev server")
+                && urlDom.Contains("按钮"),
+                urlDom.Length > 300 ? urlDom[..300] : urlDom);
+
+            // 实时改在只读会话里必须照常生效（只读限制的是"回写源码"，不是"改页面"）
+            var urlSet = await wvUrl.CoreWebView2.ExecuteScriptAsync(
+                "__qscope.set('body > h1', 'color', '#ff0000')");
+            var urlColor = await wvUrl.CoreWebView2.ExecuteScriptAsync(
+                "getComputedStyle(document.querySelector('body > h1')).color");
+            Check("按网址打开：实时改仍然生效",
+                urlSet.Contains("\"ok\":true") && urlColor.Contains("255, 0, 0"),
+                $"{urlSet} / {urlColor}");
+        }
+        catch (Exception ex)
+        {
+            Check("按网址打开：dev server 只读会话", false, ex.Message);
+        }
+        finally
+        {
+            try { srv.Stop(); } catch { }
+            wvUrl.Dispose();
+        }
+    }
+
+    // 10) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
     string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_" + Guid.NewGuid().ToString("N"));
     string envBehavior;
     try
@@ -1250,6 +1350,51 @@ public static class Program
         Check("多窗口场景：同数据目录二次初始化", false, envBehavior);
     }
 
+
+    // 极简 HTTP 服务：只用来喂「按网址打开」这条用例。
+    // 不用 HttpListener —— 它要 URL ACL，非管理员跑测试常常直接被拒；
+    // TcpListener 监听 127.0.0.1 的随机端口没有这个限制。
+    static (System.Net.Sockets.TcpListener Server, int Port) StartTinyHttpServer(string html)
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var body = System.Text.Encoding.UTF8.GetBytes(html);
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(); }
+                catch { return; }                      // Stop() 之后退出
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    using (var ns = client.GetStream())
+                    {
+                        try
+                        {
+                            var buf = new byte[4096];
+                            var head = new System.Text.StringBuilder();
+                            while (!head.ToString().Contains("\r\n\r\n"))
+                            {
+                                int n = await ns.ReadAsync(buf, 0, buf.Length);
+                                if (n <= 0) break;
+                                head.Append(System.Text.Encoding.ASCII.GetString(buf, 0, n));
+                            }
+                            var resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                                     + $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+                            await ns.WriteAsync(System.Text.Encoding.ASCII.GetBytes(resp));
+                            await ns.WriteAsync(body);
+                            await ns.FlushAsync();
+                        }
+                        catch { /* 单个连接失败不影响用例 */ }
+                    }
+                });
+            }
+        });
+        return (listener, port);
+    }
 
     Console.WriteLine();
     Console.WriteLine(failures == 0 ? "WEB_SMOKE PASS" : $"WEB_SMOKE FAIL（{failures} 项失败）");

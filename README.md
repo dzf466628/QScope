@@ -115,7 +115,10 @@ start.bat --no-build       # 跳过编译直接启动
 ### 启用 MCP 服务器
 
 1. 在 QScope 里打开工程并抓一次元素树（快照自动导出）
-2. 「工具 → MCP 接入…」复制配置，加进 Claude Desktop / Cursor：
+2. 「工具 → MCP 接入…」→ 点【复制配置】，加进 Claude Desktop / Cursor
+
+窗口里给的那段配置是**按你机器上的实际安装位置生成的**（解释器 + `agent\mcp_server.py`
+的绝对路径），直接粘就走，不用手改。下面只是样子：
 
 ```json
 {
@@ -129,6 +132,12 @@ start.bat --no-build       # 跳过编译直接启动
 ```
 
 服务端是 `agent/mcp_server.py`，纯 Python 标准库实现，零第三方依赖。
+
+> 写回类工具（`set_property` / `save_patch` / `stop_app` …）走 `%TEMP%\qscope-mcp\commands`
+> 的文件通道。命令必须带**本次会话的令牌**（随快照导出），否则主壳拒绝执行——
+> 本机任何进程都能写那个目录，没有这道校验，别的东西丢个 JSON 进来就能停掉你正在跑的程序。
+> 令牌挡不住能读 `tree.json` 的本机进程（文件协议的固有上限）；真正的安全边界是
+> `save_patch` 的确认弹窗——写源码必须你手点一次。
 
 ---
 
@@ -211,11 +220,11 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 
 | 菜单 | 里面有什么 |
 |---|---|
-| 工程 | 打开工程… / 返回工程库 |
+| 工程 | 打开工程… / 按网址打开（dev server 只读）… / 返回工程库 |
 | 运行 | 启动注入 / 停止 / 重新抓取元素树（F5） |
 | 编辑 | 拾取元素（Ctrl+P） / 撤销上一条改动（Ctrl+Z） / 保存修改到源码… / 放弃未保存改动 |
 | 视图 | 显示 Qt 内部件 / 显示隐藏元素（带勾选态） |
-| 工具 | MCP 接入… |
+| 工具 | MCP 接入… / 保存后自动提交到 git（勾选态，默认关） |
 | 帮助 | 快捷键一览 / 关于 QScope |
 
 菜单只做入口，逻辑全在原有按钮处理器里，且能用的项直接绑对应按钮的 `IsEnabled`——
@@ -293,6 +302,21 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 > 同一时间只允许跑一个 QScope（第二个实例会把已有窗口顶到前台后退出），
 > 避免两个进程互相覆盖工程记录。需要多开时设环境变量 `QSCOPE_ALLOW_MULTI=1`。
 
+### 保存后自动提交到 git（默认关闭）
+
+工程本身是 git 仓库、机器上又有 git 时，可以在「工具 → 保存后自动提交到 git」把它打开。
+打开后每次保存回写成功，会为**本次改动的那些文件**追加一个 commit
+（`QScope: 界面改动回写 (v1.1.0)`）。
+
+分寸：
+
+- **默认关闭**。往你的版本历史里写 commit 是"用户没要求就不该做"的动作，所以不替你做决定。
+- 提交带 pathspec，**只动本次回写的那几个文件**——你暂存区里别的改动、工作区里正在写的
+  业务代码都不会被顺手带走。
+- 不是 git 仓库 / 找不到 git / 提交被钩子拦下：只写一行日志，**不影响保存结果**（文件已经写成功了）。
+- 状态栏右侧会显示工程是否被识别为 git 仓库（`git ✓` / `git 仓库（未找到 git 命令）`）。
+- 想指定 git 路径：`settings.json` 里的 `GitExe` 填完整路径，留空就用 PATH 里的。
+
 ---
 
 ## 网页工程模式
@@ -301,10 +325,19 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 含 `index.html` 等网页入口则自动切换为网页模式：**还是那棵树、那个属性面板、那排按钮**，
 只是数据源换成 DOM，且**内嵌自有浏览器自动显示在窗口最右侧**。一次只能打开一个工程。
 
+也可以用「工程 → 按网址打开（dev server 只读）…」直接填一个 `http://localhost:5173` 之类
+的地址：树、属性面板、实时改、拾取全都照常，但**不记录也不回写源码**（页面是服务端渲染的，
+对应不到磁盘上哪个文件）。这条路是给 Vite / Next 这类"源码必须经 dev server 转译"的工程留的——
+它们的源码用文件协议打开连样式和脚本都加载不出来。这种会话不进工程库（端口常常是临时的），
+工具栏的保存按钮会显示「只读会话」。
+
 1. 入口自动探测 index / default / home / main.html；上次打开的工程目录会作为对话框初始位置。
 2. 最右内嵌浏览器（WebView2 自有实例，独立数据目录，与用户 Edge 完全隔离）；
    运行时缺失时会给安装指引。页面内 `target=_blank` 弹窗一律被拦截，不会弹出外部窗口。
-3. 属性面板可实时改：文本、文字/背景颜色、字号、字体、加粗斜体、宽高、外/内边距——**改完立即在页面生效**。
+   目录与启动参数可覆盖：`QSCOPE_WEBVIEW_DATA`（绿色版把配置随身带）、
+   `QSCOPE_WEBVIEW_ARGS`（远程桌面/虚拟机里 GPU 进程易崩，加 `--disable-gpu`）。
+3. 属性面板可实时改：文本、文字/背景颜色、字号、字体、加粗斜体、宽高、外/内边距、
+   圆角、**边框（宽/线型/颜色）、透明度、层级 z-index、鼠标指针**——**改完立即在页面生效**。
 4. **状态位只读展示**（改不了，但一眼能看出来）：是否 `disabled`（点不动）、是否 `readonly`、
    `checkbox/radio` 是否勾选、输入框当前值（密码框只给掩码）、`select` 当前选中项、
    图片资源地址与**是否破图**（有 src 却解码不出尺寸，树上标「破图」）、`details` 是否展开。
@@ -317,6 +350,9 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
    - **CSS 类样式**：当工程 CSS 中存在「唯一命中该元素」的规则时，直接写进 CSS 文件
      （改一个卡片不会误伤共享同类的其他元素）；无法唯一确定时自动回退为 HTML 内联 style；
    - 无法安全定位的改动会进入 skipped 提示列表（不静默写错）；写前校验源码未被外部改动，按原编码落盘。
+   - **CSS 结构闸门**：落盘前校验括号配平与嵌套深度（扫描时跳过注释与字符串），
+     规则块被切开就拒绝写入——CSS 没有 `ast.parse`，这道闸门是它的等价物。
+     解析侧同样跳过注释/字符串里的 `}`，所以 `/* 旧值: } */`、`content: "}"` 不会把规则截断。
 8. 边界：脚本动态生成的元素可在页面里实时改，但源码定位不到会明确提示；React/Vue 等框架工程
    源码是模板/JSX，同样只提示不硬写；页面刷新会把页面恢复为源码状态，未保存改动可选择保留或丢弃。
    **Shadow DOM 与同源 iframe 里的内容不进树**（枚举只走 light DOM），这类页面只能看到宿主元素。
@@ -409,6 +445,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
 | `Services/AppSettings.cs` | **设置持久化**：记住上次工程目录、Python、窗口位置、是否显示内部窗口；存 `%APPDATA%\QScope\settings.json`，读写失败静默降级。 |
 | `Views/ColorPickerDialog.cs` | **取色弹窗**：深色风格，40 个预设色板 + R/G/B 滑杆 + 实时预览；小白点色块即可，无需懂颜色编码。 |
+| `Views/UrlOpenDialog.cs` | **「按网址打开」输入窗**：只收 http/https，回车即开；并把"这是只读会话、不回写源码"写在窗口里，不让人事后才发现保存按钮点不亮。 |
 | `Views/ThemedDialog.cs` | **全部提示/确认/报错弹窗**（替代系统 MessageBox）：代码构建的深色圆角窗，Info / Warn / Error / Question 四语义 + `Confirm` + 三态 `Ask`；详情折叠可复制、Esc 取消、回车走主按钮。**自绘失败只写日志，绝不回退系统框。** |
 | `Services/AppLog.cs` | **落盘日志**（崩溃追溯）：`%APPDATA%\QScope\crash.log`，超 1MB 重写；写盘失败一律吞掉（记日志不能再抛）。 |
 | `Services/CrashPopupThrottle.cs` | **崩溃弹窗限流**：纯时间逻辑，30 秒内最多一次，被压掉的次数在下次弹窗里合并说明；HostSmoke 直接喂时间戳验证。 |
@@ -419,6 +456,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | 文件 | 作用 |
 |---|---|
 | `start.bat` | 一键启动：自动探测 dotnet、增量编译后运行；支持 `--no-build` / `--build`；`test` / `e2e` / `wtest` / `smoke` / `web-smoke` / `accept-pyqt` / `accept-web` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
+| `.github/workflows/ci.yml` | 提交闸门：`windows-latest` 上 `dotnet build -c Release -warnaserror` + `python tests/run_all.py`。需要真实桌面/WebView2 的三个冒烟（Host/Web/Ui）留在本地跑，理由写在文件头。 |
 | `QScope.png` | Logo 源图（玫红圆角方块 + 白色 QS，Q 内含十字准星）。 |
 | `.gitignore` | Git 忽略规则（构建产物等）。 |
 
@@ -481,6 +519,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 | 动态 new 的控件 | 抓得到对象与属性；创建调用栈在工程内就有源码位置 |
 | 菜单 / 菜单栏里的项（QAction） | 抓得到：菜单节点下逐个列出**文案 / 快捷键 / 是否禁用 / 是否勾选 / 分隔线 / 是否有子菜单**。菜单项不是控件，属性面板是**只读**（改不了外观、无源码行可回写）；子菜单是独立 QMenu，在窗口列表里单独列出 |
 | 弹一下就关的浮层（右键菜单 / Tooltip） | **关闭或销毁后仍留在树里**，以「快照」形式显示（最多保留最近 3 份，标题标「（快照）」，子项照旧可展开查看）。控件对象已不存在，所以不能改、也不显示预览图 |
+| 工程自带 `sitecustomize.py` | **会被探针的同名入口遮蔽**：Python 只会 import 一个 `sitecustomize`，而探针目录排在 `PYTHONPATH` 最前。用 `sitecustomize` 做自己 bootstrap 的工程，那段逻辑在注入期间不会执行（去掉 `QSCOPE_AGENT` 环境变量即恢复） |
 | 布局定义与控件创建在**不同源文件** | 当前由 `addWidget` 反推的方案在同一文件内最可靠；跨文件会提示「无法自动回写」 |
 
 ### 可实时修改并回写的属性
@@ -513,13 +552,22 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
   【保存修改到源码】可正确生成差异并落盘。
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
-- **2026-10-26 实测基线**（数字是跑出来的，不是估的）：
-  Python 回归 **22/22**（新增 `test_serializer_coverage.py`，41 项断言）；
-  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**108 项 PASS**（+5：内部子控件 2、数据项 3）；
+- **2026-10-27 实测基线**（数字是跑出来的，不是估的）：
+  Python 回归 **22/22**；注入 e2e **PASS**（含新增的 `SHOT` 截图断言）；
+  `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
+  git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
+  `WebSmoke`（demo-web + WebView2）**171 项 PASS**（+11：外观/层叠四项实时改 7、
+  属性回写 1、**按网址打开的只读会话 3**）；
+  `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
+  `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。
+  > 这一轮把"0 警告"重新做实了，并落成了 CI 规则（`.github/workflows/ci.yml` 用
+  > `-warnaserror` 构建 + 跑 `run_all`）：上一版 README 写 0 警告时，`GitIntegration`
+  > 有不可达代码和一个从不使用的字段、`Telemetry` 有一个从不赋值的测试注入口，实际是 6 个警告。
+- **2026-10-26 基线（历史对照）**：Python 回归 **22/22**（新增 `test_serializer_coverage.py`，41 项断言）；
+  `HostSmoke` **108 项 PASS**（+5：内部子控件 2、数据项 3）；
   `WebSmoke`（demo-web + WebView2）**160 项 PASS**（+10：表单状态位与嵌套文字）；
   `ViewportSmoke`（真实 WebView2 + CDP）**PASS**；
-  `UiSmoke`（离屏渲染 38 张截图）**75 项 PASS**；
-  `dotnet build QScope.sln` **0 警告 0 错误**。
+  `UiSmoke`（离屏渲染 38 张截图）**75 项 PASS**。
 - **2026-10-20 基线（历史对照）**：Python 回归 **21/21**；`HostSmoke` **103 项 PASS**；
   `WebSmoke` **150 项 PASS**；`WebAcceptance`（demo-web 副本）**PASS**（3 处改动 / 1 文件，
   CSS 分流到 style.css，HTML 标签数守恒、大括号配平）；`smoke_windows` **PASS**（含菜单项与浮层快照）；
@@ -613,6 +661,8 @@ start.bat publish D:\some\where   :: 或指定目录
 > 做遥测就俩原因：看看有没有人用，顺便看看哪个功能该砍。有人用我就挺开心的。有bug或者想聊天，邮箱甩过来。
 
 本软件包含匿名使用统计上报，用于了解功能使用情况以改进产品。
+
+**上报时机：** 启动一次、退出一次；运行期间**每 15 分钟**一次心跳（只为判断会话是否还活着）。
 
 **上报内容（均已脱敏）：**
 - 软件版本号

@@ -45,6 +45,23 @@
 | OPT-028 | 属性编辑缺口清单（opacity/背景图/边框/复制样式…） | 探针+UI | 中 | 待定 |
 | OPT-029 | 悬浮态（QSS :hover）与滚动条子控件样式编辑 | 探针+UI | 高 | **已完成（2026-10-26）** |
 | OPT-030 | 网页模式状态样式（:hover 需 style 标签注入 + CSS 追加回写） | Web | 中 | 待定 |
+| OPT-031 | MCP 接入窗口给错启动命令（`QScope.exe --mcp` 从未实现） | 宿主 UI | 高 | **已完成（2026-10-27）** |
+| OPT-032 | git 自动提交：默认关 + 只提交本次文件 + stderr 永不拼接 | 宿主 | 高 | **已完成（2026-10-27）** |
+| OPT-033 | 残留进程匹配收紧（全局解释器不再算证据，防误杀同名入口） | 探针 | 高 | **已完成（2026-10-27）** |
+| OPT-034 | APPLY 失败被伪装成"超时" + 备份目录同名碰撞 | 探针 | 高 | **已完成（2026-10-27）** |
+| OPT-035 | MCP 命令通道会话令牌（防本机盲写 stop_app / save_patch） | 宿主+MCP | 中 | **已完成（2026-10-27）** |
+| OPT-036 | 杂项：Ctrl+Z 抢搜索框 / 心跳 60s / 进程枚举死锁 / 编译警告 / README 基线 | 工程卫生 | 高 | **已完成（2026-10-27）** |
+| OPT-037 | MCP screenshot 高 DPI 偏移（改走探针 grab） | 探针+MCP | 中 | **已完成（2026-10-27）** |
+| OPT-038 | MCP 轮询每秒读一次 settings.json | 宿主 | 低 | **已完成（2026-10-27）** |
+| OPT-039 | Web 模式只吃静态目录（dev server 工程加载失败） | Web | 中 | **已完成（2026-10-27）** |
+| OPT-040 | CSS 注释/字符串里的 `}` 截断规则块 + 回写缺结构闸门 | Web | 中 | **已完成（2026-10-27）** |
+| OPT-041 | CI 提交闸门（构建警告即失败 + 跑 Python 回归） | 工程卫生 | 高 | **已完成（2026-10-27）** |
+| OPT-042 | 探针每次 dump 多做一趟全树遍历（`_collect_thin`） | 探针 | 低 | 待做 |
+| OPT-043 | 82 处静默 catch 的取值边界（诊断性） | 宿主 | 中 | 待定 |
+| OPT-044 | MainWindow 4349 行拆分（MCP 通道 / 回写预览 / Python 定位） | 宿主 | 高 | 待定 |
+| OPT-045 | 网页属性缺口：opacity / z-index / cursor / 边框 | Web | 中 | **已完成（2026-10-27）** |
+| OPT-046 | 日志每行一次全量重排（探测日志刷屏的目标程序时卡顿） | 宿主 | 中 | **已完成（2026-10-27）** |
+| OPT-047 | MCP 快照导出/轮询失败全静默（用户无从反馈） | 宿主 | 中 | **已完成（2026-10-27）** |
 
 ---
 
@@ -1163,3 +1180,251 @@ z-index、cursor。
 **通用缺**：复制/粘贴样式（把 A 控件的样式套到 B）、多选批量修改、重命名 objectName
 （改了会破坏源码引用，需谨慎设计）。
 **不可能做**：PyQt 窗口圆角（Qt 系统级限制）。
+
+---
+
+## OPT-031 MCP 接入窗口给错启动命令（P0，已修 2026-10-27）
+
+**现象**：窗口里那行「启动命令」写的是 `QScope.exe --mcp`，而宿主 `App.OnStartup` 不解析
+任何命令行参数——全仓只有这一处出现 `--mcp`。配置里的路径还是硬编码的
+`C:\QScope\agent\mcp_server.py`。README 又明确让用户「去那个窗口复制配置」，
+于是按文档走的人 100% 连不上，还会以为工具坏了。
+
+**根因**：OPT-025 定型为「独立 Python 进程」后，接入窗口的文案停留在更早的
+「主程序内置 MCP」设计稿上。
+
+**改法**：`McpDialog.Build/Show` 增加 `agentDir` / `pythonExe` 参数（默认值仍在内部
+用 `ProbeSession.LocateAgentDir()` 解析），启动命令与 `mcpServers` 配置在运行时按真实
+安装位置生成并做 JSON 转义；agent 目录缺失时状态条变红并给出可执行的修复建议。
+`MainWindow.MenuMcp_Click` 传入 `_agentDir` 与 `_pythonExe ?? FindGlobalPython()`。
+
+**验收**：`UiSmoke` 三条 MCP 断言（12 个工具、配置含 `mcp_server.py` 与 `mcpServers`、
+工具清单含 `get_tree`）全过，77 项 PASS。
+
+---
+
+## OPT-032 git 自动提交：默认关 + 只提交本次文件 + stderr（P0，已修）
+
+四个问题叠在一起：
+
+1. `GitAutoCommit` 默认 `true`，且全仓**没有任何 UI 能关**（只有一处读取）；
+2. `git add -u` 是**整仓暂存**，用户正在写的业务代码会被一起提交，提交信息却是
+   「QScope: 界面改动回写」——类注释写的「只提交本次改动的文件」与实现不符；
+3. `Run()` 里 `output += errTask...` 写在 `return` 之后（CS0162），git 的错误几乎全走
+   stderr，导致失败诊断恒为空字符串；
+4. `_cached` 字段声明了却从不用（CS0169），每次保存都要重新 `where git` 两次。
+
+**改法**：默认值改 `false`；「工具 → 保存后自动提交到 git」提供勾选态开关（`SubmenuOpened`
+时与 settings.json 对齐，点击即落盘）；`CommitChangedFiles` 增加 `files` 清单参数，
+`git add -- <paths>` + `git commit -m msg -- <paths>`（带 pathspec，暂存区里其它内容不会被带走）；
+`files` 为空时保留旧的 `add -u` 行为供测试/手工调用；`Run()` 改为先起两个异步读、再
+`WaitForExit(timeout)`、最后拼接 stdout+stderr；`_cached` 改成按 `GitExe` 配置键控的
+真实缓存（顺带省掉每次保存 2~3 个 `where` 进程）。
+
+**宿主调用点**：`ShowPatchDialog` 里从 `patch.MultiFiles` / `patch.File` 取真实文件清单传下去。
+
+**验收**：`HostSmoke` 新增 2 项断言（「只提交清单里给的文件」「清单外的改动留在工作区」），
+git 相关 5 项全过。
+
+---
+
+## OPT-033 残留进程匹配收紧：全局解释器不再算证据（P0，已修）
+
+`ProbeCleanup.CommandLineMatches` 的兜底条件是「入口名命中 + （工程路径 或 解释器路径）命中」。
+`C:\Python311\python.exe` 是全局共用的：两个入口都叫 `main.py` 的工程，
+在工程路径因斜杠形态/8.3 短名对不上时，会落到解释器这条弱判据 → `Kill(entireProcessTree)`，
+用户另一个正在跑的程序连带未保存数据一起没了。
+
+**改法**：解释器这条必须满足「解释器位于工程目录之内」（venv 的典型布局）才算数；
+全局解释器 + 不同工程目录一律不动。宁可留一个残留进程让用户手动关。
+
+**验收**：`HostSmoke` 新增「全局解释器 + 别的工程目录 → 不命中」；原有的
+「相对入口 + 工程内 venv 解释器 → 命中」仍然通过（7 项匹配断言全绿）。
+
+---
+
+## OPT-034 APPLY 失败不再伪装成"超时" + 备份目录防碰撞（P1，已修）
+
+**APPLY**：`handle_apply_patch` 整体没有 try。源码编码被外部改过（`UnicodeDecodeError`）、
+文件被占用（`PermissionError`）、磁盘满，都会冒泡到 `poll_commands` 的兜底 except，
+日志变成 `cmd 'APPLY' error: ...`；而宿主等的是 `APPLY_` 前缀，匹配不上 → 5 秒后报
+「APPLY 超时未收到结果」。用户看到的是超时，真实原因藏在日志里，然后反复重试。
+改法：拆出 `_apply_patch()`，外层 `handle_apply_patch` 兜住一切异常并落 `APPLY_FAIL:`。
+
+**备份**：`backup_before_write` 的目录名是「时间戳(毫秒) + 文件基名」，同一毫秒内备份
+两个同名文件（`ui/main.py` 与 `tools/main.py`）会互相覆盖，回退时把内容写到错误位置。
+改法：目录名插入原路径的 SHA1 前 8 位。
+
+**验收**：`run_all` 22/22（含 `test_writeback_adversarial` 87 项，覆盖备份目录断言）。
+
+---
+
+## OPT-035 MCP 命令通道加会话令牌（P1，已修）
+
+命令目录 `%TEMP%\qscope-mcp\commands` 是本机任何进程都能写的，只靠「文件出现就执行」，
+别的程序（或上一会话遗留脚本）丢一个 JSON 进来就能让 QScope 执行 `stop_app`
+（用户正在跑的目标程序被关掉，未保存数据丢失）或 `open_in_editor`。
+
+**改法**：主壳启动时生成 16 位会话令牌，随 `tree.json` / 网页快照一起导出；轮询时逐条校验，
+不匹配一律不执行并回一条可指导下一步的话（「QScope 可能重启过，请重新抓树」）。
+`mcp_server.py` 从快照读令牌并随命令下发；快照里没有令牌时给明确提示而不是傻等。
+
+**边界（写清楚，别夸大）**：本机进程只要读得到 `tree.json` 就能读到令牌——这是文件协议的
+固有上限。真正的安全边界是 `save_patch` 的确认弹窗（写源码必须人手点一次）。
+令牌解决的是"盲写/误写"，不是"本机提权"。
+
+---
+
+## OPT-036 杂项：Ctrl+Z、心跳、进程查询死锁、编译警告、基线（P1/P2，已修）
+
+- **Ctrl+Z**：原来只排除属性面板里的 TextBox，在搜索框里按 Ctrl+Z 会撤销一次界面改动，
+  还把事件标记为已处理、吃掉输入框自己的文本撤销。改为「焦点在任何文本输入控件
+  （TextBox / PasswordBox / RichTextBox / 可编辑 ComboBox）都不拦截」。
+- **遥测心跳**：60 秒 → **15 分钟**（`HeartbeatMs` 常量）。调试工具会长时间开着，
+  一小时 60 次请求对"有没有人在用"这个目的纯属浪费。只降频，不加首启弹窗（用户明确要求）。
+- **进程枚举死锁**：`QueryPythonProcesses` 声明了 `RedirectStandardError` 却从不读，
+  且 `ReadToEnd()` 排在 `WaitForExit(5000)` 之前 —— 超时形同虚设，WMI 损坏的机器上
+  「启动注入」会永久卡住。改为两个管道都先起异步读、`WaitForExit` 有上限、
+  超时返回 `TimedOut` 并写一行日志（KillExisting 据此跳过残留清理，不影响启动）。
+- **编译警告清零**：上面几项修完，`GitIntegration` 的 CS0162/CS0169 与 `Telemetry.SendOverride`
+  的 CS0649 一并消失；`SendOverride` 同时接进 `SendAsync`（有替身就不走网络），
+  从"声明了没人用"变成真的可用测试口。Debug / Release 均 **0 警告 0 错误**。
+- **`ApplicationHighDpiMode`**：确认是 WinForms 的 MSBuild 属性，纯 WPF 工程里无效；
+  **保留但加注释说明**（没有实测移除后的 DPI 行为，不为零收益冒行为风险）。
+  MCP screenshot 高 DPI 偏移的根因仍在这里，见 OPT-037。
+- **README 基线**：HostSmoke 108 → **119**（本轮 CSS 断言再 +3 → 122），UiSmoke 75 → **77**，
+  并注明上一版「0 警告」声明与当时实际的 6 个警告不符。
+
+---
+
+## OPT-037 MCP screenshot 高 DPI 偏移（已完成 2026-10-27）
+
+`McpScreenshot` 原来用 GDI `CopyFromScreen(node.ScreenX, ...)`：Qt 报的是设备无关像素，
+GDI 吃物理像素，125%/150% 缩放下截出来的是偏移且裁切的区域；窗口被遮挡时还会拍到别人的画面。
+
+**改法**：探针新增 `SHOT:<hexid>:<out_path>` 命令，用 `QWidget.grab()` 渲染
+（DPI 天然正确、后台窗口也能截），宿主只等文件落地；成功/失败都回
+`SHOT_OK:` / `SHOT_FAIL:`，不靠猜。
+`McpScreenshot` 里 1.5 秒的上限是刻意压的：它跑在 UI 线程（MCP 轮询就是 DispatcherTimer），
+最坏冻 1.5 秒，比让 AI 拿到一张错位图强。
+
+**验收**：`e2e_injection.py` 新增两条断言（PNG 尺寸 == 树里的 w/h；不存在控件必须回 `SHOT_FAIL`），
+实跑产出 100×30 与控件一致。
+
+## OPT-038 每秒读一次 settings.json（已完成 2026-10-27）
+
+`PollMcpCommands` 每 tick 都 `AppSettings.Load()`，而 `SettingsPath` 的 getter 里带
+`Directory.CreateDirectory`。commands 目录一旦被创建过（用过一次 MCP 就会），
+此后每个会话都是 1 秒 1 次「建目录 + 读文件 + 反序列化」，常驻。
+
+**改法**：`McpEnabledCached()`——只 `stat` settings.json 的 `LastWriteTimeUtc`，
+变了才重新解析。用户改开关时文件 mtime 立刻变，下一次轮询就生效，行为等价、开销降到一次 stat。
+注意刻意不走 `AppSettings` 的路径属性（那个 getter 自己会 CreateDirectory）。
+
+## OPT-039 Web 模式只吃静态目录（已完成 2026-10-27）
+
+`WebBridge` 原来只用 `SetVirtualHostNameToFolderMapping` 映射本地文件夹，页面从文件协议加载。
+依赖 dev server 的工程（Vite / Next / 带 import map 的模块化项目）连**加载**都可能失败，
+不只是"不能回写"——等于整块网页模式对现在的主流工程不可用。
+
+**改法**：新增「工程 → 按网址打开（dev server 只读）…」。
+`WebBridge` 拆出 `EnsureInitializedAsync` + `OpenUrlAsync`（不做目录映射，直接 `Navigate`）；
+`WebModeController` 引入 `_url` / `IsActive` / `CanRecordSourceChanges` 三个概念：
+树、属性面板、实时改、拾取、撤销全部照常，**只有"记录改动 + 回写源码"被关掉**——
+页面是服务端渲染出来的，跟磁盘上哪个文件对应只能靠猜，猜错就是写坏别人的工程。
+这种会话不进工程库（`ProjectRecord.Path` 为空，`ProjectStore.Save` 会跳过），
+工具栏保存按钮显示「只读会话」而不是灰着一个看不懂的按钮。
+
+**顺带**：`QSCOPE_WEBVIEW_DATA` / `QSCOPE_WEBVIEW_ARGS` 两个环境变量可覆盖 WebView2 的
+数据目录与启动参数（绿色版携带配置；远程桌面里 GPU 进程易崩，需要 `--disable-gpu`）。
+
+**验收**：`WebSmoke` 用进程内极简 HTTP 服务（`TcpListener`，避开 HttpListener 的 URL ACL 限制）
+起一个真实页面，走 `WebBridge.OpenUrlAsync` 打开并断言三件事：探测脚本注入成功、
+DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项 PASS。
+
+## OPT-045 网页属性缺口：opacity / z-index / cursor / 边框（已完成 2026-10-27）
+
+这四项以前只在 computed style 里"看得到"、面板改不了，而"半透明遮罩 / 被压住的弹层 /
+点不动的按钮"恰恰只能靠它们判断。`SETTABLE` 里 `opacity` 早就有了，缺的是入口。
+
+**改法**：`probe.js` 样式快照补 `op / z / cu / bw / bs / bc`；`SETTABLE` 补
+`z-index / cursor / border-width / border-style / border-color`；面板在「盒模型与外观」组里
+加 5 行（边框宽+线型、边框颜色、透明度、层级、鼠标指针）。
+新增 `MakeChoiceCombo`（标签→CSS 值映射，当前值不在列表里时追加「当前：xxx」，避免下拉显空）。
+`MakeNum` 增加 `unit` 参数：`z-index` 是纯数字，写 `10px` 会被浏览器忽略。
+
+**分寸**：`border-width/style/color` 是四边简写，面板就是「四边统一」，不假装能分边改。
+
+**验收**：`WebSmoke` +8（真实浏览器里逐项改、读 computed 校验生效；`display` 仍必须被白名单拒；
+新增属性同样能写进 style）。171 项 PASS。
+
+## OPT-046 日志每行一次全量重排（已完成 2026-10-27）
+
+`AppendLog` 每行都 `TxtLog.AppendText` + `TxtLog.LineCount`（O(n)）+ 超限时整段 `Split/TakeLast`
+重排。探测一个日志刷屏的目标程序（服务端类程序一秒几十上百行）时，UI 线程会被这些重排吃掉。
+
+**改法**：改成 150ms 合批——行先进队列，定时器一次 `AppendText` 一整批；行数由计数器维护
+（不再问 `LineCount`）；裁剪只发生在超限时（约每 100 行一次）。状态栏仍然逐条实时更新，
+日志框延后一个刷新周期；日志窗口打开前先 flush 一次，不会漏最后几行。
+
+## OPT-047 MCP 快照导出/轮询失败全静默（已完成 2026-10-27）
+
+`ExportMcpSnapshot` / `PollMcpCommands` 都是 `catch { }`：快照没导出、轮询挂了，界面上一点痕迹都没有，
+用户只会说"客户端读不到树"，然后没法反馈任何有用信息。
+
+**改法**：`WarnMcp(tag, msg)` 按 tag 只提示一次（不能每帧刷屏，也不能一声不响），
+三类失败各一个 tag：导出 Qt 快照 / 导出网页快照 / 命令轮询。
+
+## OPT-040 CSS 注释/字符串里的 `}` 截断规则块 + 回写缺结构闸门（已完成 2026-10-27）
+
+**现象**：`CssPatcher.FindMatchingBrace` 按字符硬数括号，不跳注释与字符串。
+
+```css
+.card {
+  color: red; /* 旧写法: } */     ← 这个 } 被当成规则块结尾
+  padding: 4px;
+}
+```
+
+后果有两层，都不报错：往这条规则里写声明会**插进注释中间**（改动静默失效，用户以为保存成功）；
+解析指针还会落在注释尾巴上，把后面每条规则都误读成一条，导出区间整体错位。
+`content: "}"`、`url("data:...{...}")` 同理。
+
+**改法**：
+1. `FindMatchingBrace` 跳过 `/* */` 与引号字符串（含转义），注释未闭合时返回 -1
+   （结构不可信 → 上层回退内联，宁可少改不乱改）；
+2. 新增 `CssPatcher.ValidateStructure(css, original)` 作为 CSS 侧的「ast.parse」：
+   括号数量差值与原文一致、原文配平时扫描深度不得为负。`WebPatcher.Apply` 在写 `.css`
+   之前调用它，不过就拒绝写入并说明原因。
+
+**验收**：`HostSmoke` +3 断言（注释里的 `}` 不截断、字符串里的 `}` 不截断、结构闸门拒绝被切开的规则）。
+
+## OPT-041 CI 提交闸门（已完成 2026-10-27）
+
+22 个 Python 回归 + 解决方案构建此前全靠人记得跑，仓库没有任何 `.github`。
+新增 `.github/workflows/ci.yml`：`windows-latest` + .NET 8 + Python 3.12，
+`dotnet build -c Release -warnaserror`（把「0 警告」从文档口号变成硬失败）+ `python tests/run_all.py`。
+
+**为什么不含 HostSmoke / WebSmoke / UiSmoke**：它们要真实桌面会话与 WebView2，
+托管 runner 没有可靠保证。留在本地 `start.bat smoke / web-smoke / ui-smoke`。
+写清楚这一点比塞进去然后时红时绿要好。
+
+## OPT-042 探针每次 dump 多做一趟全树遍历（待做，P2）
+
+`dump()` 每次调 `_collect_thin()`，内部对每个顶层窗口再跑一次 `findChildren(QWidget)`，
+等于每帧树序列化做两遍全树遍历。200 控件无所谓，2000 控件就是双倍开销。
+**方案**：把 thin 判定并进 `build_windows` 的 `walk`（那里已经在遍历树），一次遍历同时产出。
+
+## OPT-043 82 处静默 catch 的取值边界（待定，P2）
+
+宿主有 82 处 `catch { }` / `catch { /* ... */ }`。多数是刻意的降级（设置读写、遥测、缩略图），
+这是对的。但少数把「用户会遇到的失败」也吞了（MCP 快照导出、轮询整体失败）。
+**建议立一条规矩**：凡是会改变用户可感知结果的分支，至少落一行日志（日志已有 500 行上限）。
+
+## OPT-044 MainWindow 拆分（待定，P2）
+
+`MainWindow.xaml.cs` 4349 行，同时装着工程库、树渲染、属性面板工厂、进程控制、
+MCP 反向通道（约 200 行）、回写预览窗（约 200 行）、git 状态。
+**建议按「能独立测试」切三块**：`McpCommandHost`、`PatchPreviewWindow`、`PythonLocator`。
+三块都不碰 UI 状态机，风险可控，且能让 HostSmoke 直接覆盖 MCP 通道。
+

@@ -238,6 +238,14 @@
         ta: (cs.textAlign || "").trim(),
         // 圆角当前值（取四角中的第一个值；回显用）
         br: parseFloat(cs.borderRadius) || 0,
+        // 外观/层叠（OPT-028）：半透明遮罩、被压住的弹层、点不动的按钮，
+        // 光看颜色字号看不出来，这几项看一眼才有判断
+        op: (cs.opacity === "" ? 1 : parseFloat(cs.opacity)),
+        z: (cs.zIndex === "auto" ? "" : (cs.zIndex || "")),
+        cu: (cs.cursor || ""),
+        bw: parseFloat(cs.borderTopWidth) || 0,
+        bs: (cs.borderTopStyle || ""),
+        bc: rgbToHex(cs.borderTopColor),
         // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
         mt: parseFloat(cs.marginTop) || 0,
         mr: parseFloat(cs.marginRight) || 0,
@@ -394,7 +402,8 @@
                   "font-style", "text-decoration", "margin-top", "margin-bottom",
                   "margin-left", "margin-right", "padding-top", "padding-bottom",
                   "padding-left", "padding-right", "width", "height", "text-align",
-                  "border-radius", "opacity"];
+                  "border-radius", "opacity", "z-index", "cursor",
+                  "border-width", "border-style", "border-color"];
 
   function setText(el, value) {
     for (var i = 0; i < el.childNodes.length; i++) {

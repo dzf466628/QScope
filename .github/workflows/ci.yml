@@ -1,0 +1,50 @@
+# QScope 的提交闸门：构建 + Python 回归。
+#
+# 为什么只跑这两样：
+#   · `dotnet build` 与 `tests/run_all.py` 都是**无界面**的，在 GitHub 托管 runner 上
+#     可以稳定跑（run_all 里已强制 QT_QPA_PLATFORM=offscreen）；
+#   · HostSmoke / WebSmoke / UiSmoke 需要真实的桌面会话与 WebView2 运行时，
+#     托管 runner 上没有可靠保证。它们留在本地，用 start.bat smoke / web-smoke /
+#     ui-smoke 跑——这也是 README「已验证结果」里那几组数字的来源。
+#
+# 硬失败项：警告也当错误。README 把「0 警告 0 错误」写成基线的一部分，
+# 不落成 CI 规则的话，它迟早会再漂一次（2026-10-26 那版就是写着 0 警告、实际 6 个）。
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装测试依赖
+        run: python -m pip install --upgrade pip PyQt6
+
+      - name: 构建（Release，警告即失败）
+        run: dotnet build QScope.sln -c Release --nologo -warnaserror
+
+      - name: Python 回归（22 个脚本，含回写对抗性测试）
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: python tests/run_all.py

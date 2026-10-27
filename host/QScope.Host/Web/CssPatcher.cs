@@ -345,12 +345,32 @@ public static class CssPatcher
         while (end > start && char.IsWhiteSpace(s[end - 1])) end--;
     }
 
+    /// <summary>
+    /// 找与 openBrace 配对的 '}'。**必须跳过注释与字符串**。
+    ///
+    /// 手写 CSS 里 `/* 旧写法： } */`、`content: "}"`、`url("data:...{...}")` 都很常见。
+    /// 按字符硬数括号时，注释里的第一个 '}' 就会被当成规则块结尾：
+    /// 后续往这条规则里写声明会插进注释中间（改动静默失效，用户以为保存成功），
+    /// 解析指针还会落在注释尾巴上，把后面的规则误读成一条，导出区间全部错位。
+    /// </summary>
     private static int FindMatchingBrace(string css, int openBrace)
     {
         int depth = 0;
         for (int i = openBrace; i < css.Length; i++)
         {
             char c = css[i];
+            if (c == '/' && i + 1 < css.Length && css[i + 1] == '*')
+            {
+                int end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (end < 0) return -1;      // 注释未闭合：结构不可信，让上层回退到内联
+                i = end + 1;
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                i = SkipString(css, i);
+                continue;
+            }
             if (c == '{') depth++;
             else if (c == '}')
             {
@@ -359,6 +379,73 @@ public static class CssPatcher
             }
         }
         return -1;
+    }
+
+    /// <summary>跳过从 quoteAt 开始的字符串，返回闭引号下标（未闭合则返回文末）。</summary>
+    private static int SkipString(string css, int quoteAt)
+    {
+        char q = css[quoteAt];
+        for (int i = quoteAt + 1; i < css.Length; i++)
+        {
+            if (css[i] == '\\') { i++; continue; }   // 转义：跳过下一个字符
+            if (css[i] == q) return i;
+        }
+        return Math.Max(quoteAt, css.Length - 1);
+    }
+
+    /// <summary>
+    /// 回写后的 CSS 结构校验 —— 这是 CSS 侧那道「ast.parse」。
+    ///
+    /// 没有它，区间算错（规则块被切开、声明插到块外）会写出语法上还"像"CSS、
+    /// 实际已经不生效的文件：不报错、不崩，只是样式悄悄坏掉，比直接失败更难查。
+    /// 判据刻意宽松，只保证「不比原文更糟」：
+    ///   · 括号数量差值与原文一致（原文本身残缺的手写文件不会被误杀）；
+    ///   · 原文配平时，扫描过程中深度不得为负（= 没有凭空多出 '}'）。
+    /// </summary>
+    public static (bool Ok, string Reason) ValidateStructure(string css, string? original = null)
+    {
+        var (min, open, close) = ScanBraces(css);
+        int delta = open - close;
+        int origDelta = 0;
+        if (!string.IsNullOrEmpty(original))
+        {
+            var (_, oOpen, oClose) = ScanBraces(original);
+            origDelta = oOpen - oClose;
+        }
+        if (delta != origDelta)
+            return (false, $"大括号数量变了（原文 {origDelta:+#;-#;0}，回写后 {delta:+#;-#;0}），规则块可能被切开");
+        if (delta == 0 && min < 0)
+            return (false, "出现了多余的 '}'，规则块边界算错");
+        return (true, "");
+    }
+
+    /// <summary>扫描括号：跳过注释与字符串，返回 (最小深度, '{' 数, '}' 数)。</summary>
+    private static (int Min, int Open, int Close) ScanBraces(string css)
+    {
+        int depth = 0, min = 0, open = 0, close = 0;
+        for (int i = 0; i < css.Length; i++)
+        {
+            char c = css[i];
+            if (c == '/' && i + 1 < css.Length && css[i + 1] == '*')
+            {
+                int end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? css.Length : end + 1;
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                i = SkipString(css, i);
+                continue;
+            }
+            if (c == '{') { open++; depth++; }
+            else if (c == '}')
+            {
+                close++;
+                depth--;
+                if (depth < min) min = depth;
+            }
+        }
+        return (min, open, close);
     }
 
     /// <summary>选择器是否可安全判定：不含组合器/伪类/属性选择器/通配注入等。</summary>

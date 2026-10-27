@@ -571,6 +571,47 @@ class ProbeRuntime:
         except Exception as e:
             self.log(f"preview render error: {e!r}")
 
+    def handle_screenshot(self, payload: str) -> None:
+        """SHOT:<hexid>:<out_path> —— 按控件 id 渲染一张 PNG（MCP screenshot 用）。
+
+        为什么不用屏幕截图（GDI CopyFromScreen）：
+        1. Qt 报的坐标是**设备无关像素**，GDI 吃物理像素，125%/150% 缩放下会截到
+           偏移且裁切的区域；
+        2. 目标窗口被别的窗口挡住或最小化时，屏幕截图拿到的是别人的画面，
+           而 grab() 走控件自己的渲染路径，不存在这个问题。
+
+        写 <out_path>，成功/失败都发一条 SHOT_OK / SHOT_FAIL 日志——宿主靠它
+        判定结果，不猜。
+        """
+        try:
+            hexid, out_path = payload.split(":", 1)
+            hexid = hexid.strip()
+            w = self.find_widget(hexid)
+            if w is None:
+                self.log(f"SHOT_FAIL: 控件不存在（可能已销毁）：{hexid}")
+                return
+            pm = w.grab()
+            if pm.isNull() or pm.width() < 1 or pm.height() < 1:
+                self.log("SHOT_FAIL: 控件当前没有可渲染区域（尺寸为 0 或未布局）")
+                return
+            # 超大控件限一下尺寸：base64 要塞进 MCP 响应，原图会炸客户端上下文
+            max_dim = 2000
+            if pm.width() > max_dim or pm.height() > max_dim:
+                from PyQt6.QtCore import Qt
+                pm = pm.scaled(max_dim, max_dim, Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            parent = os.path.dirname(out_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tmp = out_path + ".tmp"
+            if not pm.save(tmp, "PNG"):
+                self.log(f"SHOT_FAIL: PNG 写入失败：{out_path}")
+                return
+            os.replace(tmp, out_path)
+            self.log(f"SHOT_OK: {pm.width()}x{pm.height()} -> {out_path}")
+        except Exception as e:
+            self.log(f"SHOT_FAIL: {e!r}")
+
     def handle_thumbnail(self, out_path: str) -> None:
         """抓一张主窗口截图当工程缩略图（工程库首页卡片用）。
 
@@ -882,6 +923,20 @@ class ProbeRuntime:
         self._notify("patch", "id=all")
 
     def handle_apply_patch(self) -> None:
+        """APPLY 的兜底壳：任何异常都必须落成 APPLY_FAIL。
+
+        宿主的「保存修改」按钮等的是 APPLY_ 前缀（APPLY_OK / APPLY_FAIL）日志，
+        5 秒收不到就报"超时"。而真正的原因——源码编码被外部改过、文件被别的
+        程序占着、磁盘满、临时文件写不进去——原本会冒泡到 poll_commands 的兜底
+        except，变成 `cmd 'APPLY' error: ...`；宿主匹配不上，用户只看到"超时"，
+        然后反复重试。所以这里兜住一切异常，转成人能看懂的一句话。
+        """
+        try:
+            self._apply_patch()
+        except Exception as e:
+            self.log(f"APPLY_FAIL: 写入失败（源码未改或已回滚）：{e!r}")
+
+    def _apply_patch(self) -> None:
         if self._pending_patch is None:
             self.log("APPLY: 无待应用补丁，请先 PATCH")
             return
@@ -1871,6 +1926,8 @@ class ProbeRuntime:
                     self.clear_highlights()
                 elif line.startswith("THUMB:"):
                     self.handle_thumbnail(line[6:].strip())
+                elif line.startswith("SHOT:"):
+                    self.handle_screenshot(line[5:].strip())
                 elif line == "QUIT":
                     self.log("quit requested")
                     self.request_quit()

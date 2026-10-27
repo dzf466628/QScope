@@ -93,42 +93,10 @@ public class WebBridge
     public async Task OpenProjectAsync(Microsoft.Web.WebView2.Wpf.WebView2 webView, string workdir)
     {
         _workdir = workdir ?? throw new ArgumentNullException(nameof(workdir));
-        _webView = webView ?? throw new ArgumentNullException(nameof(webView));
+        await EnsureInitializedAsync(webView);
 
-        if (!_initialized)
-        {
-            // 前置检测：运行时缺失时给出可操作的安装指引，而不是底层 COM 异常
-            EnsureRuntimeAvailable();
-            // 独立用户数据目录：与用户自己的 Edge 配置（Cookie/插件/历史）彻底隔离
-            var dataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "QScope", "webview");
-            Directory.CreateDirectory(dataDir);
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDir);
-            await webView.EnsureCoreWebView2Async(env);
-            var cv = webView.CoreWebView2;
-
-            cv.SetVirtualHostNameToFolderMapping(
-                VirtualHost, workdir, CoreWebView2HostResourceAccessKind.Allow);
-            cv.WebMessageReceived += OnWebMessage;
-            cv.NavigationCompleted += OnNavigationCompleted;
-            cv.NewWindowRequested += OnNewWindowRequested;   // 禁止页面弹出新窗口
-            // 浏览器进程级故障必须显式上报：否则崩溃后界面无任何反馈（空白面板）
-            cv.ProcessFailed += (_, e) =>
-            {
-                bool fatal = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
-                OnBrowserFailed?.Invoke(e.ProcessFailedKind.ToString(), fatal);
-            };
-            var probeJs = LoadProbeScript();
-            await cv.AddScriptToExecuteOnDocumentCreatedAsync(probeJs);
-            _initialized = true;
-            OnLog?.Invoke($"内嵌浏览器已就绪（独立数据目录；探测脚本 {probeJs.Length} 字符）");
-        }
-        else
-        {
-            _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                VirtualHost, workdir, CoreWebView2HostResourceAccessKind.Allow);
-        }
+        _webView!.CoreWebView2.SetVirtualHostNameToFolderMapping(
+            VirtualHost, workdir, CoreWebView2HostResourceAccessKind.Allow);
 
         var entry = FindEntry(workdir);
         if (entry == null)
@@ -140,6 +108,63 @@ public class WebBridge
         OnLog?.Invoke($"打开工程：{workdir}");
         OnLog?.Invoke($"入口：{relative}");
         _webView.CoreWebView2.Navigate($"https://{VirtualHost}/{relative}");
+    }
+
+    /// <summary>
+    /// 按网址打开（dev server / 远程页面）。**不做目录映射**，页面来自 HTTP，
+    /// 与磁盘上的源码没有对应关系，所以这种会话只做"看 + 实时改"，不回写。
+    ///
+    /// 存在的理由：Vite / Next 这类工程的源码要经 dev server 转译才有意义，
+    /// 用文件协议打开连样式和脚本都可能加载不出来——而它们才是现在的主流。
+    /// </summary>
+    public async Task OpenUrlAsync(Microsoft.Web.WebView2.Wpf.WebView2 webView, string url)
+    {
+        _workdir = "";
+        await EnsureInitializedAsync(webView);
+        OnLog?.Invoke($"打开网址（只读会话）：{url}");
+        _webView!.CoreWebView2.Navigate(url);
+    }
+
+    /// <summary>首次初始化：环境、独立数据目录、事件挂接、探测脚本注入。</summary>
+    private async Task EnsureInitializedAsync(Microsoft.Web.WebView2.Wpf.WebView2 webView)
+    {
+        _webView = webView ?? throw new ArgumentNullException(nameof(webView));
+        if (_initialized) return;
+
+        // 前置检测：运行时缺失时给出可操作的安装指引，而不是底层 COM 异常
+        EnsureRuntimeAvailable();
+        // 独立用户数据目录：与用户自己的 Edge 配置（Cookie/插件/历史）彻底隔离。
+        // 两个环境变量覆盖是给两类场景留的（不是测试专用后门）：
+        //   QSCOPE_WEBVIEW_DATA —— 绿色版把配置随身携带，或把缓存放到别的盘；
+        //   QSCOPE_WEBVIEW_ARGS —— 远程桌面/虚拟机里 GPU 进程会反复崩，
+        //                          需要 --disable-gpu --use-angle=swiftshader 这类参数。
+        var dataDir = Environment.GetEnvironmentVariable("QSCOPE_WEBVIEW_DATA");
+        if (string.IsNullOrWhiteSpace(dataDir))
+            dataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "QScope", "webview");
+        Directory.CreateDirectory(dataDir);
+        var browserArgs = Environment.GetEnvironmentVariable("QSCOPE_WEBVIEW_ARGS");
+        var options = string.IsNullOrWhiteSpace(browserArgs)
+            ? null
+            : new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = browserArgs };
+        var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDir, options: options);
+        await webView.EnsureCoreWebView2Async(env);
+        var cv = webView.CoreWebView2;
+
+        cv.WebMessageReceived += OnWebMessage;
+        cv.NavigationCompleted += OnNavigationCompleted;
+        cv.NewWindowRequested += OnNewWindowRequested;   // 禁止页面弹出新窗口
+        // 浏览器进程级故障必须显式上报：否则崩溃后界面无任何反馈（空白面板）
+        cv.ProcessFailed += (_, e) =>
+        {
+            bool fatal = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+            OnBrowserFailed?.Invoke(e.ProcessFailedKind.ToString(), fatal);
+        };
+        var probeJs = LoadProbeScript();
+        await cv.AddScriptToExecuteOnDocumentCreatedAsync(probeJs);
+        _initialized = true;
+        OnLog?.Invoke($"内嵌浏览器已就绪（独立数据目录；探测脚本 {probeJs.Length} 字符）");
     }
 
     // ---------------- 树与命令 ----------------

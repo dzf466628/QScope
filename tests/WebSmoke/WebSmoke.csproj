@@ -15,6 +15,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 探测脚本同时放到输出目录：WebBridge.LoadProbeScript 的散文件兜底路径是
+         <输出目录>\Web\inject\probe.js。以前 WebSmoke 自己按源码路径读它，
+         一旦走 WebBridge（按网址打开的用例）就必须有这个文件。 -->
+    <None Include="..\..\host\QScope.Host\Web\inject\probe.js" Link="Web\inject\probe.js"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 源码回写纯逻辑（无 WPF 依赖），直接链接主壳真实源码测试 -->
     <Compile Include="..\..\host\QScope.Host\Web\HtmlLocator.cs" Link="HtmlLocator.cs" />
     <Compile Include="..\..\host\QScope.Host\Web\CssPatcher.cs" Link="CssPatcher.cs" />

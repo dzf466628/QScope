@@ -277,7 +277,10 @@ public partial class MainWindow : Window
             if (e.Key != System.Windows.Input.Key.Z || !ctrl)
                 return;
             if (_inLibrary || _current == null) return;
-            if (System.Windows.Input.Keyboard.FocusedElement is TextBox ftb && PropsPanel.IsAncestorOf(ftb))
+            // 焦点落在任何文本输入控件里都不抢：Ctrl+Z 是它们自己的文本撤销。
+            // 早先只排除了属性面板里的 TextBox，于是搜索框里按 Ctrl+Z 会撤销一次
+            // 界面改动，还顺手把事件标成已处理、把输入框自己的撤销吃掉。
+            if (IsTextEditing(System.Windows.Input.Keyboard.FocusedElement))
                 return;
             e.Handled = true;
             UndoLastChange();
@@ -301,6 +304,19 @@ public partial class MainWindow : Window
         RestoreHomeLayout();
         ShowLibrary();
     }
+
+    /// <summary>
+    /// 焦点是否落在文本输入控件上。用于让 Ctrl+Z / F5 这类全局快捷键给输入框让路——
+    /// 用户在打字时按 Ctrl+Z 想要的是"撤销我刚打的字"，不是"撤销上一条界面改动"。
+    /// </summary>
+    private static bool IsTextEditing(IInputElement? focused) => focused switch
+    {
+        TextBox => true,
+        System.Windows.Controls.PasswordBox => true,
+        System.Windows.Controls.RichTextBox => true,
+        System.Windows.Controls.ComboBox cb => cb.IsEditable,
+        _ => false,
+    };
 
     /// <summary>程序版本号（取自 csproj 的 &lt;Version&gt;；失败时退回 1.0.0）。</summary>
     private static string AppVersion()
@@ -687,20 +703,10 @@ public partial class MainWindow : Window
         LibraryRoot.Visibility = Visibility.Collapsed;
         TxtProjectName.Text = rec.DisplayName;
 
-        // git 检测（傻瓜机制）：只探测与显示，不拦截任何操作
-        _ = Task.Run(() =>
-        {
-            var (hasRepo, gitOk, detail) = Services.GitIntegration.Detect(rec.Path);
-            Dispatcher.Invoke(() =>
-            {
-                TxtGitStatus.Text = hasRepo
-                    ? (gitOk ? "git ✓" : "git 仓库（未找到 git 命令）")
-                    : "git 未检测";
-                TxtGitStatus.Foreground = hasRepo && gitOk
-                    ? System.Windows.Media.Brushes.LightGreen
-                    : System.Windows.Media.Brushes.Gray;
-            });
-        });
+        // git 检测（傻瓜机制）：只探测与显示，不拦截任何操作。
+        // 探测在后台线程，回来时校验工程代数与工程对象——否则快速切工程时，
+        // A 的探测结果会写到 B 的状态栏上。
+        RefreshGitStatus(rec, generation);
 
         if (rec.Ui.WindowWidth is { } w && rec.Ui.WindowHeight is { } h && w > 200 && h > 200)
         {
@@ -867,10 +873,131 @@ public partial class MainWindow : Window
     private void MenuMcp_Click(object sender, RoutedEventArgs e)
     {
         Services.Telemetry.Track("打开MCP接入窗口");
-        Views.McpDialog.Show(this);
+        // 把真实安装位置传进去：窗口里生成的启动命令与客户端配置必须是能直接用的
+        // （旧版写死 `QScope.exe --mcp`，用户照抄必然连不上）。没有打开工程时
+        // _pythonExe 为空，退回到自动探测到的全局解释器。
+        Views.McpDialog.Show(this, _agentDir, _pythonExe ?? FindGlobalPython());
+    }
+
+    /// <summary>打开「工具」菜单时把勾选态与磁盘上的设置对齐（别让菜单说谎）。</summary>
+    private void ToolsMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        try { MenuGitAutoCommit.IsChecked = Services.AppSettings.Load().GitAutoCommit; }
+        catch { /* 读不到就保持原状 */ }
+    }
+
+    /// <summary>
+    /// 「保存后自动提交到 git」开关：即时落盘。
+    /// 默认关闭——自动提交会往用户的版本历史里写 commit，属于用户没要求就别做的事。
+    /// </summary>
+    private void MenuGitAutoCommit_Click(object sender, RoutedEventArgs e)
+    {
+        Services.Telemetry.Track("切换git自动提交");
+        bool on = MenuGitAutoCommit.IsChecked;
+        try
+        {
+            var cfg = Services.AppSettings.Load();
+            cfg.GitAutoCommit = on;
+            cfg.Save();
+            AppendLog(on
+                ? "已开启：保存回写成功后自动提交**本次改动的文件**（不碰暂存区其它内容）"
+                : "已关闭：保存回写后不再自动提交 git");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("保存 git 开关失败：" + ex.Message);
+        }
+        RefreshGitStatus();
+    }
+
+    /// <summary>
+    /// 探测工程的 git 状态并显示在状态栏。探测本身要起进程（where / git --version），
+    /// 必须离开 UI 线程；回来时用代数 + 对象双重校验，迟到的旧结果直接丢弃。
+    /// </summary>
+    private void RefreshGitStatus(ProjectRecord? project = null, long? generation = null)
+    {
+        var target = project ?? _current;
+        if (target == null) return;
+        long gen = generation ?? _projectGeneration;
+        _ = Task.Run(() =>
+        {
+            var (hasRepo, gitOk, _) = Services.GitIntegration.Detect(target.Path);
+            Dispatcher.Invoke(() =>
+            {
+                if (_inLibrary) return;
+                if (gen != _projectGeneration || !ReferenceEquals(_current, target)) return;
+                TxtGitStatus.Text = hasRepo
+                    ? (gitOk ? "git ✓" : "git 仓库（未找到 git 命令）")
+                    : "git 未检测";
+                TxtGitStatus.Foreground = hasRepo && gitOk
+                    ? System.Windows.Media.Brushes.LightGreen
+                    : System.Windows.Media.Brushes.Gray;
+            });
+        });
     }
 
     private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => Views.ShortcutsDialog.Show(this);
+
+    /// <summary>
+    /// 「按网址打开」：dev server / 远程页面的只读会话。
+    ///
+    /// 会话不写工程库（ProjectRecord.Path 为空，ProjectStore.Save 会直接跳过）——
+    /// dev server 的端口常常是临时的，把它记进库只会在首页堆一排点不开的卡片。
+    /// 换出当前工程时走的仍是同一套 Leave 流程，保证浏览器/未保存改动都收干净。
+    /// </summary>
+    private async void MenuOpenUrl_Click(object sender, RoutedEventArgs e)
+    {
+        Services.Telemetry.Track("按网址打开");
+        var url = Views.UrlOpenDialog.Show(this);
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        if (!_inLibrary && _current != null)
+        {
+            if (!ConfirmLeaveProject()) return;
+            var previous = _current;
+            var leaveGeneration = InvalidateProjectOperations();
+            var leaving = LeaveCurrentProjectAsync(leaveGeneration, previous);
+            if (await Task.WhenAny(leaving, Task.Delay(LeaveFuseMs)) != leaving)
+                ObserveFault(leaving);
+        }
+
+        var generation = InvalidateProjectOperations();
+        // 合成一条"临时工程"记录：树/属性面板/按钮可用性都依赖 _current 非空，
+        // 但它的 Path 是空的，所以永远不会落进工程库。
+        var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : url;
+        _current = new ProjectRecord { Path = "", Name = "网址 · " + host, Kind = "web", Entry = url };
+        _inLibrary = false;
+        _thumbPending = false;          // 网址会话不抓工程封面
+        _changedCount = 0;
+        ClearPyQtUndo();
+
+        LibraryRoot.Visibility = Visibility.Collapsed;
+        TxtProjectName.Text = _current.DisplayName;
+        SetMode("web", force: true);
+        AppendLog($"打开网址（只读会话）：{url}");
+        AppendLog("这个会话不回写源码：页面能实时改，改动只在浏览器里");
+        _ = OpenWebUrlAsync(url, generation);
+    }
+
+    /// <summary>
+    /// 按网址打开网页视图。与 OpenWebProjectAsync 一样要防"旧打开晚于新打开返回"：
+    /// WebView2 的导航无法取消，只能用操作序号 + 工程代数判定结果是否还属于当前会话。
+    /// </summary>
+    private async Task OpenWebUrlAsync(string url, long generation)
+    {
+        long operation = ++_webOpenOperation;
+        try
+        {
+            if (!IsCurrentProject(generation, _current)) return;
+            if (!await _web.OpenUrlAsync(url)) return;
+            if (!IsCurrentProject(generation, _current)) return;
+            _webSettledOperation = Math.Max(_webSettledOperation, operation);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("打开网址失败：" + ex.Message);
+        }
+    }
 
     private void MenuUndo_Click(object sender, RoutedEventArgs e) => UndoLastChange();
 
@@ -1135,7 +1262,7 @@ public partial class MainWindow : Window
     {
         if (_mode == "web")
         {
-            bool ready = _web.HasWorkdir;   // 工程未打开/打开失败时不可拾取
+            bool ready = _web.IsActive;   // 工程未打开/打开失败时不可拾取（网址会话同样可拾取）
             BtnStart.IsEnabled = false;
             BtnStop.IsEnabled = false;
             BtnRefresh.IsEnabled = ready;
@@ -1163,7 +1290,11 @@ public partial class MainWindow : Window
             int n = _web.ChangesCount;
             BtnSaveAll.IsEnabled = n > 0;   // 关键：改动出现时必须点亮保存按钮
             IconDiscard.IsEnabled = n > 0;
-            IconSaveLabel.Text = n > 0 ? $"保存修改({n})" : "保存修改";
+            // 网址会话没有可写的源码：按钮永远点不亮，那就把「为什么」写在按钮上，
+            // 不然用户只会觉得保存坏了
+            IconSaveLabel.Text = !_web.CanRecordSourceChanges
+                ? "只读会话"
+                : (n > 0 ? $"保存修改({n})" : "保存修改");
         }
         else
         {
@@ -1474,7 +1605,7 @@ public partial class MainWindow : Window
         });
         PreviewBorder.Visibility = Visibility.Collapsed;
         PreviewImage.Source = null;
-        TxtLog.Clear();
+        ClearLogs();
         TxtStats.Text = "";
 
         // 会话文件名包含随机 session，不清理其他实例的临时文件。
@@ -1612,7 +1743,9 @@ public partial class MainWindow : Window
         {
             _web.SaveAll(); // 网页模式：构建 HTML/CSS 补丁 → 预览 → 落盘
             return;
-        }        if (_selected == null)
+        }
+
+        if (_selected == null)
         {
             AppendLog("请先在树或拾取中选中一个控件");
             return;
@@ -1890,28 +2023,88 @@ public partial class MainWindow : Window
         ExportMcpSnapshot(snap);
     }
 
+    // ---- MCP 反向通道的会话令牌 ----
     /// <summary>
-    /// 把树快照写成 MCP 服务端可读的 JSON。失败一律静默：MCP 是附加能力，
-    /// 不能因为导出问题影响主界面（写文件用「临时文件 + rename」防读到半份）。
+    /// 本次 QScope 会话的一次性令牌，随快照导出、随命令校验。
+    ///
+    /// 为什么需要：命令目录 `%TEMP%\qscope-mcp\commands` 是本机任何进程都能写的，
+    /// 只靠"文件出现就执行"，别的程序（或上一会话遗留的脚本）丢一个 JSON 进来
+    /// 就能让 QScope 停掉用户正在跑的目标程序。令牌把"能写目录"抬到"知道本次令牌"。
+    /// 说明白它挡不住什么：本机进程只要读得到 tree.json 就能读到令牌，这是文件协议的
+    /// 固有上限；真正的安全边界是 save_patch 的确认弹窗（写源码必须人手点一次）。
+    /// </summary>
+    private readonly string _mcpToken = Guid.NewGuid().ToString("N")[..16];
+
+    // ---- MCP 开关的快照缓存 ----
+    private DateTime _mcpFlagStamp = DateTime.MinValue;
+    private bool _mcpFlagValue;
+    private bool _mcpFlagPrimed;
+
+    /// <summary>
+    /// 读「MCP 是否启用」，但不在每次轮询时读盘。
+    ///
+    /// PollMcpCommands 每秒跑一次，而 AppSettings.Load() 内部会 CreateDirectory +
+    /// 读文件 + 反序列化——一次 MCP 用过之后，这就是每个会话常驻的每秒一次磁盘操作。
+    /// 这里只 stat settings.json 的写入时间：用户在 MCP 窗口里改了开关，文件 mtime 立刻变，
+    /// 下一次轮询就生效。
+    /// 注意：故意不用 AppSettings 里的路径属性——那个 getter 自己会 CreateDirectory。
+    /// </summary>
+    private bool McpEnabledCached()
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "QScope", "settings.json");
+            var stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+            if (_mcpFlagPrimed && stamp == _mcpFlagStamp) return _mcpFlagValue;
+            _mcpFlagValue = Services.AppSettings.Load().McpEnabled;
+            _mcpFlagStamp = stamp;
+            _mcpFlagPrimed = true;
+            return _mcpFlagValue;
+        }
+        catch
+        {
+            return false;   // 读不到就按关闭处理：MCP 是附加能力，不能影响主界面
+        }
+    }
+
+    // ---- MCP 通道的诊断（同类问题只提示一次） ----
+    private readonly HashSet<string> _mcpWarned = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// MCP 相关失败原来全是 `catch { }`：快照没导出、轮询挂了，界面上一点痕迹都没有，
+    /// 用户只会看到"客户端读不到树"，然后没法反馈任何有用信息。
+    /// 这里按 tag 只提示一次——不能每帧刷屏，但也不能一声不响。
+    /// </summary>
+    private void WarnMcp(string tag, string msg)
+    {
+        if (!_mcpWarned.Add(tag)) return;
+        AppendLog($"[mcp] {msg}（同类问题只提示一次）");
+    }
+
+    /// <summary>
+    /// 把树快照写成 MCP 服务端可读的 JSON。失败不中断主界面，但要留一行可诊断的日志。
     /// </summary>
     private void ExportMcpSnapshot(TreeSnapshot snap)
     {
         try
         {
-            // 开关读盘而不是用 _settings：MCP 窗口里改开关后，下一次抓树就生效
-            if (!Services.AppSettings.Load().McpEnabled) return;
+            // 开关读缓存而不是 _settings：MCP 窗口里改开关后，下一次抓树就生效
+            if (!McpEnabledCached()) return;
             if (snap.Windows == null || snap.Windows.Count == 0) return;
 
             WriteMcpFile("tree.json", new
             {
                 mode = "qt",
+                token = _mcpToken,
                 reason = snap.Reason,
                 pid = snap.Pid,
                 workdir = snap.Workdir,
                 windows = snap.Windows,
             });
         }
-        catch { /* MCP 是附加能力，导出失败静默 */ }
+        catch (Exception ex) { WarnMcp("export-qt", "导出 Qt 树快照失败：" + ex.Message); }
     }
 
     /// <summary>网页模式的树快照（同一个 tree.json，mode=web 区分 schema）。</summary>
@@ -1919,16 +2112,17 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (!Services.AppSettings.Load().McpEnabled) return;
+            if (!McpEnabledCached()) return;
             WriteMcpFile("tree.json", new
             {
                 mode = "web",
+                token = _mcpToken,
                 page,
                 title,
                 windows = new[] { tree },
             });
         }
-        catch { /* MCP 是附加能力，导出失败静默 */ }
+        catch (Exception ex) { WarnMcp("export-web", "导出网页树快照失败：" + ex.Message); }
     }
 
     /// <summary>统一写入：临时文件 + rename，防 MCP 客户端读到半份 JSON。</summary>
@@ -1952,7 +2146,7 @@ public partial class MainWindow : Window
 
     private System.Windows.Threading.DispatcherTimer? _mcpPollTimer;
 
-    private sealed record McpCommand(string Id, string Tool, System.Text.Json.JsonElement Args);
+    private sealed record McpCommand(string Id, string Tool, System.Text.Json.JsonElement Args, string? Token);
 
     /// <summary>写回类工具的反向通道轮询，进程级常驻（内部自判开关与状态）。</summary>
     private void EnsureMcpPoller()
@@ -1984,11 +2178,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            // 顺序有讲究：先查命令目录（存在才可能有活干），再读 settings——
-            // 否则闲置状态下每秒都要读一次 settings.json，纯浪费磁盘
+            // 顺序有讲究：先查命令目录（存在才可能有活干），再读开关——
+            // 否则闲置状态下每秒都要 stat 一次 settings.json，纯浪费磁盘
             var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "commands");
             if (!Directory.Exists(dir)) return;
-            if (!Services.AppSettings.Load().McpEnabled) return;
+            if (!McpEnabledCached()) return;
             foreach (var file in Directory.GetFiles(dir, "cmd-*.json"))
             {
                 McpCommand? cmd = null;
@@ -1997,34 +2191,45 @@ public partial class MainWindow : Window
                 if (cmd == null || string.IsNullOrWhiteSpace(cmd.Id)) { File.Delete(file); continue; }
 
                 string result;
-                try
+                if (!string.Equals(cmd.Token, _mcpToken, StringComparison.Ordinal))
                 {
-                    result = cmd.Tool switch
-                    {
-                        "set_property" => McpSetProperty(cmd.Args),
-                        "save_patch" => McpSavePatch(),
-                        "screenshot" => McpScreenshot(cmd.Args),
-                        "find_nodes" => McpFindNodes(cmd.Args),
-                        "undo" => McpUndo(),
-                        "reload" => McpReload(),
-                        "start_app" => McpStartApp(),
-                        "stop_app" => McpStopApp(),
-                        "open_in_editor" => McpOpenInEditor(cmd.Args),
-                        _ => $"未知工具：{cmd.Tool}",
-                    };
+                    // 令牌不对：可能来自上一会话（QScope 重启过）或别的程序。一律不执行，
+                    // 并回一条能指导下一步的话——静默丢弃会让客户端以为工具坏了。
+                    result = "拒绝执行：会话令牌不匹配。QScope 可能重启过，"
+                             + "请让用户重新抓一次元素树（Tree 刷新）后再调用。";
                 }
-                catch (Exception ex) { result = "执行失败：" + ex.Message; }
+                else
+                {
+                    try
+                    {
+                        result = cmd.Tool switch
+                        {
+                            "set_property" => McpSetProperty(cmd.Args),
+                            "save_patch" => McpSavePatch(),
+                            "screenshot" => McpScreenshot(cmd.Args),
+                            "find_nodes" => McpFindNodes(cmd.Args),
+                            "undo" => McpUndo(),
+                            "reload" => McpReload(),
+                            "start_app" => McpStartApp(),
+                            "stop_app" => McpStopApp(),
+                            "open_in_editor" => McpOpenInEditor(cmd.Args),
+                            _ => $"未知工具：{cmd.Tool}",
+                        };
+                    }
+                    catch (Exception ex) { result = "执行失败：" + ex.Message; }
+                }
 
                 var resultFile = Path.Combine(dir, $"result-{cmd.Id}.json");
                 var tmp = resultFile + ".tmp";
+                bool ok = !(result.StartsWith("执行失败") || result.StartsWith("拒绝执行"));
                 File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(
-                    new { id = cmd.Id, tool = cmd.Tool, ok = !result.StartsWith("执行失败"), result }));
+                    new { id = cmd.Id, tool = cmd.Tool, ok, result }));
                 if (File.Exists(resultFile)) File.Delete(resultFile);
                 File.Move(tmp, resultFile);
                 File.Delete(file);
             }
         }
-        catch { /* 轮询失败静默 */ }
+        catch (Exception ex) { WarnMcp("poll", "MCP 命令轮询失败：" + ex.Message); }
     }
 
 
@@ -2069,25 +2274,42 @@ public partial class MainWindow : Window
     }
 
 
-    /// <summary>对指定节点截屏：按树里的屏幕坐标 CopyFromScreen，PNG 返回路径（server 转 base64 image）。</summary>
+    /// <summary>
+    /// 对指定节点截图：交给探针用 Qt 的 grab() 渲染，宿主只等文件落地。
+    ///
+    /// 不再用 GDI CopyFromScreen，两个真实问题：
+    /// · Qt 报的坐标是**设备无关像素**，GDI 吃物理像素 —— 125%/150% 缩放下截到的是
+    ///   偏移且裁切的区域（以前 MCP 窗口里那句"高 DPI 下可能偏移"就是这个）；
+    /// · 目标窗口被别的窗口挡住或最小化时，屏幕截图拿到的是别人的画面。
+    /// 探针的渲染路径两个问题都不存在，还顺带能在后台窗口上工作。
+    /// </summary>
     private string McpScreenshot(System.Text.Json.JsonElement args)
     {
         string Get(string k) => args.TryGetProperty(k, out var el) ? el.GetString() ?? "" : "";
         var nodeId = Get("nodeId");
         var node = string.IsNullOrWhiteSpace(nodeId) ? _selected : FindUiNodeById(nodeId);
-        if (node == null) return "没找到该节点（nodeId 需来自最新的 get_tree；或先在 QScope 里选中一个控件）";
-        if (node.ScreenX == 0 && node.ScreenY == 0 || node.W <= 0 || node.H <= 0)
-            return "该节点当前没有有效屏幕区域（可能不可见或已销毁）";
+        if (node == null)
+            return "没找到该节点（nodeId 需来自最新的 get_tree；或先在 QScope 里选中一个控件）";
+        if (_mode != "qt" || !_session.IsRunning)
+            return "截图仅支持运行中的 PyQt 工程（网页模式请直接看内嵌浏览器）";
 
         var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "shots");
         Directory.CreateDirectory(dir);
-        var file = Path.Combine(dir, $"{node.Id.TrimStart('q')}.png");
-        var bmp = new System.Drawing.Bitmap(Math.Max(1, node.W), Math.Max(1, node.H));
-        using (var g = System.Drawing.Graphics.FromImage(bmp))
-            g.CopyFromScreen(node.ScreenX, node.ScreenY, 0, 0, new System.Drawing.Size(node.W, node.H));
-        bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
-        bmp.Dispose();
-        return file;
+        var file = Path.Combine(dir, node.Id + ".png");
+        try { if (File.Exists(file)) File.Delete(file); } catch { /* 删不掉就让探针覆盖 */ }
+        // node.Id 的首字符是模式前缀（q），SET 用余下的 hexid，与 set_property 同一约定
+        _session.SendCommand($"SHOT:{node.Id[1..]}:{file}");
+
+        // 探针命令队列 100ms 消化一次，正常 150ms 内出图。这里跑在 UI 线程
+        // （MCP 轮询就是 DispatcherTimer），所以上限压到 1.5 秒：最坏冻 1.5 秒，
+        // 比让 AI 拿到一张错位/别人的图要强。
+        var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(file)) return file;
+            Thread.Sleep(25);
+        }
+        return "截图超时：探针 1.5 秒内没有产出画面（控件可能已被销毁或尺寸为 0）";
     }
 
     /// <summary>按条件搜索节点（MCP find_nodes）。</summary>
@@ -4042,14 +4264,23 @@ public partial class MainWindow : Window
                 // 写入后立即重抓，右侧属性和控件树显示源码中的最新状态。
                 _session.SendCommand("TREE");
 
-                // git 自动提交（傻瓜机制）：非仓库/没装 git 会静默跳过，失败不影响保存
+                // git 自动提交（默认关闭，工具菜单里开）：只提交**本次回写的文件**。
+                // 早先的实现在 git 侧用 add -u 整仓暂存，会把用户正在写的业务代码
+                // 一起塞进这个 commit；现在把 patch 里真实的文件清单传下去，
+                // commit 带 pathspec，暂存区里的其它内容不会被带走。
                 var mcpRoot = _current?.Path;
                 if (!string.IsNullOrWhiteSpace(mcpRoot) && Services.AppSettings.Load().GitAutoCommit)
                 {
                     var ver = VersionTextSafe();
+                    var changedFiles = patch.MultiFiles is { Count: > 0 }
+                        ? patch.MultiFiles.Select(f => f.File)
+                            .Where(f => !string.IsNullOrWhiteSpace(f)).ToList()
+                        : (string.IsNullOrWhiteSpace(patch.File)
+                            ? new List<string>()
+                            : new List<string> { patch.File });
                     _ = Task.Run(() =>
                     {
-                        var (ok, detail) = Services.GitIntegration.CommitChangedFiles(mcpRoot, ver);
+                        var (ok, detail) = Services.GitIntegration.CommitChangedFiles(mcpRoot, ver, changedFiles);
                         Dispatcher.Invoke(() => AppendLog("[git] " + detail));
                     });
                 }
@@ -4180,24 +4411,69 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------------- 日志（批量刷新） ----------------
+    // 每来一行就往 TextBox 里 AppendText 一次，等于每行触发一次布局 + 一次
+    // ScrollToEnd；探测一个日志刷屏的目标程序时（服务端类程序一秒几十上百行），
+    // UI 线程会被这些重排吃掉。这里改成 150ms 合批：状态栏仍然逐条实时更新，
+    // 只有日志框延后一个刷新周期。
+    private readonly Queue<string> _logPending = new();
+    private int _logLines;                        // 近似当前行数（不查 TxtLog.LineCount，那是 O(n)）
+    private System.Windows.Threading.DispatcherTimer? _logFlushTimer;
+    private const int LogMaxLines = 500;
+    private const int LogKeepAfterTrim = 400;
+
     private void AppendLog(string msg)
     {
-        string line = $"[{DateTime.Now:HH:mm:ss}] {msg}\n";
-        TxtLog.AppendText(line);
-        // 限制行数
-        if (TxtLog.LineCount > 500)
+        _logPending.Enqueue($"[{DateTime.Now:HH:mm:ss}] {msg}");
+        TxtStatusLog.Text = msg;                  // 状态栏走实时，不受合批影响
+        _logFlushTimer ??= CreateLogFlushTimer();
+        if (!_logFlushTimer.IsEnabled) _logFlushTimer.Start();
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateLogFlushTimer()
+    {
+        var t = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Background)
         {
-            TxtLog.Text = string.Join("\n", TxtLog.Text.Split('\n').TakeLast(400));
+            Interval = TimeSpan.FromMilliseconds(150),
+        };
+        t.Tick += (_, _) => FlushLog();
+        return t;
+    }
+
+    private void FlushLog()
+    {
+        _logFlushTimer?.Stop();
+        if (_logPending.Count == 0) return;
+        string batch = string.Join("\n", _logPending);
+        _logPending.Clear();
+
+        _logLines += batch.Count(c => c == '\n') + 1;
+        TxtLog.AppendText((TxtLog.Text.Length > 0 ? "\n" : "") + batch);
+        // 行数上限：只在这里裁剪（大约每 100 行一次），不再每行判断
+        if (_logLines > LogMaxLines)
+        {
+            var kept = TxtLog.Text.Split('\n').TakeLast(LogKeepAfterTrim).ToArray();
+            TxtLog.Text = string.Join("\n", kept);
+            _logLines = kept.Length;
         }
         TxtLog.ScrollToEnd();
-        // 日志窗口打开时保持同步，让用户能实时看到完整日志
+
+        // 日志窗口打开时保持同步（它不裁剪，与以前一致）
         if (_logBox != null)
         {
-            _logBox.AppendText(line);
+            _logBox.AppendText((_logBox.Text.Length > 0 ? "\n" : "") + batch);
             _logBox.ScrollToEnd();
         }
-        // 同步显示最新一条到状态栏
-        TxtStatusLog.Text = msg;
+    }
+
+    /// <summary>清空日志：缓冲与计数器必须一起清，否则行数会算错。</summary>
+    private void ClearLogs()
+    {
+        _logPending.Clear();
+        _logLines = 0;
+        TxtLog.Clear();
+        _logBox?.Clear();
     }
 
     // ---------------- 日志窗口 ----------------
@@ -4212,6 +4488,8 @@ public partial class MainWindow : Window
             _logWindow.Activate();
             return;
         }
+        // 先把缓冲里的行刷进 TxtLog，否则最后 150ms 的日志在窗口里看不到
+        FlushLog();
         _logBox = new TextBox
         {
             IsReadOnly = true,
@@ -4242,7 +4520,7 @@ public partial class MainWindow : Window
         _logBox.ScrollToEnd();
     }
 
-    private void BtnClearLog_Click(object sender, RoutedEventArgs e) { TxtLog.Clear(); TxtStatusLog.Text = ""; }
+    private void BtnClearLog_Click(object sender, RoutedEventArgs e) { ClearLogs(); TxtStatusLog.Text = ""; }
 
     protected override void OnClosed(EventArgs e)
     {

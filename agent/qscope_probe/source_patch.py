@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 import shutil
 import time
@@ -1225,7 +1226,12 @@ def backup_before_write(path: str, root: str | None = None) -> str | None:
             return None
         root = root or _backup_root()
         stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
-        out = os.path.join(root, f"{stamp}-{os.path.basename(path)}")
+        # 目录名里带上原路径的短哈希：只靠「时间戳 + 文件基名」时，同一毫秒内备份
+        # 两个同名文件（如 ui/main.py 与 tools/main.py）会互相覆盖，回退时把内容
+        # 写到错误的位置。哈希只取 8 位，够区分，也不至于让目录名难认。
+        tag = hashlib.sha1(
+            os.path.abspath(path).encode("utf-8", "replace")).hexdigest()[:8]
+        out = os.path.join(root, f"{stamp}-{tag}-{os.path.basename(path)}")
         os.makedirs(out, exist_ok=True)
         shutil.copy2(path, os.path.join(out, os.path.basename(path)))
         with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8") as f:

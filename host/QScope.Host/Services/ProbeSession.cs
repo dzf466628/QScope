@@ -131,8 +131,9 @@ public class ProbeSession
     /// 命令行可能含中文路径，显式按 UTF-8 读输出。
     /// 注意：这里只负责"取回来"，是否该杀由 <see cref="ProbeCleanup.CommandLineMatches"/>
     /// 判定 —— 判定逻辑放在 C# 里才可测，也不用担心 shell 引号转义。
+    /// 返回 (进程列表, 是否超时)。
     /// </summary>
-    private static List<(int Pid, string? CommandLine)> QueryPythonProcesses()
+    private static (List<(int Pid, string? CommandLine)> Items, bool TimedOut) QueryPythonProcesses()
     {
         var result = new List<(int, string?)>();
         string script =
@@ -140,7 +141,7 @@ public class ProbeSession
             "$ErrorActionPreference='SilentlyContinue'; " +
             "Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | " +
             "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }";
-        var run = Process.Start(new ProcessStartInfo
+        using var run = Process.Start(new ProcessStartInfo
         {
             FileName = "powershell.exe",
             Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"",
@@ -150,9 +151,24 @@ public class ProbeSession
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
         });
-        if (run == null) return result;
-        string output = run.StandardOutput.ReadToEnd();   // 先读完再等退出，避免 stdout 缓冲阻塞
-        run.WaitForExit(5000);
+        if (run == null) return (result, false);
+
+        // 两个管道都必须先起异步读，再等退出：
+        //  - 只排空 stdout 时，stderr 缓冲一满（WMI 报错就会写）子进程就卡在写上，
+        //    而 ReadToEnd 没有超时 —— 整条启动流程会永久卡住，进度条一直转；
+        //  - 反过来说，先 ReadToEnd 再 WaitForExit，那个 5 秒超时永远不会生效。
+        // WMI 仓库损坏的机器上这两条都是真实故障，不是理论风险。
+        var outTask = run.StandardOutput.ReadToEndAsync();
+        var errTask = run.StandardError.ReadToEndAsync();
+        if (!run.WaitForExit(5000))
+        {
+            try { run.Kill(entireProcessTree: true); } catch { /* 已退出或权限不足 */ }
+            return (result, true);
+        }
+        string output;
+        try { output = outTask.GetAwaiter().GetResult(); } catch { output = ""; }
+        try { _ = errTask.GetAwaiter().GetResult(); } catch { /* stderr 只用来排空，不解析 */ }
+
         foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
             int bar = line.IndexOf('|');   // 命令行本身可能含 |，只按第一个分隔
@@ -160,7 +176,7 @@ public class ProbeSession
             if (int.TryParse(line[..bar].Trim(), out int pid))
                 result.Add((pid, line[(bar + 1)..]));
         }
-        return result;
+        return (result, false);
     }
 
     /// <summary>
@@ -173,8 +189,11 @@ public class ProbeSession
         try
         {
             string entryName = Path.GetFileName(entry);
+            var (procs, timedOut) = QueryPythonProcesses();
+            if (timedOut)
+                Log("枚举 python 进程超时：已跳过残留清理（不影响本次启动，旧进程可能仍在运行）");
             var killed = new List<int>();
-            foreach (var (pid, commandLine) in QueryPythonProcesses())
+            foreach (var (pid, commandLine) in procs)
             {
                 if (!ProbeCleanup.CommandLineMatches(commandLine, workdir, entryName, pythonExe)) continue;
                 try

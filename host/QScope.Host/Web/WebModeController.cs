@@ -25,6 +25,11 @@ public class WebModeController
     private bool _syncingFromPick;
     private bool _pickWanted;           // 拾取开关期望态（导航完成后重新下发）
     private string? _workdir;
+    /// <summary>
+    /// 按网址打开时非空（dev server / 远程页面）。这种会话**只读**：
+    /// 页面能看、能实时改，但源码不在本地，所以一条改动都不记录、也不回写。
+    /// </summary>
+    private string? _url;
     private string? _pendingPickPath;
     // 待保存的改动（同页面同元素同属性取最新值），保存到源码成功后清空
     private readonly List<WebPatcher.Change> _changes = new();
@@ -81,7 +86,15 @@ public class WebModeController
     /// <param name="partial">true = 元素有一部分在视口外，预览图只有可见部分。</param>
     public event Action<byte[]?, string, bool>? ElementPreview;
 
-    public bool HasWorkdir => _workdir != null;
+    /// <summary>网页模式是否已就绪（目录工程 或 网址会话）。按钮可用性用它判断。</summary>
+    public bool IsActive => _workdir != null || _url != null;
+
+    /// <summary>
+    /// 这次会话能否把改动写回源码。只有「打开的是本地目录」才行；
+    /// 按网址打开的会话里，页面和磁盘上的源码没有对应关系，写回就是瞎猜。
+    /// </summary>
+    public bool CanRecordSourceChanges => _workdir != null && _url == null;
+
     public int ChangesCount => _changes.Count;
 
     /// <summary>当前 DOM 树集合（主窗口切到网页模式时作为 Tree 的 ItemsSource）。</summary>
@@ -119,15 +132,15 @@ public class WebModeController
         _bridge.OnPickStateChanged += on => _owner.Dispatcher.Invoke(() => PickStateSync?.Invoke(on));
         _bridge.OnPageReady += () =>
         {
-            // 已切离网页模式（Detach 后 _workdir 为 null）：旧页面的导航完成事件
+            // 已切离网页模式（Detach 后两者都为 null）：旧页面的导航完成事件
             // 不再驱动控制器，否则会把 PyQt 模式的状态栏/搜索框冲掉。
-            if (_workdir == null) return;
+            if (!IsActive) return;
             PageReady?.Invoke();
             _owner.Dispatcher.InvokeAsync(async () => await PullTreeAsync("page"));
         };
         _bridge.OnPageFailed += reason => _owner.Dispatcher.Invoke(() =>
         {
-            if (_workdir == null) return;
+            if (!IsActive) return;
             _pickWanted = false;
             PickStateSync?.Invoke(false);
             StateOk?.Invoke(false);
@@ -191,6 +204,7 @@ public class WebModeController
         _previewPending = false;
         _bridge.ClosePage();
         _workdir = null;
+        _url = null;
         _pickWanted = false;
         _rootList.Clear();
         _selected = null;
@@ -255,12 +269,51 @@ public class WebModeController
         }
     }
 
-    // ---------------- 刷新（由 MainWindow「重抓」按钮路由） ----------------
+    /// <summary>
+    /// 按网址打开（dev server / 远程页面）。**只读会话**：树、属性面板、实时改、拾取、
+    /// 元素预览全都照常，唯独不记录源码改动、也不回写——页面是 HTTP 渲染出来的，
+    /// 跟磁盘上哪个文件对应只能靠猜，猜错就是写坏别人的工程。
+    ///
+    /// 为什么要有这条路：Vite / Next 这类工程的源码必须经 dev server 转译才有意义，
+    /// 用文件协议打开连样式和脚本都可能加载不出来。它们才是现在的主流工程形态。
+    /// </summary>
+    public async Task<bool> OpenUrlAsync(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        try
+        {
+            await _bridge.OpenUrlAsync(_browser, url);
+            _workdir = null;
+            _url = url;
+            _rootList.Clear();
+            _selected = null;
+            // 网址会话本来就不记录改动，这里再清一次，防止上一个目录工程的残留串过来
+            _changes.Clear();
+            ClearUndo();
+            ChangesChanged?.Invoke();
+            ClearProps("页面加载中…");
+            StateOk?.Invoke(true);
+            StateText?.Invoke("已打开（只读会话：页面可改，源码不回写）");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StateOk?.Invoke(false);
+            StateText?.Invoke("打开失败");
+            QScope.Host.Views.ThemedDialog.Error(_owner, "QScope · 打开网址",
+                "内嵌浏览器初始化失败。\n\n"
+                + "请确认已安装 Microsoft WebView2 Runtime（多数 Windows 10/11 已内置）。",
+                detail: ex.Message);
+            Log?.Invoke("打开网址失败：" + ex.Message);
+            return false;
+        }
+    }
 
+    // ---------------- 刷新（由 MainWindow「重抓」按钮路由） ----------------
     /// <summary>重新加载页面。有未保存改动时先弹窗确认去留；返回是否真正执行了刷新。</summary>
     public bool ReloadPage()
     {
-        if (_workdir == null) return false;
+        if (!IsActive) return false;
         // 刷新会把页面恢复成源码状态：视觉上改动消失，但未保存改动记录仍在，
         // 此时点「保存」仍会把改动写进源码。必须让用户显式选择去留，防误写。
         if (_changes.Count > 0)
@@ -296,10 +349,10 @@ public class WebModeController
 
     private async Task PullTreeAsync(string reason)
     {
-        if (_workdir == null) return;   // 已切离网页模式，忽略在途的拉取
+        if (!IsActive) return;   // 已切离网页模式，忽略在途的拉取
         var snap = await _bridge.GetTreeAsync();
         if (snap?.Tree == null) return;
-        if (_workdir == null) return;   // await 期间被 Detach
+        if (!IsActive) return;   // await 期间被 Detach
         _currentPage = snap.Page;
 
         // body 的直接子元素作为顶层（与 PyQt 模式的「顶层窗口列表」对称）
@@ -383,7 +436,7 @@ public class WebModeController
         try
         {
             RenderProps(node);
-            if (!_syncingFromPick && _workdir != null)
+            if (!_syncingFromPick && IsActive)
                 await _bridge.LocateAsync(node.Path); // 点树 → 页面滚动定位 + 描边
             await CaptureAndPublishPreviewAsync(node.Path);
         }
@@ -436,7 +489,7 @@ public class WebModeController
 
     private void SelectFromPick(string path)
     {
-        if (_workdir == null) return;   // 已切离网页模式
+        if (!IsActive) return;   // 已切离网页模式
         Log?.Invoke("◀ 拾取元素：" + path);
         // 拾取目标可能被搜索过滤隐藏（Collapsed 的项没有容器，选不中）——先清过滤
         SearchClearedByPick?.Invoke();
@@ -675,7 +728,9 @@ public class WebModeController
         AddRow(fontTarget, "对齐", MakeAlignCombo(n, n.Style.TextAlign));
 
         // 盒模型：html/body 不给盒模型段（给了只会误导），但行仍要能改到 → 进兜底段
-        var boxTarget = Has(PanelSection.BoxModel) ? NewGroup("盒模型（px，▲▼ 微调 / 停顿即生效）") : advanced;
+        var boxTarget = Has(PanelSection.BoxModel)
+            ? NewGroup("盒模型与外观（px，▲▼ 微调 / 停顿即生效）")
+            : advanced;
         var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
         sizeRow.Children.Add(MakeNum(n, RectAt(n, 2) > 0 ? RectAt(n, 2).ToString() : "", "width", min: 0, max: 8000, width: 70));
         sizeRow.Children.Add(new TextBlock { Text = " × ", VerticalAlignment = VerticalAlignment.Center, Foreground = DimBrush });
@@ -686,6 +741,39 @@ public class WebModeController
         AddRow(boxTarget, "圆角", MakeNum(n,
             n.Style.BorderRadius > 0 ? n.Style.BorderRadius.ToString("0.#") : "",
             "border-radius", min: 0, max: 500, width: 70));
+
+        // ---- 边框 / 透明度 / 层级 / 指针（OPT-028 网页侧补齐）----
+        // 这四项以前只读不到也改不了，而它们恰恰是"看一眼才有判断"的东西：
+        // 半透明遮罩、被压住的弹层、点不动的按钮，光看颜色和字号看不出来。
+        // CSS 的 border-width/style/color 是四边简写，所以这里就是「四边统一」。
+        var borderRow = new StackPanel { Orientation = Orientation.Horizontal };
+        borderRow.Children.Add(MakeNum(n,
+            n.Style.BorderWidth > 0 ? n.Style.BorderWidth.ToString("0.#") : "",
+            "border-width", min: 0, max: 50, width: 52));
+        borderRow.Children.Add(new TextBlock
+        {
+            Text = " px ",
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = DimBrush,
+            FontSize = 11,
+        });
+        borderRow.Children.Add(MakeChoiceCombo(n, "border-style", "边框线型（四边统一）",
+            labels: new[] { "无", "实线", "虚线", "点线", "双线" },
+            values: new[] { "none", "solid", "dashed", "dotted", "double" },
+            current: n.Style.BorderStyle));
+        AddRow(boxTarget, "边框", borderRow);
+        AddColorRow(boxTarget, n, "边框颜色", n.Style.BorderColor, "border-color");
+        AddRow(boxTarget, "透明度", MakeChoiceCombo(n, "opacity",
+            "整体透明度（0 = 全透明，1 = 不透明）",
+            labels: new[] { "100%", "90%", "75%", "50%", "25%", "0%（全透明）" },
+            values: new[] { "1", "0.9", "0.75", "0.5", "0.25", "0" },
+            current: n.Style.Opacity.ToString("0.##")));
+        AddRow(boxTarget, "层级 z-index", MakeNum(n, n.Style.ZIndex, "z-index",
+            min: -99, max: 9999, unit: ""));
+        AddRow(boxTarget, "鼠标指针", MakeChoiceCombo(n, "cursor", "鼠标悬停时的指针形状",
+            labels: new[] { "默认", "手型（可点）", "文本", "移动", "禁止", "等待", "十字", "抓手" },
+            values: new[] { "default", "pointer", "text", "move", "not-allowed", "wait", "crosshair", "grab" },
+            current: n.Style.Cursor));
 
         // 说明
         var note = NewGroup("说明");
@@ -773,8 +861,11 @@ public class WebModeController
     private async Task ApplyAttr(string elPath, string idAttr, string classAttr, string tagAttr,
         List<HtmlLocator.ElementIdentity> identityPath, string attr, string value)
     {
-        if (_workdir == null) return;
-        if (string.IsNullOrWhiteSpace(_currentPage))
+        if (!IsActive) return;
+        // 网址会话（dev server）只改页面、不记录源码改动：页面来自 HTTP，
+        // 跟磁盘上的哪个文件对应是猜的，不写。
+        bool record = CanRecordSourceChanges;
+        if (record && string.IsNullOrWhiteSpace(_currentPage))
         {
             Log?.Invoke("当前页面 URL 路径无法安全解码，已拒绝记录源码改动");
             return;
@@ -783,20 +874,23 @@ public class WebModeController
         var prev = ResolveUndo(elPath, attr);   // 属性旧值从快照的 at 里取
         bool ok = await _bridge.SetAttrAsync(elPath, attr, value);
         if (!ok) return;
-        _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == attr);
-        _changes.Add(new WebPatcher.Change
+        if (record)
         {
-            PagePath = page,
-            ElementPath = elPath,
-            Prop = attr,
-            Value = value,
-            IdAttr = idAttr,
-            ClassAttr = classAttr,
-            TagAttr = tagAttr,
-            HasIdentitySnapshot = true,
-            IdentityPath = identityPath,
-            IsAttribute = true,
-        });
+            _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == attr);
+            _changes.Add(new WebPatcher.Change
+            {
+                PagePath = page,
+                ElementPath = elPath,
+                Prop = attr,
+                Value = value,
+                IdAttr = idAttr,
+                ClassAttr = classAttr,
+                TagAttr = tagAttr,
+                HasIdentitySnapshot = true,
+                IdentityPath = identityPath,
+                IsAttribute = true,
+            });
+        }
         PushUndo(prev, elPath, attr, idAttr, classAttr, tagAttr, identityPath);
         ChangesChanged?.Invoke();
         ScheduleTreeRefresh();
@@ -921,14 +1015,16 @@ public class WebModeController
     /// 必须带单位；回写记录同样使用带单位的值，保证源码有效。
     /// </summary>
     private FrameworkElement MakeNum(WebNode n, string value, string prop,
-        double min, double max, double width = 70)
+        double min, double max, double width = 70, string unit = "px")
     {
         var grid = new Grid { Width = width, Height = 22 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
 
         var tb = MakeField(value);
-        tb.ToolTip = $"数值范围 {min:0.##}–{max:0.##}（单位 px），可用右侧 ▲▼ 微调（长按连续）";
+        tb.ToolTip = string.IsNullOrEmpty(unit)
+            ? $"数值范围 {min:0.##}–{max:0.##}（无单位），可用右侧 ▲▼ 微调（长按连续）"
+            : $"数值范围 {min:0.##}–{max:0.##}（单位 {unit}），可用右侧 ▲▼ 微调（长按连续）";
         Grid.SetColumn(tb, 0);
         grid.Children.Add(tb);
 
@@ -985,7 +1081,7 @@ public class WebModeController
             string shown = num.ToString("0.##");
             if (tb.Text != shown) tb.Text = shown;  // 规范化回显（TextChanged 重触发后 original 已更新，无死循环）
             original = shown;
-            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + "px");
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + unit);
         }
         void Step(double delta)
         {
@@ -996,7 +1092,7 @@ public class WebModeController
             if (shown == tb.Text) return;   // 已在边界：不产生无效 SET
             tb.Text = shown;
             original = shown;
-            pending = shown + "px";
+            pending = shown + unit;
             stepTimer.Stop();
             stepTimer.Start();
         }
@@ -1176,9 +1272,62 @@ public class WebModeController
     /// 探针的 SETTABLE 与 WebPatcher 的回写本来就不区分属性，所以这里只补 UI：
     /// 选中即 ApplySet("text-align")，回显由 computed 值归一到四档（见 TextAlign）。
     /// </summary>
-    private FrameworkElement MakeAlignCombo(WebNode n, string computed)
+    /// <summary>
+    /// 通用「标签 → CSS 值」下拉：用于 cursor / border-style / opacity 这类
+    /// 「取值是固定几档、但 CSS 值不是人话」的属性。
+    ///
+    /// 当前值不在列表里（页面上写了 `cursor: zoom-in` 之类）时追加一项
+    /// 「当前：xxx」并选中它——否则下拉会显示空白，用户以为这个属性没有值，
+    /// 一动就把它覆盖掉了。
+    /// </summary>
+    private FrameworkElement MakeChoiceCombo(WebNode n, string prop, string tooltip,
+        string[] labels, string[] values, string current)
     {
         var cb = new ComboBox
+        {
+            Width = 112,
+            Height = 22,
+            MaxDropDownHeight = 200,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(5, 3, 5, 3),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            Foreground = WhiteBrush,
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            ItemContainerStyle = MakeFontItemStyle(),
+            ToolTip = tooltip,
+        };
+        var map = new List<(string Label, string Value)>();
+        for (int i = 0; i < labels.Length && i < values.Length; i++)
+            map.Add((labels[i], values[i]));
+        int sel = map.FindIndex(m => string.Equals(m.Value, current, StringComparison.OrdinalIgnoreCase));
+        if (sel < 0 && !string.IsNullOrEmpty(current))
+        {
+            map.Add(($"当前：{current}", current));
+            sel = map.Count - 1;
+        }
+        foreach (var (label, _) in map) cb.Items.Add(label);
+        if (sel >= 0) cb.SelectedIndex = sel;
+
+        string elPath = n.Path, idAttr = n.IdAttr, classAttr = n.ClassAttr, tagAttr = n.Tag;
+        var identityPath = n.IdentityPath.ToList();
+        string applied = sel >= 0 ? map[sel].Value : "";
+        cb.SelectionChanged += (_, _) =>
+        {
+            if (_rendering) return;
+            int idx = cb.SelectedIndex;
+            if (idx < 0 || idx >= map.Count) return;
+            string v = map[idx].Value;
+            if (string.Equals(v, applied, StringComparison.Ordinal)) return;
+            applied = v;
+            _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, v);
+        };
+        return cb;
+    }
+
+    private FrameworkElement MakeAlignCombo(WebNode n, string computed)
+    {        var cb = new ComboBox
         {
             Width = 96,
             Height = 22,
@@ -1266,8 +1415,10 @@ public class WebModeController
     private async Task ApplySet(string elPath, string idAttr, string classAttr, string tagAttr,
         List<HtmlLocator.ElementIdentity> identityPath, string prop, string value)
     {
-        if (_workdir == null) return;
-        if (string.IsNullOrWhiteSpace(_currentPage))
+        if (!IsActive) return;
+        // 网址会话（dev server）只改页面、不记录源码改动（见 CanRecordSourceChanges）
+        bool record = CanRecordSourceChanges;
+        if (record && string.IsNullOrWhiteSpace(_currentPage))
         {
             Log?.Invoke("当前页面 URL 路径无法安全解码，已拒绝记录源码改动");
             return;
@@ -1280,19 +1431,22 @@ public class WebModeController
         bool ok = await _bridge.SetPropAsync(elPath, prop, value);
         if (!ok) return;
         // 记录改动（同元素同属性保留最新值），供「保存修改」生成补丁
-        _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == prop);
-        _changes.Add(new WebPatcher.Change
+        if (record)
         {
-            PagePath = page,
-            ElementPath = elPath,
-            Prop = prop,
-            Value = value,
-            IdAttr = idAttr,
-            ClassAttr = classAttr,
-            TagAttr = tagAttr,
-            HasIdentitySnapshot = true,
-            IdentityPath = identityPath,
-        });
+            _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == prop);
+            _changes.Add(new WebPatcher.Change
+            {
+                PagePath = page,
+                ElementPath = elPath,
+                Prop = prop,
+                Value = value,
+                IdAttr = idAttr,
+                ClassAttr = classAttr,
+                TagAttr = tagAttr,
+                HasIdentitySnapshot = true,
+                IdentityPath = identityPath,
+            });
+        }
         PushUndo(prev, elPath, prop, idAttr, classAttr, tagAttr, identityPath);
         ChangesChanged?.Invoke();
         ScheduleTreeRefresh();
@@ -1368,7 +1522,7 @@ public class WebModeController
     /// </summary>
     public async Task<bool> UndoLastChangeAsync()
     {
-        if (_workdir == null) return false;
+        if (!IsActive) return false;
         if (_undo.Count == 0)
         {
             Log?.Invoke("没有可撤销的改动");
@@ -1424,19 +1578,29 @@ public class WebModeController
 
     public void SaveAll()
     {
-        if (_workdir == null) return;
+        // 网址会话没有可写的源码：明说一句，别让「保存」按钮看起来只是坏了
+        if (!CanRecordSourceChanges)
+        {
+            Log?.Invoke(_url != null
+                ? "这是按网址打开的只读会话：页面能实时改，但源码不在本地，无法回写"
+                : "没有可保存的改动");
+            return;
+        }
         if (_changes.Count == 0)
         {
             Log?.Invoke("没有待保存的改动");
             return;
         }
-        var patch = WebPatcher.Build(_workdir, _changes);
+        // CanRecordSourceChanges 已保证 _workdir 非空；这里取一次局部量，
+        // 免得编译器对着可空字段一路告警
+        string root = _workdir!;
+        var patch = WebPatcher.Build(root, _changes);
         if (patch.TotalEdits == 0 && patch.Skipped.Count == 0)
         {
             Log?.Invoke("没有检测到可回写的改动");
             return;
         }
-        var dlg = new WebPatchDialog(patch, _workdir) { Owner = _owner };
+        var dlg = new WebPatchDialog(patch, root) { Owner = _owner };
         dlg.ShowDialog();
         if (dlg.Applied)
         {

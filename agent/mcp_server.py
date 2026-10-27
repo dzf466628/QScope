@@ -6,6 +6,9 @@
 
 数据来源：QScope 主壳在每次抓树后把快照写到 %TEMP%\\qscope-mcp\\tree.json
 （文件协议，同 skill 家族 B/C 的口径），这里只读文件，不直连主壳进程。
+写回类工具走反向通道：命令写进 commands\\cmd-*.json，主壳 1 秒一轮取走执行，
+结果写回 result-*.json。命令必须带快照里的会话令牌，否则主壳拒绝执行
+（防"随便哪个本机程序丢个 JSON 就能让 QScope 停掉目标程序"）。
 
 工具（只读闭环）：
     get_tree   整棵树。默认返回**摘要**（depth=2、最多 80 个节点），full=true 才全量
@@ -86,7 +89,7 @@ TOOLS = [
     },
     {
         "name": "screenshot",
-        "description": "对某个控件/窗口截屏（PNG）。返回图片。nodeId 可选，缺省截当前选中的控件。",
+        "description": "对某个控件截屏（PNG，仅 PyQt 模式）。返回图片。nodeId 可选，缺省截当前选中的控件。",
         "inputSchema": {
             "type": "object",
             "properties": {"nodeId": {"type": "string", "description": "get_tree 里的节点 id"}},
@@ -289,15 +292,35 @@ def tool_save_patch(args: dict) -> str:
     return _send_command("save_patch", args)
 
 
+def _snapshot_token() -> str:
+    """从快照里取当前 QScope 会话的令牌。
+
+    命令目录（%TEMP%\\qscope-mcp\\commands）是本机任何进程都能写的，只靠"文件出现
+    就执行"的话，别的程序丢一个 JSON 进来就能让 QScope 停掉用户正在跑的目标程序
+    （未保存的数据直接没了）。令牌把它抬到"得知道本次会话的令牌"。
+
+    说清楚它挡不住什么：本机进程只要能读 tree.json 就能读到令牌——这是文件协议的
+    固有上限。真正的安全边界是 save_patch 的确认弹窗（写源码必须人手点一次）。
+    """
+    snap = _load_snapshot()
+    if isinstance(snap, dict):
+        return str(snap.get("token") or "")
+    return ""
+
+
 def _send_command(tool: str, args: dict) -> str:
     """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 12 秒）。"""
     if not SNAPSHOT.exists():
         return "QScope 还没有导出树快照——先让用户打开工程并抓一次元素树。"
+    token = _snapshot_token()
+    if not token:
+        return ("快照里没有会话令牌：这个 QScope 版本太旧或快照已损坏。"
+                "请重启 QScope（用与 agent/mcp_server.py 同一次发布里的版本）后重新抓树。")
     cmd_dir = SNAPSHOT.parent / "commands"
     cmd_dir.mkdir(exist_ok=True)
     cid = uuid.uuid4().hex
     (cmd_dir / f"cmd-{cid}.json").write_text(
-        json.dumps({"id": cid, "tool": tool, "args": args}, ensure_ascii=False),
+        json.dumps({"id": cid, "tool": tool, "token": token, "args": args}, ensure_ascii=False),
         encoding="utf-8")
     result_file = cmd_dir / f"result-{cid}.json"
     for _ in range(60):

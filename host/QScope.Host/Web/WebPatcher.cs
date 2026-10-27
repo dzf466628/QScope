@@ -637,6 +637,16 @@ public static class WebPatcher
                         return (false, $"补丁位置无效，拒绝回写：{Path.GetFileName(fp.File)}");
                     text = text.Substring(0, ed.Start) + ed.NewText + text.Substring(ed.End);
                 }
+
+                // CSS 侧的结构闸门（等价于 PyQt 侧的 ast.parse）：规则块被切开、
+                // 声明插到块外这类错误生成阶段拦不住，但它们会让样式静默失效。
+                if (fp.File.EndsWith(".css", StringComparison.OrdinalIgnoreCase))
+                {
+                    var (cssOk, cssWhy) = CssPatcher.ValidateStructure(text, fp.Original);
+                    if (!cssOk)
+                        return (false, $"回写会破坏 CSS 结构，已拒绝写入：{Path.GetFileName(fp.File)}（{cssWhy}）");
+                }
+
                 outputs.Add(fp.File, EncodeText(text, fp.Encoding, fp.HasBom));
             }
         }

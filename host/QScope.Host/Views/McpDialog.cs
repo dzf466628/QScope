@@ -1,4 +1,8 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
 using System;
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -7,27 +11,28 @@ using System.Windows.Media;
 namespace QScope.Host.Views;
 
 /// <summary>
-/// MCP 接入窗口。功能与行为对齐 dudu-craft 的 mcp_settings_dialog 口径：
-/// 开关（即时保存）+ 启动命令 + 客户端配置 + 工具清单。
+/// MCP 接入窗口：开关（即时保存）+ 启动命令 + 客户端配置 + 工具清单。
 ///
-/// 与 skill 版的差异只有一处：**测试连接按钮没做**——QScope 的 MCP 服务端还没实现，
-/// 做一个必然失败的测试按钮比没有更糟。窗口里用警示条把这件事说在明处。
+/// 这里给出去的每一条都必须是**能直接用的真东西**：启动命令与配置里的解释器、
+/// 脚本路径都在运行时按当前安装位置生成，不再写死。早先的版本显示
+/// `QScope.exe --mcp`——宿主根本不解析这个参数，用户照抄必然连不上，
+/// 而且错在用户看不见的地方（README 又让人来这个窗口复制配置）。
+/// 找不到 agent 目录时明确告警，不假装可用。
 /// </summary>
 public static class McpDialog
 {
     private const string ServerName = "qscope";
-    private const string CommandLine = "QScope.exe --mcp";
 
-    /// <summary>规划中的工具。等 server 实现后，这里就是 TOOLS 注册表的展示来源。</summary>
+    /// <summary>12 个工具，全部已实现（与 agent/mcp_server.py 的 HANDLERS 一一对应）。</summary>
     private static readonly (string Name, string Desc)[] Tools =
     {
         ("get_tree ✅", "控件树摘要（可按类名 / 文字过滤；full=true 全量）"),
         ("get_node ✅", "读某个控件的全部属性与源码位置"),
         ("find_nodes ✅", "按类名 / 文字 / objectName 搜索节点"),
         ("get_meta ✅", "快照元信息：exportedAt、窗口数、节点数"),
-        ("screenshot ✅", "对指定控件截屏，直接返回 PNG 图片（100% 缩放最准；高 DPI 下可能偏移）"),
+        ("screenshot ✅", "对指定控件截屏，返回 PNG（探针渲染，与显示缩放无关，窗口被遮挡也能截）"),
         ("set_property ✅", "改一个属性（仅 PyQt 模式，实时生效并记入改动历史）"),
-        ("save_patch ✅", "触发保存流程回写源码（如弹确认窗请点确认）"),
+        ("save_patch ✅", "触发保存流程回写源码（会弹确认窗，需你在 QScope 里点确认）"),
         ("undo ✅", "撤销上一条改动"),
         ("reload ✅", "重新抓取元素树 / 刷新网页"),
         ("start_app ✅", "启动并注入目标程序"),
@@ -35,23 +40,44 @@ public static class McpDialog
         ("open_in_editor ✅", "在 VSCode 中打开节点的源码位置"),
     };
 
-    private static string ConfigText =>
-        """
-{
-  "mcpServers": {
-    "qscope": {
-      "command": "python",
-      "args": ["C:////QScope////agent////mcp_server.py"]
-    }
-  }
-}
-""";
+    /// <summary>解释器展示名：拿不到真实路径时退化成 PATH 里的 python。</summary>
+    private static string PythonFor(string? pythonExe)
+        => string.IsNullOrWhiteSpace(pythonExe) || !File.Exists(pythonExe) ? "python" : pythonExe;
 
-    public static void Show(Window? owner) => Build(owner).ShowDialog();
+    /// <summary>服务端脚本路径；agent 目录缺失时给一个人能看懂的占位。</summary>
+    private static string ScriptFor(string? agentDir)
+        => agentDir == null
+            ? @"<QScope 安装目录>\agent\mcp_server.py"
+            : Path.Combine(agentDir, "mcp_server.py");
+
+    /// <summary>客户端会真正执行的命令（也是「启动命令」那一行显示的内容）。</summary>
+    private static string CommandLineFor(string? agentDir, string? pythonExe)
+        => $"\"{PythonFor(pythonExe)}\" \"{ScriptFor(agentDir)}\"";
+
+    /// <summary>Claude Desktop / Cursor 的 mcpServers 配置；路径按实际位置生成并做 JSON 转义。</summary>
+    private static string ConfigTextFor(string? agentDir, string? pythonExe)
+    {
+        var payload = new
+        {
+            mcpServers = new
+            {
+                qscope = new
+                {
+                    command = PythonFor(pythonExe),
+                    args = new[] { ScriptFor(agentDir) },
+                },
+            },
+        };
+        return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public static void Show(Window? owner, string? agentDir = null, string? pythonExe = null)
+        => Build(owner, agentDir, pythonExe).ShowDialog();
 
     /// <summary>只构建不显示：给离屏渲染验证用（ui-smoke 会渲染每个窗口自查排版）。</summary>
-    public static Window Build(Window? owner)
+    public static Window Build(Window? owner, string? agentDir = null, string? pythonExe = null)
     {
+        agentDir ??= Services.ProbeSession.LocateAgentDir();
         var settings = Services.AppSettings.Load();
         bool enabled = settings.McpEnabled;
 
@@ -69,21 +95,26 @@ public static class McpDialog
             TextWrapping = TextWrapping.Wrap,
         });
 
-        // ---- 现状警示 ----
+        // ---- 现状 ----
         body.Children.Add(ModalShell.Section("当前状态"));
+        // agent 目录找不到时，下面的命令与配置都是死路：明说，别让用户复制走一条走不通的配置
+        string statusText = agentDir == null
+            ? "⚠ 未找到 agent 探针目录（应位于 QScope 安装目录下的 agent\\），下面的路径不可用。"
+              + "请用 start.bat publish 重新生成发布目录，或确认 exe 附近有 agent\\sitecustomize.py。"
+            : "✅ 12 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
+              + "修改（set_property，仅 PyQt）、截屏（screenshot）、回写（save_patch，"
+              + "会弹确认窗）、控制（undo / reload / start_app / stop_app / open_in_editor）。";
         body.Children.Add(new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xB0, 0x20)),
-            BorderBrush = ModalShell.Res("WarnBrush", "#FFB020"),
+            BorderBrush = ModalShell.Res(agentDir == null ? "WarnBrush" : "OkBrush",
+                                         agentDir == null ? "#FFB020" : "#6BE89E"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
             Child = new TextBlock
             {
-                Text = "✅ 12 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
-                     + "修改（set_property，仅 PyQt）、截屏（screenshot）、回写（save_patch，"
-                     + "如弹确认窗需要你点确认）、控制（undo / reload / start_app / stop_app /"
-                     + " open_in_editor）。",
+                Text = statusText,
                 Foreground = text,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
@@ -116,12 +147,13 @@ public static class McpDialog
             Margin = new Thickness(0, 4, 0, 0),
         });
 
-        // ---- 启动命令 ----
+        // ---- 启动命令（客户端实际拉起的那条命令，按当前安装位置生成） ----
         body.Children.Add(ModalShell.Section("启动命令"));
-        body.Children.Add(ModalShell.Mono(CommandLine));
+        body.Children.Add(ModalShell.Mono(CommandLineFor(agentDir, pythonExe)));
         body.Children.Add(new TextBlock
         {
-            Text = "MCP 走标准 stdio：客户端以这条命令拉起本工具并保持常驻，本工具不监听端口。",
+            Text = "MCP 走标准 stdio：客户端以这条命令拉起服务端并保持常驻，本工具不监听端口。"
+                 + "服务端是随包分发的 agent\\mcp_server.py（纯标准库，零第三方依赖）。",
             Foreground = dim,
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
@@ -152,15 +184,25 @@ public static class McpDialog
         }
 
         // ---- 客户端配置 ----
+        var configText = ConfigTextFor(agentDir, pythonExe);
         body.Children.Add(ModalShell.Section("客户端配置（Claude Desktop / Cursor）"));
-        body.Children.Add(ModalShell.Mono(ConfigText));
+        body.Children.Add(ModalShell.Mono(configText));
+        body.Children.Add(new TextBlock
+        {
+            Text = "把这整段加进客户端的 mcpServers 里（路径已按你机器上的实际位置生成）。"
+                 + "改完要重启客户端；之后在 QScope 里打开工程并抓一次树，客户端才读得到节点。",
+            Foreground = dim,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        });
 
         var panel = new StackPanel();
         panel.Children.Add(body);
         panel.Children.Add(ModalShell.Buttons(
             ("复制配置", false, () =>
             {
-                try { Clipboard.SetText(ConfigText); } catch { /* 剪贴板被占用时静默 */ }
+                try { Clipboard.SetText(configText); } catch { /* 剪贴板被占用时静默 */ }
             }),
             ("关闭", true, () => CloseCurrent(panel))));
 

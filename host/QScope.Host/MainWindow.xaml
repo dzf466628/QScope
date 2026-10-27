@@ -238,6 +238,7 @@
                 </Menu.ItemsPanel>
                 <MenuItem Header="工程">
                     <MenuItem Header="打开工程…" Click="MenuOpenProject_Click"/>
+                    <MenuItem Header="按网址打开（dev server 只读）…" Click="MenuOpenUrl_Click"/>
                     <MenuItem Header="返回工程库" Click="BtnHome_Click"/>
                 </MenuItem>
 
@@ -268,8 +269,12 @@
                               Click="MenuToggleHidden_Click"/>
                 </MenuItem>
 
-                <MenuItem Header="工具">
+                <MenuItem Header="工具" SubmenuOpened="ToolsMenu_Opened">
                     <MenuItem Header="MCP 接入…" Click="MenuMcp_Click"/>
+                    <Separator Style="{StaticResource MenuSeparatorStyle}"/>
+                    <MenuItem x:Name="MenuGitAutoCommit" Header="保存后自动提交到 git" IsCheckable="True"
+                              Click="MenuGitAutoCommit_Click"
+                              ToolTip="只提交本次回写的文件，不碰你暂存区里的其它改动；默认关闭"/>
                 </MenuItem>
 
                 <MenuItem Header="帮助">

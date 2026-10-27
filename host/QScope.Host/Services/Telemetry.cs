@@ -29,6 +29,12 @@ internal static class Telemetry
 {
     private const string Endpoint = "https://dudua.synology.me:8443/htsj/api/app/report";
     private const string App = "qscope";
+    /// <summary>
+    /// 心跳间隔。调试类工具用户会长时间开着，60 秒一次等于一小时 60 次请求：
+    /// 对一个只看"有没有人在用"的统计来说纯属浪费，也容易让人觉得被盯着。
+    /// 15 分钟足够判断会话是否还活着。
+    /// </summary>
+    private const int HeartbeatMs = 15 * 60 * 1000;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
     private static readonly ConcurrentDictionary<string, int> Feat = new();
@@ -42,8 +48,12 @@ internal static class Telemetry
     private static System.Timers.Timer? _hbTimer;
     private static bool _disabled;
 
-    /// <summary>测试注入：真实 HTTP 发送前由测试替换。</summary>
-    internal static Func<string, string, Task>? SendOverride;
+    /// <summary>
+    /// 测试注入口：真实 HTTP 发送前由测试替换掉发送动作（不联网也能验证 payload）。
+    /// 用自动属性而不是字段——字段在这里永远是 null（本程序集内无人赋值），
+    /// 编译器会报 CS0649，而这条警告本身没有诊断价值。
+    /// </summary>
+    internal static Func<string, string, Task>? SendOverride { get; set; }
 
     public static void Track(string feature) => Feat.AddOrUpdate(feature, 1, (_, v) => v + 1);
 
@@ -55,7 +65,7 @@ internal static class Telemetry
             if (_disabled) return;
             _startedAt = DateTime.Now;
             CollectIdentity();
-            _hbTimer = new System.Timers.Timer(60_000) { AutoReset = true };
+            _hbTimer = new System.Timers.Timer(HeartbeatMs) { AutoReset = true };
             _hbTimer.Elapsed += (_, _) => Report("hb");
             _hbTimer.Start();
             Report("start");
@@ -91,6 +101,12 @@ internal static class Telemetry
 
     internal static async Task SendAsync(string url, string json)
     {
+        // 测试注入优先：有替身就完全不走网络
+        if (SendOverride is { } stub)
+        {
+            await stub(url, json).ConfigureAwait(false);
+            return;
+        }
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         using var resp = await Http.PostAsync(url, content).ConfigureAwait(false);
         _ = resp.StatusCode;   // 响应内容不关心；非 2xx 也算"到达"，服务端自己记

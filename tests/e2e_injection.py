@@ -260,6 +260,37 @@ def main() -> None:
             fail(f"命令执行过程中目标进程意外退出 code={proc.returncode}")
         print("[e2e] TREE/PICK_ON/PICK_OFF/CLEAR 正常")
 
+        # 6.5) SHOT：按控件 id 渲染 PNG（MCP screenshot 的通道）。
+        # 尺寸必须与树里的 w/h 一致（offscreen 平台 dpr=1，所以两者可以直接比）——
+        # 这条断言的真正意义是钉住「用 Qt grab 而不是屏幕截图」：
+        # 换成 GDI 后，同一台机器在缩放显示器上就量对不上了。
+        shot_png = os.path.join(tempfile.gettempdir(), f"QSCOPE_shot_{session}.png")
+        if os.path.exists(shot_png):
+            os.remove(shot_png)
+        proc.stdin.write(f"SHOT:{updated['id'][1:]}:{shot_png}\n")
+        proc.stdin.flush()
+        if read_until(lambda s: "SHOT_OK" in s or "SHOT_FAIL" in s, 10) is None:
+            fail("SHOT 没有回执")
+        if not os.path.exists(shot_png):
+            fail("SHOT 未产出 PNG：" + "\n".join(notifications[-10:]))
+        with open(shot_png, "rb") as f:
+            head = f.read(24)
+        import struct
+        png_w, png_h = struct.unpack(">II", head[16:24])
+        if (png_w, png_h) != (updated.get("w"), updated.get("h")):
+            fail(f"SHOT 尺寸不符：PNG {png_w}x{png_h}，控件 {updated.get('w')}x{updated.get('h')}")
+        print(f"[e2e] SHOT 产出 {png_w}x{png_h} PNG")
+
+        # 不存在的控件必须明确回 SHOT_FAIL，不能静默不响应
+        proc.stdin.write(f"SHOT:deadbeef:{shot_png}.bad\n")
+        proc.stdin.flush()
+        if read_until(lambda s: "SHOT_FAIL" in s, 10) is None:
+            fail("对不存在的控件 SHOT 没有回 SHOT_FAIL")
+        try:
+            os.remove(shot_png)
+        except OSError:
+            pass
+
         # 7) QUIT 应让进程自行退出
         proc.stdin.write("QUIT\n")
         proc.stdin.flush()

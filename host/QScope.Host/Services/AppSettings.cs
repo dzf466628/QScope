@@ -42,7 +42,12 @@ public class AppSettings
     public bool McpEnabled { get; set; }
 
     // ---- git 集成（保存回写成功后自动提交；傻瓜机制：检测不到就完全不启用） ----
-    public bool GitAutoCommit { get; set; } = true;
+    /// <summary>
+    /// 默认**关闭**。自动提交会往用户的版本历史里写 commit，属于"用户没要求就别做"的动作：
+    /// 早先默认开启又没有开关，等于替所有人决定。现在由「工具 → 保存后自动提交到 git」
+    /// 显式打开，选择结果就存在这里。
+    /// </summary>
+    public bool GitAutoCommit { get; set; }
     /// <summary>留空 = 用 PATH 里的 git；指定时可填 git.exe 完整路径。</summary>
     public string? GitExe { get; set; }
 

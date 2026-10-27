@@ -142,6 +142,18 @@ public class WebStyleInfo
     [JsonPropertyName("ta")] public string TextAlign { get; set; } = "";
     [JsonPropertyName("br")] public double BorderRadius { get; set; }
 
+    // ---- 外观/层叠（OPT-028 网页侧补齐）----
+    // 都是"看一眼才有判断"的东西：半透明遮罩、被压住的弹层、点不动的按钮，
+    // 光看颜色和字号看不出来。回显用，写入仍只记录用户实际改过的属性。
+    [JsonPropertyName("op")] public double Opacity { get; set; } = 1;
+    /// <summary>computed z-index 原值：auto 时为空串（面板显示为空，不假装是 0）。</summary>
+    [JsonPropertyName("z")] public string ZIndex { get; set; } = "";
+    [JsonPropertyName("cu")] public string Cursor { get; set; } = "";
+    /// <summary>上边框宽度（px）。四边不一致时只反映上边，面板标注「四边统一」写入。</summary>
+    [JsonPropertyName("bw")] public double BorderWidth { get; set; }
+    [JsonPropertyName("bs")] public string BorderStyle { get; set; } = "";
+    [JsonPropertyName("bc")] public string BorderColor { get; set; } = "";
+
     // 盒模型当前值（面板回显用）
     [JsonPropertyName("mt")] public double MarginTop { get; set; }
     [JsonPropertyName("mr")] public double MarginRight { get; set; }
