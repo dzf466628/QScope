@@ -767,12 +767,19 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
             ]
             node["customTextSegments"] = True
 
-    # 屏幕坐标
+    # 屏幕坐标：必须用控件自身的局部原点 (0,0) 去映射。
+    # 以前传的是 geometry().topLeft()（**父坐标系**里的位置），而 mapToGlobal 期望的是
+    # "控件内坐标"——于是同一个偏移被叠加了两次：只要控件不在父容器 (0,0)，
+    # 报出来的屏幕位置就整体偏出去一个 (x, y)。
+    # 影响面：面板「屏幕位置」一行一直显示错的；按坐标取景的功能（截图/拾取）会取偏。
     if g:
-        tl = _safe(lambda: w.mapToGlobal(g.topLeft()))
-        if tl is not None:
+        try:
+            from PyQt6.QtCore import QPoint
+            tl = w.mapToGlobal(QPoint(0, 0))
             node["screenX"] = tl.x()
             node["screenY"] = tl.y()
+        except Exception:
+            pass
 
     # 顶层窗口附加信息
     if node["isWindow"]:
@@ -1345,8 +1352,14 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                   widget_pixmap_paths: dict | None = None,
                   icon_paths: dict | None = None,
                   widget_icon_paths: dict | None = None,
-                  exclude_ids: set[int] | None = None) -> dict[str, Any]:
-    """枚举所有顶层窗口，递归序列化整棵树。"""
+                  exclude_ids: set[int] | None = None,
+                  thin_sink: list | None = None) -> dict[str, Any]:
+    """枚举所有顶层窗口，递归序列化整棵树。
+
+    thin_sink：传入一个 list 时，遍历过程中顺手把"薄元素"（宽或高 <=3px 的分隔线/
+    边框）塞进去，供拾取时在 6px 邻域内优先命中。以前这一步是 dump 之后再跑一遍
+    `findChildren` 全树扫描 —— 等于每帧序列化两趟；既然已经在遍历，一次收齐。
+    """
     from PyQt6.QtWidgets import QApplication
 
     exclude_ids = exclude_ids or set()
@@ -1371,6 +1384,14 @@ def build_windows(source_records: dict, pixmap_paths_direct: dict | None = None,
                 "isWindow": False, "serializeError": repr(e),
             }
         total += 1
+        if thin_sink is not None:
+            try:
+                nw = node.get("w") or 0
+                nh = node.get("h") or 0
+                if node.get("visible") and nw > 0 and nh > 0 and (nw <= 3 or nh <= 3):
+                    thin_sink.append(w)
+            except Exception:
+                pass
         kids: list[dict[str, Any]] = []
         for c in child_widgets(w):
             cn = walk(c, depth + 1)

@@ -144,7 +144,10 @@ win = MainWin()
 win.show()
 QTimer.singleShot(900, win.open_dialogs)
 QTimer.singleShot(1200, win.open_ephemeral)
-QTimer.singleShot(3000, win.kill_ephemeral)
+# 关闭/销毁往前挪到 6s：原来 3000ms 时，前面的用例在负载高（比如同时跑别的回归）
+# 就会把"菜单还活着"的窗口整个错过，快照自然抓不到——测试假红过一次，
+# 值得为它留出余量。探针侧行为不变，只是给测试一点时间。
+QTimer.singleShot(6000, win.kill_ephemeral)
 
 
 def tick():

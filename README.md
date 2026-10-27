@@ -415,7 +415,7 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 
 | 通道 | 内容 |
 |---|---|
-| 主壳 → 探针（stdin） | `TREE` 立即重抓；`PICK_ON` / `PICK_OFF` 拾取开关；`SELECT:<id>` 选中；`SET:<id>:<属性>:<值>` 实时改；`SETSEG:<id>:<片段索引>:<属性>:<值>` 独立修改富文本片段；`PATCH:<id>` 生成单控件补丁（协议保留，宿主当前统一走 `PATCH_ALL`）；`PATCH_ALL` 汇总所有改动；`APPLY` 落盘；`CLEAR` 清高亮；`QUIT` 退出 |
+| 主壳 → 探针（stdin） | `TREE` 立即重抓；`PICK_ON` / `PICK_OFF` 拾取开关；`SELECT:<id>` 选中；`SET:<id>:<属性>:<值>` 实时改；`SETMANY:<id>:<json>` 一次改多条（粘贴样式，只重抓一次树）；`PICKAT:<x>:<y>` 按屏幕坐标命中控件（与鼠标同一条命中逻辑，含薄元素吸附）；`SHOT:<id>:<路径>` 渲染控件 PNG；`SETSEG:<id>:<片段索引>:<属性>:<值>` 独立修改富文本片段；`PATCH:<id>` 生成单控件补丁（协议保留，宿主当前统一走 `PATCH_ALL`）；`PATCH_ALL` 汇总所有改动；`APPLY` 落盘；`CLEAR` 清高亮；`QUIT` 退出 |
 | 探针 → 主壳（stdout） | `QSCOPE=ready/tree/click/patch/log session=<会话> ...` 短通知，主壳校验会话后再去读对应 JSON |
 | `%TEMP%` JSON | `QSCOPE_tree_<会话>.json`（控件树）、`QSCOPE_click_<会话>.json`（选中节点）、`QSCOPE_patch_<会话>.json`（源码补丁），均为「先写临时文件再替换」的原子写；不同实例不会互相清理文件 |
 
@@ -565,12 +565,13 @@ monkey-patch QApplication.__init__ → App 就绪后挂载运行时 ProbeRuntime
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
 - **2026-10-27 实测基线**（数字是跑出来的，不是估的）：
-  Python 回归 **22/22**；注入 e2e **PASS**（含新增的 `SHOT` 截图断言）；
+  Python 回归 **22/22**；注入 e2e **PASS**（含 `SHOT` 截图、`SETMANY` 批量、`PICKAT` 薄元素拾取断言）；
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
   git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
-  `WebSmoke`（demo-web + WebView2）**171 项 PASS**（+11：外观/层叠四项实时改 7、
-  属性回写 1、**按网址打开的只读会话 3**）；
+  `WebSmoke`（demo-web + WebView2）**173 项 PASS**（+13：外观/层叠四项实时改 7、
+  属性回写 1、背景图 2、**按网址打开的只读会话 3**）；
   `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
+  `smoke_windows`（多窗口 + 浮层快照）**PASS**；
   `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。
   > 这一轮把"0 警告"重新做实了，并落成了 CI 规则（`.github/workflows/ci.yml` 用
   > `-warnaserror` 构建 + 跑 `run_all`）：上一版 README 写 0 警告时，`GitIntegration`

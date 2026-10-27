@@ -27,7 +27,7 @@ DEMO_APP = '''# -*- coding: utf-8 -*-
 import sys
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QPushButton, QLabel, QDialog, QVBoxLayout,
+    QApplication, QMainWindow, QPushButton, QLabel, QDialog, QVBoxLayout, QFrame,
 )
 
 
@@ -55,6 +55,12 @@ class MainWin(QMainWindow):
             "<span style='color:#0000FF; font-family:Consolas;'>BC</span>"
         )
         logo.move(20, 60)
+        # 2px 分隔线：薄元素（<=3px）拾取要走「邻域吸附」那条路径，
+        # 它的缓存现在由 dump 的单次遍历维护，必须有用例盯着
+        line = QFrame(self)
+        line.setObjectName("divider")
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setGeometry(20, 150, 200, 2)
         self.resize(300, 200)
 
 
@@ -290,6 +296,34 @@ def main() -> None:
             os.remove(shot_png)
         except OSError:
             pass
+
+        # 6.55) PICKAT：按屏幕坐标命中控件。盯的是"薄元素（<=3px）缓存"——
+        # 它现在由 dump 的单次遍历顺手收（以前每次 dump 再跑一遍全树扫描），
+        # 如果遍历漏收，这条 2px 分隔线就命不中。
+        divider = None
+
+        def find_divider(n):
+            nonlocal divider
+            if n.get("objectName") == "divider":
+                divider = n
+                return True
+            return any(find_divider(c) for c in n.get("children", []))
+
+        for w in target["windows"]:
+            if find_divider(w):
+                break
+        if divider is None:
+            fail("树里没有 divider（2px 分隔线），demo 改动没生效")
+        cx = int(divider["screenX"]) + max(1, int(divider["w"])) // 2
+        cy = int(divider["screenY"]) + max(1, int(divider["h"])) // 2
+        proc.stdin.write(f"PICKAT:{cx}:{cy}\n")
+        proc.stdin.flush()
+        hit = read_until(lambda s: "PICKAT:" in s or "PICKAT_FAIL" in s, 10)
+        if hit is None or "PICKAT_FAIL" in hit:
+            fail(f"PICKAT 没有正常回执：{hit!r}")
+        if divider["id"] not in hit:
+            fail(f"PICKAT 没命中那条分隔线：{hit!r}（期望 {divider['id']}）")
+        print(f"[e2e] PICKAT ({cx},{cy}) 命中 2px 分隔线（薄元素邻域吸附）")
 
         # 6.6) SETMANY：一次下发多条属性、只重抓一次树（「粘贴样式」走这条通道）。
         # 同时钉住一条曾经不一致的口径：fg 面板写的是 QSS、以前却只从调色板读，

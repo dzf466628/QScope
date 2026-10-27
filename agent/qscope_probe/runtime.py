@@ -427,11 +427,14 @@ class ProbeRuntime:
 
     def dump(self, reason: str = "") -> None:
         try:
-            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon, self.widget_pixmap_paths, self.icon_paths, self.widget_icon_paths, exclude_ids=self._overlay_ids())
+            thin: list = []
+            data = build_windows(self.records, self.pixmap_paths_direct, self.pixmap_paths_from_icon,
+                                 self.widget_pixmap_paths, self.icon_paths, self.widget_icon_paths,
+                                 exclude_ids=self._overlay_ids(), thin_sink=thin)
             # 已经关闭/销毁的浮层用快照补回（菜单、提示），否则用户看不到它们的最后状态
             windows = self._merge_snapshots(data["windows"])
-            # 树已全量遍历，顺手刷新薄元素拾取缓存
-            self._thin_cache = self._collect_thin()
+            # 薄元素缓存跟着这一次遍历一起收好（不再单独跑一遍 findChildren 全树扫描）
+            self._thin_cache = thin
             self.tree_ver += 1
             payload = {
                 "agent": "QScope",
@@ -468,11 +471,35 @@ class ProbeRuntime:
             return w
         return self._pick_thin(global_pos)
 
-    def _collect_thin(self) -> list:
-        """收集所有可见薄元素（宽或高 <=3px），供拾取邻域吸附。
+    def handle_pick_at(self, payload: str) -> None:
+        """PICKAT:<x>:<y> —— 按屏幕坐标命中控件，回一行 `PICKAT: q<hexid> <类名>`。
 
-        结构变化后随 dump 刷新一次，把 findChildren 全树遍历从「鼠标每次移动」
-        摊薄到「每次树 dump」，拾取热路径只遍历这个小集合。
+        与真实鼠标走同一条 pick()：包括 <=3px 薄元素在 6px 邻域内优先吸附，
+        所以它既能给自动化验证"拾取没被改坏"，也是以后 MCP「点这个位置」的底座。
+        """
+        try:
+            xs, ys = payload.split(":", 1)
+            from PyQt6.QtCore import QPoint
+            w = self.pick(QPoint(int(float(xs)), int(float(ys))))
+        except Exception as e:
+            self.log(f"PICKAT_FAIL: {e!r}")
+            return
+        if w is None:
+            # 带上缓存规模与 dirty 状态：拾取命不中时，这两项能区分"坐标不对"
+            # 与"薄元素缓存没收全"，省得靠猜。
+            self.log(f"PICKAT: (无命中) thin={len(self._thin_cache)} dirty={self._dirty}")
+            return
+        self.selected_widget = w
+        self.highlight(w, "#FF3296", select=True)
+        self.log(f"PICKAT: q{id(w):x} {type(w).__name__}")
+
+    def _collect_thin(self) -> list:
+        """全树扫描可见薄元素（宽或高 <=3px），供拾取邻域吸附。
+
+        现在是**兜底路径**：正常每帧的缓存由 build_windows 在序列化时顺手收
+        （thin_sink），只有"结构刚变、dump 还没跟上"时才会走到这里——
+        比如菜单刚弹出、鼠标立刻移上去。以前它挂在每次 dump 后面，
+        等于每帧白跑一趟 findChildren 全树扫描。
         """
         from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -1970,6 +1997,8 @@ class ProbeRuntime:
                     self.clear_highlights()
                 elif line.startswith("THUMB:"):
                     self.handle_thumbnail(line[6:].strip())
+                elif line.startswith("PICKAT:"):
+                    self.handle_pick_at(line[7:].strip())
                 elif line.startswith("SHOT:"):
                     self.handle_screenshot(line[5:].strip())
                 elif line == "QUIT":
