@@ -144,6 +144,31 @@ public static class Program
             && webTree.Kids[1].UIVisible == Visibility.Collapsed,
             $"modal={webTree.Kids[0].UIVisible} btn={webTree.Kids[1].UIVisible}");
 
+        // ---- OPT-052：dev server 映射会话的路径映射（纯逻辑） ----
+        Check("路径映射：/index.html → index.html",
+            QScope.Host.Web.PagePathMapper.MapToSource("/index.html") == "index.html");
+        Check("路径映射：站点根 / → index.html",
+            QScope.Host.Web.PagePathMapper.MapToSource("/") == "index.html"
+            && QScope.Host.Web.PagePathMapper.MapToSource("") == "index.html");
+        Check("路径映射：URL 编码解码（%20）",
+            QScope.Host.Web.PagePathMapper.MapToSource("/my%20page.html") == "my page.html");
+        Check("路径映射：SPA 路由原样返回（不猜文件名）",
+            QScope.Host.Web.PagePathMapper.MapToSource("/about") == "about");
+        Check("路径映射：防目录穿越（../ 逃逸返回 null）",
+            QScope.Host.Web.PagePathMapper.ResolveFull("C:////tmp////site", "..\\..\\windows\\system32\\evil") == null);
+        Check("路径映射：同前缀兄弟目录不放行（site ≠ site2）",
+            QScope.Host.Web.PagePathMapper.ResolveFull("C:////tmp////site", "..\\site2\\x.html") == null);
+
+        // ---- OPT-053：Tailwind / 工具类工程检测（纯逻辑） ----
+        Check("Tailwind 检测：任意值语法命中 1 个即疑似",
+            QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("bg-[#123456] rounded"));
+        Check("Tailwind 检测：两个间距类命中",
+            QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("p-4 mt-2"));
+        Check("Tailwind 检测：普通 class 不误报",
+            !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("hero title-main")
+            && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("")
+            && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses(null));
+
         // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）        changed.Clear();
         var hiddenMatch = Mk("div", false);
         hiddenMatch.ClassAttr = "modal";
@@ -1173,7 +1198,25 @@ public static class Program
                     Prop = "hover:color", Value = "#FFFFFF", TagAttr = "div", ClassAttr = "card",
                 },
             });
-            Check("悬浮回写：没有 id 的元素明确跳过（tag.class 会波及同类元素）",
+            // Tailwind 警告：工具类元素的改动落内联 style 时提示知情（不影响落盘）
+        File.WriteAllText(Path.Combine(hoverDir, "tw.html"),
+            "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head><body>"
+            + "<div class=\"p-4 mt-2 bg-[#123456]\" id=\"tw\">x</div></body></html>");
+        var twPatch = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+        {
+            new QScope.Host.Web.WebPatcher.Change
+            {
+                PagePath = "tw.html", ElementPath = "body > div", IdAttr = "tw",
+                ClassAttr = "p-4 mt-2 bg-[#123456]",
+                Prop = "color", Value = "#00AA33",
+            },
+        });
+        Check("Tailwind 警告：工具类元素触发 Warnings 且不阻断落盘",
+            twPatch.Warnings.Count > 0 && twPatch.Warnings[0].Contains("Tailwind")
+            && twPatch.TotalEdits > 0,
+            string.Join(" | ", twPatch.Warnings));
+
+        Check("悬浮回写：没有 id 的元素明确跳过（tag.class 会波及同类元素）",
                 hoverPatch3.TotalEdits == 0
                 && hoverPatch3.Skipped.Any(m => m.Contains("hover") && m.Contains("没有 id")),
                 $"edits={hoverPatch3.TotalEdits} / {string.Join(" | ", hoverPatch3.Skipped)}");

@@ -93,7 +93,10 @@ public class WebModeController
     /// 这次会话能否把改动写回源码。只有「打开的是本地目录」才行；
     /// 按网址打开的会话里，页面和磁盘上的源码没有对应关系，写回就是瞎猜。
     /// </summary>
-    public bool CanRecordSourceChanges => _workdir != null && _url == null;
+    /// <summary>映射目录（按网址打开时可选填）：非空 = dev server 会话可回写（OPT-052）。</summary>
+    private string? _mappedDir;
+
+    public bool CanRecordSourceChanges => (_workdir != null && _url == null) || _mappedDir != null;
 
     public int ChangesCount => _changes.Count;
 
@@ -209,6 +212,7 @@ public class WebModeController
         _bridge.ClosePage();
         _workdir = null;
         _url = null;
+        _mappedDir = null;
         _pickWanted = false;
         _rootList.Clear();
         _selected = null;
@@ -250,6 +254,7 @@ public class WebModeController
         {
             await _bridge.OpenProjectAsync(_browser, folder);
             _workdir = folder;
+            _mappedDir = null;   // 从映射会话切回目录工程：映射状态一并清掉
             _rootList.Clear();
             _selected = null;
             // 换工程必须清空上工程的改动记录：相对路径会在新工程目录下解析，
@@ -281,7 +286,8 @@ public class WebModeController
     /// 为什么要有这条路：Vite / Next 这类工程的源码必须经 dev server 转译才有意义，
     /// 用文件协议打开连样式和脚本都可能加载不出来。它们才是现在的主流工程形态。
     /// </summary>
-    public async Task<bool> OpenUrlAsync(string url)
+    /// <summary>按网址打开。<paramref name="localDir"/> 非空 = 映射会话（改动回写该目录）。</summary>
+    public async Task<bool> OpenUrlAsync(string url, string? localDir = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
         try
@@ -289,6 +295,15 @@ public class WebModeController
             await _bridge.OpenUrlAsync(_browser, url);
             _workdir = null;
             _url = url;
+            // 映射目录：只在真实存在时生效，无效输入明确拒绝（静默吞掉会让用户以为能回写）
+            if (!string.IsNullOrWhiteSpace(localDir) && Directory.Exists(localDir))
+                _mappedDir = Path.GetFullPath(localDir);
+            else
+            {
+                _mappedDir = null;
+                if (!string.IsNullOrWhiteSpace(localDir))
+                    Log?.Invoke("映射目录不存在，本次会话仍为只读：" + localDir);
+            }
             _rootList.Clear();
             _selected = null;
             // 网址会话本来就不记录改动，这里再清一次，防止上一个目录工程的残留串过来
@@ -297,7 +312,9 @@ public class WebModeController
             ChangesChanged?.Invoke();
             ClearProps("页面加载中…");
             StateOk?.Invoke(true);
-            StateText?.Invoke("已打开（只读会话：页面可改，源码不回写）");
+            StateText?.Invoke(_mappedDir != null
+                ? "已打开（映射会话：改动回写 " + _mappedDir + "）"
+                : "已打开（只读会话：页面可改，源码不回写）");
             return true;
         }
         catch (Exception ex)
@@ -418,7 +435,9 @@ public class WebModeController
         var snap = await _bridge.GetTreeAsync();
         if (snap?.Tree == null) return;
         if (!IsActive) return;   // await 期间被 Detach
-        _currentPage = snap.Page;
+        // 映射会话：URL 路径 → 映射目录内相对路径（index.html / style.css…）。
+        // 工程会话保持原样（Page 本身就是相对工程的路径）。
+        _currentPage = _mappedDir != null ? PagePathMapper.MapToSource(snap.Page) : snap.Page;
 
         // body 的直接子元素作为顶层（与 PyQt 模式的「顶层窗口列表」对称）
         var topLevel = snap.Tree.Children;
@@ -1678,9 +1697,9 @@ public class WebModeController
             Log?.Invoke("没有待保存的改动");
             return;
         }
-        // CanRecordSourceChanges 已保证 _workdir 非空；这里取一次局部量，
-        // 免得编译器对着可空字段一路告警
-        string root = _workdir!;
+        // CanRecordSourceChanges 已保证 _workdir 或 _mappedDir 至少一个非空；
+        // 这里取一次局部量，免得编译器对着可空字段一路告警
+        string root = _workdir ?? _mappedDir!;
         var patch = WebPatcher.Build(root, _changes);
         if (patch.TotalEdits == 0 && patch.Skipped.Count == 0)
         {

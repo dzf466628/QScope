@@ -57,6 +57,8 @@ public static class WebPatcher
         public string Root { get; set; } = "";
         public List<FilePatch> Files { get; set; } = new();
         public List<string> Skipped { get; set; } = new();
+        /// <summary>不影响落盘、但用户应该知道的事（如疑似 Tailwind 工程的内联落盘提示）。</summary>
+        public List<string> Warnings { get; set; } = new();
         public int TotalEdits => Files.Sum(f => f.Edits.Count);
     }
 
@@ -297,6 +299,18 @@ public static class WebPatcher
                     validChanges.Add(c);
                 }
                 if (validChanges.Count == 0) continue;
+
+                // --- Tailwind / 工具类工程提示 ---
+                // 工具类工程里 FindUniqueCssRule 几乎必失败，改动全部落内联 style；
+                // 内联虽优先级高，但与构建产物脱节，用户应当知情。
+                if (validChanges.Count > 0
+                    && LooksLikeUtilityClasses(validChanges[0].ClassAttr))
+                {
+                    string warnKey = $"tailwind:{elementPath}";
+                    if (!result.Warnings.Any(w => w.StartsWith(warnKey)))
+                        result.Warnings.Add($"{warnKey}|{elementPath} 的 class 疑似 Tailwind/工具类，"
+                            + "本次改动以内联样式落盘，可能与构建产物叠加或脱节，保存后建议复核页面");
+                }
 
                 // --- 样式改动（按属性安全分流）---
                 // 内联 style 已声明该属性 → 合并进内联（内联优先级最高，写 CSS 会被盖住）；
@@ -807,6 +821,32 @@ public static class WebPatcher
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 临时文件残留不影响结果，下次同路径会覆盖 */ }
         }
+    }
+
+    // ---------------- 工具类工程检测（Tailwind 等） ----------------
+
+    private static readonly System.Text.RegularExpressions.Regex _utilitySpacing =
+        new(@"^(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|w|h|min-w|min-h|max-w|max-h|top|bottom|left|right|inset|z)-\d",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// 疑似 Tailwind / 工具类 class（启发式，**宁漏勿误**）：
+    /// - 任意值语法（`bg-[#123456]`、`w-[40px]`）——几乎独占 Tailwind，命中 1 个就算；
+    /// - 间距/尺寸类前缀 + 数字（`p-4`、`w-full` 前缀 + 数字）——命中 ≥2 个才算
+    ///   （单个 `p-4` 也可能是用户自己的普通 class 名，两个以上几乎只有工具类库会这么起名）。
+    /// 误报的代价只是多一行提示；漏报的代价是用户不知道改动与构建产物脱节。
+    /// </summary>
+    internal static bool LooksLikeUtilityClasses(string? classAttr)
+    {
+        if (string.IsNullOrWhiteSpace(classAttr)) return false;
+        int hits = 0;
+        foreach (var token in classAttr.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var t = token.Trim();
+            if (t.Contains("-[") && t.EndsWith("]")) return true;
+            if (_utilitySpacing.IsMatch(t)) hits++;
+        }
+        return hits >= 2;
     }
 
     // ---------------- 内部工具 ----------------

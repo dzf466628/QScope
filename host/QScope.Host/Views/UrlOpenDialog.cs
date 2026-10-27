@@ -18,8 +18,12 @@ namespace QScope.Host.Views;
 /// </summary>
 internal static class UrlOpenDialog
 {
-    /// <summary>返回用户输入的地址；取消返回 null。</summary>
-    public static string? Show(Window? owner)
+    /// <summary>
+    /// 返回 (地址, 本地源码目录)。取消返回 null。
+    /// 目录是**可选**的映射目录：填了就升级为"映射会话"——改动回写到该目录
+    /// （OPT-052）；留空保持只读会话。
+    /// </summary>
+    public static (string Url, string? LocalDir)? Show(Window? owner)
     {
         var dim = (Brush)Application.Current.FindResource("TextDimBrush");
         var text = (Brush)Application.Current.FindResource("TextBrush");
@@ -28,8 +32,9 @@ internal static class UrlOpenDialog
         body.Children.Add(new TextBlock
         {
             Text = "填 dev server 或任意页面的地址（http / https）。打开后控件树、属性面板、"
-                 + "实时改、拾取都和目录工程一样，只有「保存修改」不可用——"
-                 + "页面是服务端渲染出来的，对应不到磁盘上的源码。",
+                 + "实时改、拾取都和目录工程一样。"
+                 + "如果页面对应的源码就在本地（静态站 / 传统多页工程），"
+                 + "填上下方目录即可启用源码回写；留空则是只读会话。",
             Foreground = dim,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
@@ -48,6 +53,32 @@ internal static class UrlOpenDialog
         };
         body.Children.Add(input);
 
+        body.Children.Add(ModalShell.Section("本地源码目录（可选，启用源码回写）"));
+        var dirRow = new System.Windows.Controls.Grid();
+        dirRow.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
+        dirRow.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = System.Windows.GridLength.Auto });
+        var dirInput = new TextBox
+        {
+            Padding = new Thickness(7, 5, 7, 5),
+            FontSize = 12.5,
+            Foreground = text,
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
+            BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+        };
+        System.Windows.Controls.Grid.SetColumn(dirInput, 0);
+        dirRow.Children.Add(dirInput);
+        var browse = new System.Windows.Controls.Button { Content = "浏览…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0) };
+        browse.Click += (_, _) =>
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "选择本地源码目录" };
+            if (dlg.ShowDialog(owner) == true)
+                dirInput.Text = dlg.FolderName;
+        };
+        System.Windows.Controls.Grid.SetColumn(browse, 1);
+        dirRow.Children.Add(browse);
+        body.Children.Add(dirRow);
+
         var hint = new TextBlock
         {
             Text = "常见：Vite 5173 / Next 3000 / Vue CLI 8080 / 静态服务 8000",
@@ -59,6 +90,7 @@ internal static class UrlOpenDialog
         body.Children.Add(hint);
 
         string? result = null;
+        string? localDir = null;
         var panel = new StackPanel();
 
         void Accept()
@@ -76,12 +108,13 @@ internal static class UrlOpenDialog
                 return;
             }
             result = url;
+            localDir = (dirInput.Text ?? "").Trim();
             Close(panel);
         }
 
         panel.Children.Add(body);
         panel.Children.Add(ModalShell.Buttons(
-            ("打开（只读）", true, Accept),
+            ("打开", true, Accept),
             ("取消", false, () => Close(panel))));
 
         // 回车直接开：地址输入框里回车＝提交，是所有人都有的肌肉记忆
@@ -90,11 +123,11 @@ internal static class UrlOpenDialog
             if (e.Key == Key.Enter) { e.Handled = true; Accept(); }
         };
 
-        var win = ModalShell.Create(owner, "按网址打开（只读）", 520, panel);
+        var win = ModalShell.Create(owner, "按网址打开", 520, panel);
         input.Focus();
         input.SelectAll();
         win.ShowDialog();
-        return result;
+        return result == null ? null : (result, localDir);
     }
 
     private static void Close(DependencyObject node)

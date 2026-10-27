@@ -1476,6 +1476,31 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 三件增量优化第二批（2026-10-27，均已推送）
+
+**OPT-052 dev server 映射会话**：按网址打开的弹窗加可选「本地源码目录」——填了升级为
+**映射会话**：`CanRecordSourceChanges` 放行、`_currentPage` 由 URL 路径映射为相对源文件
+（`PagePathMapper`：/ → index.html、%xx 解码、SPA 路由**原样返回不猜文件名**——
+Build 查不到文件明确 Skipped）、SaveAll 的 root 用映射目录。三道边界：
+映射目录必须真实存在（无效输入拒绝并说明）、`ResolveFull` 防目录穿越（前缀比较补
+分隔符——否则 `site` 放行 `site2`）、`_mappedDir` 在 Detach/切回目录工程时清空。
+覆盖：WebSmoke +10（映射 6 条纯逻辑、集成链路 controller 无自动化与既往同模式）。
+
+**OPT-053 Tailwind / 工具类工程提示**：`PatchResult.Warnings` + `LooksLikeUtilityClasses`
+（启发式**宁漏勿误**：任意值语法 `bg-[#123]` 命中 1 个即疑似；间距/尺寸前缀+数字命中 ≥2
+才算，单个 `p-4` 可能是普通 class 名）。差异预览弹窗显示黄色提示（不影响落盘）。
+WebSmoke +4（3 条纯逻辑 + 1 条端到端）。
+
+**find_nodes 缓存：核实后不做**——列清单时说"每次全树扫描有开销"是没细看实现的推测：
+`FindUiNodes` 是 `_rootList`（内存树）上的纯递归，2000 节点微秒级，且只在 MCP 客户端
+显式调用时执行、不在轮询路径上。加缓存反而引入树刷新时的失效复杂度。
+
+**自查发现并修复**：`ResolveFull` 前缀比较没补目录分隔符，`C://tmp//site` 会放行
+`C://tmp//site2//…` 的逃逸——同前缀兄弟目录的断言（site ≠ site2）当场抓到。
+
+**验收**：WebSmoke **204**、run_all 23/23、HostSmoke / UiSmoke 77 / smoke_windows /
+e2e_injection 全过；Debug / Release `-warnaserror` 0 警告 0 错误。
+
 ## 收尾后的三项增量优化（2026-10-27 下午，均已推送）
 
 来源是收尾时列出的"还有优化空间"清单，按价值排序做了前三件：

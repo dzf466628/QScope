@@ -117,6 +117,29 @@ public class WebPatchDialog : Window
             });
         }
 
+        if (patch.Warnings.Count > 0)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = "提示：",
+                Foreground = yellow,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 12, 0, 2),
+            });
+            foreach (var w in patch.Warnings)
+            {
+                // Warnings 带 "tailwind:<path>|" 前缀做去重键，展示时剥掉
+                int sep = w.IndexOf('|');
+                body.Children.Add(new TextBlock
+                {
+                    Text = "· " + (sep >= 0 ? w[(sep + 1)..] : w),
+                    Foreground = yellow,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12,
+                });
+            }
+        }
+
         if (patch.Skipped.Count > 0)
         {
             body.Children.Add(new TextBlock

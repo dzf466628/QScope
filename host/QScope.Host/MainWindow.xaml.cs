@@ -1080,8 +1080,10 @@ public partial class MainWindow : Window
     private async void MenuOpenUrl_Click(object sender, RoutedEventArgs e)
     {
         Services.Telemetry.Track("按网址打开");
-        var url = Views.UrlOpenDialog.Show(this);
-        if (string.IsNullOrWhiteSpace(url)) return;
+        var opened = Views.UrlOpenDialog.Show(this);
+        if (opened == null) return;
+        var url = opened.Value.Url;
+        var localDir = opened.Value.LocalDir;
 
         if (!_inLibrary && _current != null)
         {
@@ -1106,22 +1108,30 @@ public partial class MainWindow : Window
         LibraryRoot.Visibility = Visibility.Collapsed;
         TxtProjectName.Text = _current.DisplayName;
         SetMode("web", force: true);
-        AppendLog($"打开网址（只读会话）：{url}");
-        AppendLog("这个会话不回写源码：页面能实时改，改动只在浏览器里");
-        _ = OpenWebUrlAsync(url, generation);
+        if (localDir != null)
+        {
+            AppendLog($"打开网址（映射会话）：{url} → {localDir}");
+            AppendLog("改动会回写到上面的目录：页面上改，保存时按 URL 路径对应本地文件");
+        }
+        else
+        {
+            AppendLog($"打开网址（只读会话）：{url}");
+            AppendLog("这个会话不回写源码：页面能实时改，改动只在浏览器里");
+        }
+        _ = OpenWebUrlAsync(url, localDir, generation);
     }
 
     /// <summary>
     /// 按网址打开网页视图。与 OpenWebProjectAsync 一样要防"旧打开晚于新打开返回"：
     /// WebView2 的导航无法取消，只能用操作序号 + 工程代数判定结果是否还属于当前会话。
     /// </summary>
-    private async Task OpenWebUrlAsync(string url, long generation)
+    private async Task OpenWebUrlAsync(string url, string? localDir, long generation)
     {
         long operation = ++_webOpenOperation;
         try
         {
             if (!IsCurrentProject(generation, _current)) return;
-            if (!await _web.OpenUrlAsync(url)) return;
+            if (!await _web.OpenUrlAsync(url, localDir)) return;
             if (!IsCurrentProject(generation, _current)) return;
             _webSettledOperation = Math.Max(_webSettledOperation, operation);
         }

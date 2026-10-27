@@ -46,6 +46,7 @@
     <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
     <!-- 网页节点 → NodeFacts 的翻译（分类逻辑的输入，改动探针字段时这里会同步报错）。 -->
     <Compile Include="..\..\host\QScope.Host\Web\WebNodeFacts.cs" Link="WebNodeFacts.cs" />
+    <Compile Include="..\..\host\QScope.Host\Web\PagePathMapper.cs" Link="PagePathMapper.cs" />
     <!-- 字体过滤与数值步进语义：网页/PyQt 两侧的微调按钮与字体下拉共用，
          由测试钉住夹取/规整/半成品/过滤逻辑 -->
     <Compile Include="..\..\host\QScope.Host\Web\PropInput.cs" Link="PropInput.cs" />
