@@ -24,8 +24,8 @@ public sealed class ProjectCard
 
     public string Name => Record.DisplayName;
 
-    /// <summary>"PyQt" / "网页"，用于卡片左上角的类型徽章。</summary>
-    public string KindLabel => Record.Kind == "web" ? "网页" : "PyQt";
+    /// <summary>"PyQt" / "HTML"，用于卡片左上角的类型徽章。</summary>
+    public string KindLabel => Record.Kind == "web" ? "HTML" : "PyQt";
 
     public string PathText => Record.Path;
 

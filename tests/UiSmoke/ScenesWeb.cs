@@ -319,6 +319,71 @@ internal static class ScenesWeb
         // 起真实 WebView2 + demo-web，程序化点"375"按钮，量 window.innerWidth。
         // 没有窗口消息循环，异步延续必须靠 DispatcherFrame 泵，否则死锁。
         RunRealViewport();
+
+        // ---------- 首页工程卡片的类型徽章（用户反馈"背景不同看不出来"） ----------
+        // 用真实 DataTemplate 渲染两张卡片（PyQt / HTML），截图 + 断言徽章底色:
+        // PyQt 深玫红 #C9244D、HTML 深绿 #1F7A5A——色相拉开，白字对比够。
+        RenderKindBadges();
+    }
+
+    private static void RenderKindBadges()
+    {
+        var cards = (System.Windows.Controls.ItemsControl)Ctx.Field(Ctx.Win, "ProjectCards");
+        var tpl = cards.ItemTemplate;
+        var pyqt = new ProjectCard(new ProjectRecord
+        {
+            Path = @"C://demo//pyqt_demo", Name = "pyqt_demo", Kind = "pyqt", Entry = "main.py",
+        });
+        var web = new ProjectCard(new ProjectRecord
+        {
+            Path = @"C://demo//web_demo", Name = "web_demo", Kind = "web", Entry = "index.html",
+        });
+        var host = new System.Windows.Controls.Grid();
+        host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
+        host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
+        for (int i = 0; i < 2; i++)
+        {
+            var cp = new System.Windows.Controls.ContentPresenter
+            {
+                Content = i == 0 ? pyqt : web,
+                ContentTemplate = tpl,
+                Margin = new Thickness(6),
+            };
+            System.Windows.Controls.Grid.SetColumn(cp, i);
+            host.Children.Add(cp);
+        }
+        var bg = new System.Windows.Controls.Border
+        {
+            Background = (Brush)Application.Current.FindResource("PanelBrush"),
+            Padding = new Thickness(10),
+            Child = host,
+        };
+        host.Measure(new Size(760, 260));
+        host.Arrange(new Rect(0, 0, 760, 260));
+        bg.Measure(new Size(780, 280));
+        bg.Arrange(new Rect(0, 0, 780, 280));
+        host.UpdateLayout();
+
+        var badgePyqt = FindKindBadge(host, 0);
+        var badgeWeb = FindKindBadge(host, 1);
+        Ctx.Check("首页徽章：PyQt 深玫红实色底（#C9244D）",
+            badgePyqt == "#FFC9244D", "实际 " + badgePyqt);
+        Ctx.Check("首页徽章：HTML 深绿实色底（#1F7A5A）",
+            badgeWeb == "#FF1F7A5A", "实际 " + badgeWeb);
+
+        Ctx.Element("card-badges", bg, 780);
+    }
+
+    /// <summary>在卡片模板里找类型徽章的 Border，返回其背景色字符串。</summary>
+    private static string FindKindBadge(DependencyObject root, int cardIndex)
+    {
+        var cp = (System.Windows.Controls.ContentPresenter)
+            ((System.Windows.Controls.Grid)root).Children[cardIndex];
+        cp.ApplyTemplate();
+        var badges = Ctx.All<System.Windows.Controls.Border>(cp)
+            .Where(b => b.Name == "KindBadge").ToList();
+        if (badges.Count == 0) return "(找不到 KindBadge)";
+        return badges[0].Background is SolidColorBrush sb ? sb.Color.ToString() : "(非实色)";
     }
 
     /// <summary>在无消息循环的 STA 线程上泵 Dispatcher，直到任务完成或超时。</summary>

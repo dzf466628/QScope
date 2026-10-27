@@ -53,10 +53,13 @@
                                        Foreground="#3A3A46" HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
                                        Visibility="{Binding PlaceholderVisibility}"/>
-                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,8,0,0"
-                                    CornerRadius="3" Padding="6,1" Background="#CC1B1B1F">
+                            <!-- 类型徽章：实色底 + 白字。以前的半透明同色底只有 10px 文字
+                                 颜色差（玫红 vs 绿），缩略图上一眼分不出——用户反馈"看不出来"。
+                                 现在 PyQt 深玫红 / HTML 深绿，色相拉开且白字对比够。 -->
+                            <Border x:Name="KindBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Margin="8,8,0,0" CornerRadius="4" Padding="7,2" Background="#C9244D">
                                 <TextBlock x:Name="KindText" Text="{Binding KindLabel}"
-                                           FontSize="10" Foreground="{StaticResource AccentLightBrush}"/>
+                                           FontSize="10" FontWeight="SemiBold" Foreground="White"/>
                             </Border>
                             <Border x:Name="PinBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
                                     Margin="0,8,8,0" CornerRadius="3" Padding="5,1"
@@ -85,9 +88,9 @@
                 <DataTrigger Binding="{Binding Pinned}" Value="True">
                     <Setter TargetName="PinBadge" Property="Visibility" Value="Visible"/>
                 </DataTrigger>
-                <!-- 网页工程换个徽章颜色，一眼区分 -->
-                <DataTrigger Binding="{Binding KindLabel}" Value="网页">
-                    <Setter TargetName="KindText" Property="Foreground" Value="#5DCAA5"/>
+                <!-- HTML 工程换绿色徽章底，一眼区分（PyQt = 深玫红 #C9244D） -->
+                <DataTrigger Binding="{Binding KindLabel}" Value="HTML">
+                    <Setter TargetName="KindBadge" Property="Background" Value="#1F7A5A"/>
                 </DataTrigger>
                 <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
                     <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
