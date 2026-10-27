@@ -60,7 +60,7 @@
 | OPT-050 | 屏幕坐标 screenX/Y 把父容器偏移算了两次 | 探针 | 中 | **已完成（2026-10-27）** |
 | OPT-051 | `PICKAT` 按坐标命中（拾取逻辑的自动化入口） | 探针 | 低 | **已完成（2026-10-27）** |
 | OPT-043 | 静默 catch 的取值边界（立规矩 + 定点留痕） | 宿主 | 中 | **已完成（2026-10-27）** |
-| OPT-044 | MainWindow 4349 行拆分（MCP 通道 / 回写预览 / Python 定位） | 宿主 | 高 | 待定 |
+| OPT-044 | MainWindow 4349 行拆分（MCP 通道 / 回写预览 / Python 定位） | 宿主 | 高 | **已完成（2026-10-27）** |
 | ~~pytest 入口~~ | 23 个脚本式测试迁 pytest | 测试 | 低 | **不做（2026-10-27 判断）** |
 | OPT-045 | 网页属性缺口：opacity / z-index / cursor / 边框 / 背景图 | Web | 中 | **已完成（2026-10-27）** |
 | OPT-046 | 日志每行一次全量重排（探测日志刷屏的目标程序时卡顿） | 宿主 | 中 | **已完成（2026-10-27）** |
@@ -1500,6 +1500,25 @@ iframe 套 iframe 的二级嵌套（findFrameHost 只查主文档）。
 **验收**：`demo-web/shadow-test.html` 夹具（Web Component + srcdoc iframe），
 `WebSmoke` +7：shadow/iframe 枚举进树、实时改在 shadow 内与 iframe 内分别用 computed 验证、
 预览矩形能取到、回写明确跳过。189 项 PASS。
+
+## OPT-044 MainWindow 拆分（已完成 2026-10-27）
+
+**方式**：partial class 拆文件，不是拆独立类——主文件里方法之间通过几十个实例字段互相
+调用（`_session` / `_web` / `_current` / `AppendLog`…），拆类要传的依赖比拆出来的收益还多。
+partial 是 WPF 大类的标准做法，风险=纯剪切-粘贴。
+
+**结果**：`MainWindow.xaml.cs` 4772 → 2619 行；四个 partial（属性检查器 1275 / MCP 通道 422 /
+回写预览+PyQt 撤销 323 / Python 定位 225）。
+
+**守恒证明**：脚本核对 git diff——主文件删除的 2153 行，**全部**在 partial 文件中逐行找到
+（0 缺失）；没有一行被改写。加上"Debug/Release `-warnaserror` 0 警告"与全套回归不变，
+"行为不变"有证据而不是口头承诺。
+
+**没做的**：没有进一步拆（主文件 2619 行还包含工程库/启动停止/树渲染/日志）。
+四个文件名即边界，后来者要继续拆有现成样板；再拆的边际收益递减，等真正需要时再说。
+
+**验收**：run_all 23/23；HostSmoke / UiSmoke / smoke_windows / e2e / WebSmoke(189) 全过；
+Release `-warnaserror` 0 警告 0 错误。
 
 ## pytest 入口：不做（2026-10-27 判断）
 

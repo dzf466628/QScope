@@ -483,7 +483,11 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 | `App.xaml` | **全局视觉资源**：深色配色（深灰底 + 白字 + 玫红主色）、按钮（平滑悬停 + 按压缩放）、拾取开关、文本框、TreeView 及自绘 TreeViewItem 模板（展开三角 + 选中玫红整行）、动画勾选框、深色气泡、纤细滚动条、圆角分组框等样式。 |
 | `App.xaml.cs` | **全局异常兜底**：UI 线程异常写 `%APPDATA%\QScope\crash.log` 并弹窗，避免程序无声崩溃。 |
 | `MainWindow.xaml` | **主界面布局**：顶部会话栏（选工程 / Python / 启动 / 停止 / 重抓 / 拾取 / 保存 / 内部窗口开关 / 状态点）、左侧控件树（含搜索框）、右侧属性检查器、底部日志。 |
-| `MainWindow.xaml.cs` | **主界面逻辑**：渲染控件树（保留展开/选中、虚拟化下延迟恢复选中）、渲染属性面板并为各类属性生成编辑器（文本框、数字框、颜色块+取色器、加粗勾选、边距/间距/拉伸）、提交 `SET`、发 `PATCH_ALL`、渲染差异预览窗、工程/Python 探测、设置还原与保存。 |
+| `MainWindow.xaml.cs` | **主界面逻辑**（约 2600 行，partial 拆分入口）：渲染控件树（保留展开/选中、虚拟化下延迟恢复选中）、模式切换、工程/Python 探测、提交 `SET`、设置还原与保存；其余按职责拆到四个 partial 文件（见下）。 |
+| `MainWindow.Props.cs` | **属性检查器**：`RenderProps` 全家与编辑器工厂（文本框、数字框、颜色块+取色器、加粗勾选、边距/间距/拉伸、富文本编辑）。 |
+| `MainWindow.Mcp.cs` | **MCP 反向通道**：会话令牌、树快照导出、命令轮询与全部工具实现（screenshot / find_nodes / save_patch / start / stop…）。 |
+| `MainWindow.PatchPreview.cs` | **源码回写预览**：`PATCH_ALL` 差异弹窗、确认落盘、VS Code 打开定位；PyQt 模式撤销（Ctrl+Z）。 |
+| `MainWindow.PythonLocator.cs` | **Python 解释器定位**：venv 约定 → 注册表 → py 启动器 → PATH，全部 static 纯逻辑。 |
 | `Models/UiNode.cs` | **数据模型**：`UiNode`（控件节点，含显示标题/图标等绑定字段）、`TreeSnapshot`、字体/布局/尺寸模型、`PatchEdit`（一条改动，含多行 `EndLine`）、`SourcePatch` 与多文件补丁 `MultiFilePatch`。 |
 | `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
 | `Services/AppSettings.cs` | **设置持久化**：记住上次工程目录、Python、窗口位置、是否显示内部窗口；存 `%APPDATA%\QScope\settings.json`，读写失败静默降级。 |
