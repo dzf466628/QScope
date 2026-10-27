@@ -123,8 +123,28 @@ public static class Program
             && webTree.IsExpanded,
             "btn=" + webTree.Kids[1].UIVisible + " expanded=" + webTree.IsExpanded);
 
-        // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）
+        // 类别过滤（OPT-001 第 4 步）：只留命中类别的节点，祖先保留作路径。
+        // 网页侧此前没有断言——PyQt 侧有 UiTreeFilter 的，两边对称的逻辑都要钉住。
         changed.Clear();
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", false, changed,
+            QScope.Host.Services.ElementCategory.Button);
+        Check("过滤：类别只留按钮自身，祖先保留作路径",
+            webTree.UIVisible == Visibility.Visible
+            && webTree.Kids[1].UIVisible == Visibility.Visible
+            && webTree.Kids[0].UIVisible == Visibility.Collapsed,
+            $"btn={webTree.Kids[1].UIVisible} modal={webTree.Kids[0].UIVisible}");
+        // 类别与隐藏开关叠加：modal 是隐藏 div（Dominant 兜底为 Container），
+        // 只切类别它仍收起（self = catHit && (showHidden || Visible)）；
+        // 再勾上「显示隐藏元素」才可见，按钮（Button 类）则收起——两个条件是叠加不是覆盖
+        changed.Clear();
+        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", true, changed,
+            QScope.Host.Services.ElementCategory.Container);
+        Check("过滤：类别=容器 + 显示隐藏 → modal 可见、按钮收起",
+            webTree.Kids[0].UIVisible == Visibility.Visible
+            && webTree.Kids[1].UIVisible == Visibility.Collapsed,
+            $"modal={webTree.Kids[0].UIVisible} btn={webTree.Kids[1].UIVisible}");
+
+        // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）        changed.Clear();
         var hiddenMatch = Mk("div", false);
         hiddenMatch.ClassAttr = "modal";
         QScope.Host.Web.WebTreeFilter.Apply(new[] { hiddenMatch }, "modal", false, changed);
