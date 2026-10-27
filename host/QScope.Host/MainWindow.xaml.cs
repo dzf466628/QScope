@@ -124,7 +124,11 @@ public partial class MainWindow : Window
                 Tag = i,
                 ToolTip = ViewportToolTips[i] + "；大于列宽时自动等比缩放整幅预览",
             };
-            btn.Click += (_, _) => SelectViewport(i);
+            // ⚠ 循环变量必须复制：for 的 i 是所有迭代**共享的同一个变量**，
+            // 直接捕获会让每个按钮点击都传 7（越界 → ApplyViewport 直接 return，
+            // 页面毫无反应、连高亮都不变——"按钮点了没反应"就是这么来的）。
+            int idx = i;
+            btn.Click += (_, _) => SelectViewport(idx);
             ViewportBtns.Children.Add(btn);
         }
         SyncViewportButtons();

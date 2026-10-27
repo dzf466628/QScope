@@ -210,7 +210,7 @@
             <ColumnDefinition Width="Auto"/>
             <!-- 下面这几列都带名字：切模式时按内容算窗口最小宽度要读它们的实际值
                  （见 FitWindowToMode），不写死数字，改列宽时门槛会自动跟上 -->
-            <ColumnDefinition x:Name="TreeColDef" Width="260"/>
+            <ColumnDefinition x:Name="TreeColDef" Width="320" MinWidth="220" MaxWidth="700"/>
             <!-- 属性面板：最小宽度保护（拖动浏览器分隔条时不会被挤没） -->
             <ColumnDefinition x:Name="PropsColDef" Width="*" MinWidth="400"/>
             <!-- 网页模式专用分隔条：拖动可调节浏览器列宽 -->
@@ -414,6 +414,7 @@
 
         <!-- ==================== 中间：控件树面板（PyQt 模式） ==================== -->
         <Border x:Name="PanelTree" Grid.Row="1" Grid.Column="1" Background="{StaticResource PanelBrush}"
+                Margin="0,0,6,0"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
             <DockPanel>
                 <!-- 搜索框 -->
@@ -478,6 +479,13 @@
         </Border>
 
         <!-- ==================== 右侧：预览 + 属性面板（PyQt 模式） ==================== -->
+        <!-- 控件树右边缘的竖向分隔条（OPT-059）：拖动调树宽，展开多层时能拉宽看全。
+             放在树列内 + CurrentAndNext → 调整"树列(1) 与 属性列(2)"；
+             不加新列，避免全表 Grid.Column 索引整体右移。 -->
+        <GridSplitter Grid.Row="1" Grid.Column="1" Width="6" HorizontalAlignment="Right"
+                      ResizeBehavior="CurrentAndNext" ResizeDirection="Columns"
+                      Background="Transparent" Cursor="SizeWE" ShowsPreview="False"
+                      ToolTip="拖动调整控件树宽度"/>
         <Grid x:Name="PanelProps" Grid.Row="1" Grid.Column="2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>

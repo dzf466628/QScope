@@ -1476,6 +1476,30 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 视口按钮真根因 + 树列可拖 1.3.2（2026-10-27，用户二次真机反馈）
+
+**"按钮点了没反应、下拉就没问题"——这次是真根因**：
+`BuildViewportButtons` 里 `for (int i…)` 的循环变量是**所有迭代共享的同一个变量**，
+`btn.Click += (_,_) => SelectViewport(i)` 让每个按钮都捕获同一个 i——循环结束后
+i = 7，**每个按钮点击都调 SelectViewport(7)** → 越界 → `ApplyViewport` 直接 return，
+页面毫无变化、连选中高亮都没有。下拉菜单走的是 SelectionChanged（参数独立），
+所以从来没问题。
+修复：循环内 `int idx = i;` 复制后捕获。UiSmoke +4 条**真实点击**断言（RaiseEvent
+走同一条 Click 管线）：点第 2 个 → 第 2 个选中其余取消；点第 4 个同样正确——
+专门钉这个闭包陷阱。
+
+**教训**：C# 的 `for` 循环变量只有一个实例（`foreach` 每次迭代新建）。「UI 测了
+按钮生成了、没测点击之后的索引」正是漏点——只断言"按钮存在"的测试抓不到这类 bug。
+
+**树列加宽 + 可拖动**：`TreeColDef` 260 → **320**（MinWidth 220 / MaxWidth 700）；
+树面板右边缘加竖向 GridSplitter（放在树列内 + `ResizeBehavior=CurrentAndNext` 调整
+树列与属性列）——不加新列，避免全表 Grid.Column 索引整体右移；展开多层时可手动拉宽。
+
+**版本 1.3.1 → 1.3.2**（self-contained 50 MB）；安装包已上传 NAS。
+
+**验收**：UiSmoke **81**（4 条视口点击断言）、ViewportSmoke PASS、WebSmoke 209、
+run_all 23/23、HostSmoke / smoke_windows / e2e_injection 全过。
+
 ## 视口按钮修复 + self-contained 打包 1.3.1（2026-10-27，用户真机反馈）
 
 **视口按钮"不起作用"的根因**（真机反馈驱动，UiSmoke 深度场景定位）：

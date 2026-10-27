@@ -337,10 +337,21 @@ internal static class ScenesWeb
         var btns = (System.Windows.Controls.StackPanel)Ctx.Field(Ctx.Win, "ViewportBtns");
         Ctx.Check("视口按钮：按钮组已生成（7 个预设）", btns.Children.Count == 7,
             "实际 " + btns.Children.Count);
+        // 真实点击（RaiseEvent 与鼠标走同一条 Click 管线）——曾因 for 循环闭包陷阱，
+        // 每个按钮点击都传 7（越界），点击毫无反应；这条断言专门钉那个 bug。
         var t375 = (System.Windows.Controls.Primitives.ToggleButton)btns.Children[1];
-        t375.IsChecked = true;
-        Ctx.Check("视口按钮：选中态可切换（互斥由 SyncViewportButtons 维护）",
-            t375.IsChecked == true);
-        t375.IsChecked = false;
+        t375.RaiseEvent(new System.Windows.RoutedEventArgs(
+            System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Ctx.Check("视口按钮：点击后选中态切到第 2 个（闭包索引正确）",
+            t375.IsChecked == true, "IsChecked=" + t375.IsChecked);
+        Ctx.Check("视口按钮：点击后其余按钮互斥取消",
+            btns.Children.Cast<System.Windows.Controls.Primitives.ToggleButton>()
+                .Where((b, i) => i != 1 && b.IsChecked == true).Count() == 0);
+        // 点第 4 个（"768"）同样能切换——再验一次索引不是共享变量
+        var t768 = (System.Windows.Controls.Primitives.ToggleButton)btns.Children[3];
+        t768.RaiseEvent(new System.Windows.RoutedEventArgs(
+            System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Ctx.Check("视口按钮：点第 4 个也能正确切换（非共享索引）",
+            t768.IsChecked == true && t375.IsChecked == false);
     }
 }
