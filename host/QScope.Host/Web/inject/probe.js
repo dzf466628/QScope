@@ -246,6 +246,8 @@
         bw: parseFloat(cs.borderTopWidth) || 0,
         bs: (cs.borderTopStyle || ""),
         bc: rgbToHex(cs.borderTopColor),
+        // 背景图：渐变最常用（渐变色块、遮罩），url() 给原样字符串
+        bi: (cs.backgroundImage || "none"),
         // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
         mt: parseFloat(cs.marginTop) || 0,
         mr: parseFloat(cs.marginRight) || 0,
@@ -403,7 +405,7 @@
                   "margin-left", "margin-right", "padding-top", "padding-bottom",
                   "padding-left", "padding-right", "width", "height", "text-align",
                   "border-radius", "opacity", "z-index", "cursor",
-                  "border-width", "border-style", "border-color"];
+                  "border-width", "border-style", "border-color", "background-image"];
 
   function setText(el, value) {
     for (var i = 0; i < el.childNodes.length; i++) {

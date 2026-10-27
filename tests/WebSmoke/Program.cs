@@ -1010,6 +1010,16 @@ public static class Program
                 $"__qscope.set({JsonEncode(boxPath)}, 'display', 'none')");
             Check("样式白名单未放宽（display 仍被拒）",
                 denyDisplay.Contains("\"ok\":false") && denyDisplay.Contains("not settable"), denyDisplay);
+
+            // 背景图：渐变是最常用的一档；非法值必须被挡下（CSSOM 拒绝后 getPropertyValue 为空）
+            var setBg = await SetAndRead("background-image",
+                "linear-gradient(90deg, #ff0000, #0000ff)", "background-image");
+            Check("实时改：background-image（渐变）生效",
+                setBg.Contains("\"ok\":true") && setBg.Contains("linear-gradient"), setBg);
+            var badBg = await cv.ExecuteScriptAsync(
+                $"__qscope.set({JsonEncode(boxPath)}, 'background-image', 'not-a-css-value')");
+            Check("实时改：background-image 非法值被拒",
+                badBg.Contains("\"ok\":false") && badBg.Contains("invalid CSS value"), badBg);
         }
 
         // 纯逻辑：属性改动回写进标签（替换已有 + 新增不存在的）

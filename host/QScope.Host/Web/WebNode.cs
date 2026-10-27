@@ -153,6 +153,8 @@ public class WebStyleInfo
     [JsonPropertyName("bw")] public double BorderWidth { get; set; }
     [JsonPropertyName("bs")] public string BorderStyle { get; set; } = "";
     [JsonPropertyName("bc")] public string BorderColor { get; set; } = "";
+    /// <summary>computed background-image：无背景时为空串（面板显示空，输入 none 可清除）。</summary>
+    [JsonPropertyName("bi")] public string BackgroundImage { get; set; } = "";
 
     // 盒模型当前值（面板回显用）
     [JsonPropertyName("mt")] public double MarginTop { get; set; }

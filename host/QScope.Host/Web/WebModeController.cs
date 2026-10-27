@@ -719,6 +719,16 @@ public class WebModeController
         var fontTarget = Has(PanelSection.Font) ? textGroup : advanced;
         AddColorRow(fontTarget, n, "文字颜色", n.Style.Color, "color");
         AddColorRow(fontTarget, n, "背景颜色", n.Style.Background, "background-color");
+        // 背景图：渐变是这块最常见的需求（渐变色块、半透明遮罩）。
+        // url() 也能写，但图片路径不会自动改写 —— 只能按页面相对位置填，所以提示里说清楚。
+        var bgImageBox = MakeEditor(n,
+            string.Equals(n.Style.BackgroundImage, "none", StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(n.Style.BackgroundImage)
+                ? "" : n.Style.BackgroundImage,
+            "background-image");
+        bgImageBox.ToolTip = "填 linear-gradient(...) / url(图片路径) / none 清除。"
+            + "图片路径按页面相对位置填，本工具不会改写它。";
+        AddRow(fontTarget, "背景图", bgImageBox);
         AddRow(fontTarget, "字号", MakeNum(n, n.Style.FontSize > 0 ? ((int)n.Style.FontSize).ToString() : "", "font-size", min: 1, max: 300));
         AddRow(fontTarget, "字体", MakeFontBox(n, n.Style.FontFamily));
         var styleRow = new StackPanel { Orientation = Orientation.Horizontal };
