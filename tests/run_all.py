@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -17,18 +19,33 @@ TESTS = sorted(Path(__file__).resolve().parent.glob("test_*.py"))
 _FAIL_WORD = re.compile(r"\bFAIL\b")
 
 
+def _run_one(env: dict, path: Path) -> tuple[str, subprocess.CompletedProcess]:
+    result = subprocess.run(
+        [sys.executable, str(path)], cwd=ROOT, env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return path.name, result
+
+
 def main() -> int:
     env = os.environ.copy()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     # 父子两端都钉成 utf-8：否则中文断言名在管道里会按 cp936 解，乱码后连 FAIL 都认不出
     env.setdefault("PYTHONIOENCODING", "utf-8")
+
+    # 并行 4 路：23 个测试是**相互独立的进程**（tempfile 各用各的目录、Qt 各起各的
+    # offscreen 实例），瓶颈是每个进程冷启动 import PyQt6 的 1~2 秒——I/O 等待型，
+    # 线程池并发子进程正好吃掉它。
+    # 计时敏感的（e2e_injection / smoke_windows）不在这里——它们不是 test_*.py。
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = dict(pool.map(lambda p: _run_one(env, p), TESTS))
+    elapsed = time.monotonic() - started
+
     failed: list[str] = []
-    for path in TESTS:
-        print(f"=== {path.name} ===", flush=True)
-        result = subprocess.run(
-            [sys.executable, str(path)], cwd=ROOT, env=env,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
+    for path in TESTS:   # 按固定顺序输出，保持可读
+        result = results[path.name]
+        print(f"=== {path.name} ===")
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
 
@@ -44,7 +61,7 @@ def main() -> int:
             failed.append(path.name)
             if said_fail and result.returncode == 0:
                 print(f"  !! {path.name} 打了 FAIL 但退出码是 0（脚本缺 raise SystemExit）")
-    print(f"\nTOTAL={len(TESTS)} FAILED={len(failed)}")
+    print(f"\nTOTAL={len(TESTS)} FAILED={len(failed)}  ({elapsed:.1f}s, 并行 4 路)")
     if failed:
         print("Failed: " + ", ".join(failed))
         return 1
