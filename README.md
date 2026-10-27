@@ -365,6 +365,8 @@ PyQt 侧一次下发（一条 `SETMANY`）只重抓一次树，粘十几项不�
    源码里根本没有，iframe 内容在另一个文档里；保存时会明确列出跳过原因，页面上的实时效果保留。
    已知边界：closed shadow（JS 拿不到 root）、跨源 iframe（浏览器安全限制）、iframe 套 iframe
    的二级嵌套，都不枚举——是能力边界不是 bug。
+5b2. **Tailwind / 工具类工程提示**（OPT-053）：改动元素的 class 疑似工具类时，保存预览
+   会提示“以内联样式落盘，可能与构建产物叠加或脱节”——不阻断保存，知情即可。
 6. 两种定位：点树节点 → 页面滚动定位并描边；点【拾取】→ 页面里点任意元素（点击被拦截）→ 自动选中树节点。
 7. **保存回写**：点【保存修改】（带未保存计数）→ 弹出「旧 → 新」差异预览 → 确认后落盘。
    - **文本与内联样式**：定位 HTML 源码中对应元素，整块替换文本、合并或新增 `style` 属性；
@@ -605,9 +607,9 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
   拾取、`SET visible`/`SET windowOpacity` 回显断言）；
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
   git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
-  `WebSmoke`（demo-web + WebView2）**194 项 PASS**（累计 +34：外观/层叠四项实时改 7、
+  `WebSmoke`（demo-web + WebView2）**204 项 PASS**（累计 +44：外观/层叠四项实时改 7、
   属性回写 1、背景图 2、按网址打开的只读会话 3、悬浮态 :hover 7、网页侧类别过滤 2、
-  **Shadow DOM / 同源 iframe 7**、跨文档 hover 拒绝 1、悬浮态重放前提 3、类别图标 1）；
+  **Shadow DOM / 同源 iframe 7**、跨文档 hover 拒绝 1、悬浮态重放前提 3、类别图标 1、路径映射与防穿越 6、Tailwind 检测与警告 4）；
   `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
   `smoke_windows`（多窗口 + 浮层快照）**PASS**；
   `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。
