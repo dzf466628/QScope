@@ -46,6 +46,13 @@ public class WebNode : INotifyPropertyChanged
     [JsonPropertyName("r")] public List<int> Rect { get; set; } = new() { 0, 0, 0, 0 }; // x,y,w,h
     [JsonPropertyName("v")] public bool Visible { get; set; }
     [JsonPropertyName("s")] public WebStyleInfo Style { get; set; } = new();
+
+    /// <summary>
+    /// 悬浮态（:hover）当前声明。探针只对"被改过 hover 的元素"上报这个键，
+    /// 键是 CSS 属性名（color / background-color）。实时效果来自注入的
+    /// <style id="qscope-hover">，保存时按 #id:hover 写进源码。
+    /// </summary>
+    [JsonPropertyName("hv")] public Dictionary<string, string>? Hover { get; set; }
     /// <summary>子节点（JSON 里的 "k"）。反序列化出 null 时归一为空列表，
     /// 避免合并/渲染路径到处判空。</summary>
     [JsonPropertyName("k")]
@@ -155,6 +162,7 @@ public class WebStyleInfo
     [JsonPropertyName("bc")] public string BorderColor { get; set; } = "";
     /// <summary>computed background-image：无背景时为空串（面板显示空，输入 none 可清除）。</summary>
     [JsonPropertyName("bi")] public string BackgroundImage { get; set; } = "";
+
 
     // 盒模型当前值（面板回显用）
     [JsonPropertyName("mt")] public double MarginTop { get; set; }

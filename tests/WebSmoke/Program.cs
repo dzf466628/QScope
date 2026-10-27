@@ -1020,6 +1020,38 @@ public static class Program
                 $"__qscope.set({JsonEncode(boxPath)}, 'background-image', 'not-a-css-value')");
             Check("实时改：background-image 非法值被拒",
                 badBg.Contains("\"ok\":false") && badBg.Contains("invalid CSS value"), badBg);
+
+            // ---- OPT-030：悬浮态（:hover）----
+            // 内联 style 表达不了伪类，所以走注入的 <style id="qscope-hover">。
+            // 验证三件事：规则真的进去了、树快照带回 hv 供面板回显、unset 能清掉。
+            // hover 记账的键是 cssPath 的输出（宿主回传的也是它），测试必须用同一个键，
+            // 不能拿"碰巧也能 resolve"的手写选择器
+            var realPath = await cv.ExecuteScriptAsync(
+                $"__qscope.path(document.querySelector({JsonEncode(boxPath)}))");
+            var realPathStr = System.Text.Json.JsonSerializer.Deserialize<string>(realPath) ?? boxPath;
+            var setHov = await cv.ExecuteScriptAsync(
+                $"__qscope.set({JsonEncode(realPathStr)}, 'hover:background-color', '#ff0000')");
+            var hoverCss = await cv.ExecuteScriptAsync(
+                "document.getElementById('qscope-hover').textContent");
+            Check("悬浮态：set(hover:…) 写进注入的样式表",
+                setHov.Contains("\"ok\":true")
+                && hoverCss.Contains(realPathStr + ":hover")
+                && hoverCss.Contains("background-color:#ff0000"),
+                $"{setHov} / {hoverCss}");
+            var enumHov = await cv.ExecuteScriptAsync("__qscope.enum()");
+            Check("悬浮态：树快照带回 hv（面板回显用）",
+                enumHov.Contains("\"hv\":") && enumHov.Contains("background-color"), enumHov.Length > 160 ? enumHov[..160] : enumHov);
+            var unsetHov = await cv.ExecuteScriptAsync(
+                $"__qscope.unset({JsonEncode(realPathStr)}, 'hover:background-color')");
+            var hoverCss2 = await cv.ExecuteScriptAsync(
+                "document.getElementById('qscope-hover').textContent");
+            Check("悬浮态：unset 清掉悬浮声明（撤销通道）",
+                unsetHov.Contains("\"ok\":true") && !hoverCss2.Contains("background-color"),
+                $"{unsetHov} / {hoverCss2}");
+            var setHovBad = await cv.ExecuteScriptAsync(
+                $"__qscope.set({JsonEncode(boxPath)}, 'hover:display', 'none')");
+            Check("悬浮态：非白名单属性同样被拒",
+                setHovBad.Contains("\"ok\":false"), setHovBad);
         }
 
         // 纯逻辑：属性改动回写进标签（替换已有 + 新增不存在的）
@@ -1063,6 +1095,68 @@ public static class Program
             attrAfter.Contains("border-radius: 6px"), attrAfter);
         Check("属性落盘：新增的属性（opacity）也写进 style",
             attrAfter.Contains("opacity: 0.5"), attrAfter);
+
+        // ---- OPT-030：悬浮态回写 ----
+        // #id:hover 规则：首次追加到基础规则后面；再改一次必须合并进同一条规则，
+        // 不能越叠越多。没有 id 的元素必须明确跳过（tag.class 会波及同类元素）。
+        string hoverDir = Path.Combine(Path.GetTempPath(), "qscope_hover_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(hoverDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(hoverDir, "p.html"),
+                "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head><body>"
+                + "<div id=\"only\">x</div><div class=\"card\">c</div></body></html>");
+            File.WriteAllText(Path.Combine(hoverDir, "s.css"), "#only {\n  color: red;\n}\n");
+
+            var hoverPatch1 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            {
+                new QScope.Host.Web.WebPatcher.Change
+                {
+                    PagePath = "p.html", ElementPath = "body > div", IdAttr = "only",
+                    Prop = "hover:background-color", Value = "#2A2A34",
+                },
+            });
+            var (hoverOk1, hoverMsg1) = QScope.Host.Web.WebPatcher.Apply(hoverPatch1);
+            string hoverCss1 = File.ReadAllText(Path.Combine(hoverDir, "s.css"));
+            Check("悬浮回写：首次追加 #only:hover 规则（紧跟基础规则，含声明）",
+                hoverOk1
+                && hoverCss1.Contains("#only:hover")
+                && hoverCss1.Contains("background-color: #2A2A34;")
+                && hoverCss1.IndexOf("#only:hover") > hoverCss1.IndexOf("#only {"),
+                $"{hoverMsg1} / {hoverCss1.Replace("\n", "|")}");
+
+            var hoverPatch2 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            {
+                new QScope.Host.Web.WebPatcher.Change
+                {
+                    PagePath = "p.html", ElementPath = "body > div", IdAttr = "only",
+                    Prop = "hover:color", Value = "#FFFFFF",
+                },
+            });
+            var (hoverOk2, hoverMsg2) = QScope.Host.Web.WebPatcher.Apply(hoverPatch2);
+            string hoverCssAfter = File.ReadAllText(Path.Combine(hoverDir, "s.css"));
+            int hoverRuleCount = hoverCssAfter.Split("#only:hover").Length - 1;
+            Check("悬浮回写：再改一次合并进同一条规则（不重复追加）",
+                hoverOk2 && hoverRuleCount == 1 && hoverCssAfter.Contains("color: #FFFFFF;"),
+                $"{hoverMsg2} / 规则数={hoverRuleCount}");
+
+            var hoverPatch3 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            {
+                new QScope.Host.Web.WebPatcher.Change
+                {
+                    PagePath = "p.html", ElementPath = "body > div:nth-of-type(2)",
+                    Prop = "hover:color", Value = "#FFFFFF", TagAttr = "div", ClassAttr = "card",
+                },
+            });
+            Check("悬浮回写：没有 id 的元素明确跳过（tag.class 会波及同类元素）",
+                hoverPatch3.TotalEdits == 0
+                && hoverPatch3.Skipped.Any(m => m.Contains("hover") && m.Contains("没有 id")),
+                $"edits={hoverPatch3.TotalEdits} / {string.Join(" | ", hoverPatch3.Skipped)}");
+        }
+        finally
+        {
+            try { Directory.Delete(hoverDir, true); } catch { }
+        }
 
         // 测完导航回主页面：后面的用例都基于 index.html 的 h1，留在 attrs 页会让
         // 它们全部拿到 null（本次就是这么踩的）

@@ -294,7 +294,10 @@ public static class WebPatcher
                 // 否则若工程 CSS 中存在「唯一命中该元素」的规则且它声明了该属性 → 写 CSS 文件
                 //（改一个元素不会误伤共享同类/同标签的其他元素）；
                 // 找不到安全 CSS 目标 → 回退为 HTML 内联（合并或新增 style 属性）。
-                var styleProps = validChanges.Where(c => !c.IsAttribute && c.Prop != "text").ToList();
+                // hover: 前缀的属性走悬浮态分支（内联 style 表达不了伪类，
+                // 混进来会写出 style="hover:color: …" 这种垃圾）
+                var styleProps = validChanges.Where(c => !c.IsAttribute && c.Prop != "text"
+                    && !c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase)).ToList();
                 if (styleProps.Count > 0)
                 {
                     var styleRange = HtmlLocator.FindStyleValueRange(text, element);
@@ -354,6 +357,81 @@ public static class WebPatcher
                         // 有实际编辑才进入落盘集合（空补丁不参与写前校验）
                         if (cssFp.Edits.Count > 0 && !result.Files.Contains(cssFp))
                             result.Files.Add(cssFp);
+                    }
+                }
+
+                // --- 悬浮态（:hover）---
+                // 内联 style 表达不了伪类，:hover 只能写进 CSS 文件。选择器必须能
+                // **唯一圈定这个元素**：只有 #id 做得到（tag.class 会波及共享类名的
+                // 其他元素，与普通样式的安全边界一致），没有 id 就明确跳过——
+                // 页面里注入的实时效果仍然保留，只是不回写。
+                // 属性名形如 "hover:background-color"，冒号后面才是真实属性。
+                var hoverChanges = validChanges.Where(c => !c.IsAttribute
+                    && c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (hoverChanges.Count > 0)
+                {
+                    foreach (var hc in hoverChanges.Where(h => string.IsNullOrWhiteSpace(h.IdAttr)))
+                    {
+                        result.Skipped.Add($"{pagePath} · {hc.ElementPath} · {hc.Prop}：元素没有 id，"
+                            + ":hover 规则会波及同类元素，已跳过回写（页面上的实时效果保留）");
+                    }
+                    foreach (var hc in hoverChanges.Where(h => !string.IsNullOrWhiteSpace(h.IdAttr)
+                              && string.IsNullOrWhiteSpace(h.Value)))
+                    {
+                        result.Skipped.Add($"{pagePath} · {hc.ElementPath} · {hc.Prop}：置空暂不支持从"
+                            + "源码规则里删声明（页面里已清除），保存时忽略这条");
+                    }
+
+                    foreach (var g in hoverChanges.Where(h => !string.IsNullOrWhiteSpace(h.IdAttr)
+                                  && !string.IsNullOrWhiteSpace(h.Value))
+                                  .GroupBy(h => "#" + h.IdAttr!.Trim(), StringComparer.OrdinalIgnoreCase))
+                    {
+                        string sel = g.Key;
+                        var decls = g.ToDictionary(
+                            h => h.Prop.Substring("hover:".Length),
+                            h => h.Value,
+                            StringComparer.OrdinalIgnoreCase);
+
+                        // 1) 已有同选择器的 :hover 规则 → 合并声明（和普通样式同一套编辑逻辑）
+                        var hoverRule = cssRules.FirstOrDefault(r =>
+                            string.Equals(r.SelectorText.Trim(), sel + ":hover",
+                                StringComparison.OrdinalIgnoreCase));
+                        // 2) 有基础规则 → 紧跟其后追加（用户在 CSS 里能就近看到）
+                        // 3) 什么都没有 → 追加到页面链接的第一张样式表末尾
+                        CssPatcher.CssRule? target = hoverRule
+                            ?? cssRules.FirstOrDefault(r =>
+                                string.Equals(r.SelectorText.Trim(), sel,
+                                    StringComparison.OrdinalIgnoreCase));
+                        if (target != null)
+                        {
+                            var cssFp = GetOrCreateCssFilePatch(target.File);
+                            if (cssFp == null)
+                            {
+                                result.Skipped.Add($"{pagePath} · {sel}:hover：样式表无法安全读取，已跳过");
+                                continue;
+                            }
+                            if (hoverRule != null)
+                                AddCssEdits(cssFp, hoverRule, decls);
+                            else
+                                AppendHoverRule(cssFp, target, sel, decls);
+                            if (cssFp.Edits.Count > 0 && !result.Files.Contains(cssFp))
+                                result.Files.Add(cssFp);
+                            continue;
+                        }
+                        var anyCss = cssRules.FirstOrDefault();
+                        if (anyCss == null)
+                        {
+                            result.Skipped.Add($"{pagePath} · {sel}:hover：页面没有链接任何样式文件，改动只在页面里生效");
+                            continue;
+                        }
+                        var tailFp = GetOrCreateCssFilePatch(anyCss.File);
+                        if (tailFp == null)
+                        {
+                            result.Skipped.Add($"{pagePath} · {sel}:hover：样式表无法安全读取，已跳过");
+                            continue;
+                        }
+                        AppendHoverRuleAtEnd(tailFp, sel, decls);
+                        if (!result.Files.Contains(tailFp)) result.Files.Add(tailFp);
                     }
                 }
 
@@ -723,6 +801,44 @@ public static class WebPatcher
     }
 
     // ---------------- 内部工具 ----------------
+
+    /// <summary>悬浮态规则的缩进与换行跟随目标文件（CRLF/LF、两空格缩进）。</summary>
+    private static string BuildHoverRuleText(string css, string sel,
+        Dictionary<string, string> decls, bool withLeadingBlank)
+    {
+        string nl = css.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var sb = new System.Text.StringBuilder();
+        if (withLeadingBlank)
+        {
+            sb.Append(nl);
+            if (css.Length > 0 && !css.EndsWith("\n", StringComparison.Ordinal)) sb.Append(nl);
+        }
+        sb.Append(sel).Append(":hover {").Append(nl);
+        foreach (var kv in decls)
+            sb.Append("  ").Append(kv.Key).Append(": ").Append(kv.Value).Append(';').Append(nl);
+        sb.Append('}');
+        return sb.ToString();
+    }
+
+    /// <summary>在基础规则之后插入一条 `sel:hover` 规则（用户在 CSS 里能就近看到）。</summary>
+    private static void AppendHoverRule(FilePatch fp, CssPatcher.CssRule baseRule,
+        string sel, Dictionary<string, string> decls)
+    {
+        string css = fp.Original;
+        int at = Math.Min(baseRule.BlockEnd + 1, css.Length);
+        fp.Edits.Add(MakeEdit(css, at, at,
+            BuildHoverRuleText("", sel, decls, withLeadingBlank: true),
+            $"CSS · {Path.GetFileName(fp.File)} · 新增 {sel}:hover"));
+    }
+
+    /// <summary>页面没有任何相关规则时，追加到样式表末尾。</summary>
+    private static void AppendHoverRuleAtEnd(FilePatch fp, string sel, Dictionary<string, string> decls)
+    {
+        string css = fp.Original;
+        fp.Edits.Add(MakeEdit(css, css.Length, css.Length,
+            BuildHoverRuleText(css, sel, decls, withLeadingBlank: true),
+            $"CSS · {Path.GetFileName(fp.File)} · 末尾新增 {sel}:hover"));
+    }
 
     private static Edit MakeEdit(string original, int start, int end, string newText, string note)
     {

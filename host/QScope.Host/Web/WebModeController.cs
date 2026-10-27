@@ -814,6 +814,18 @@ public class WebModeController
             values: new[] { "default", "pointer", "text", "move", "not-allowed", "wait", "crosshair", "grab" },
             current: n.Style.Cursor));
 
+        // ---- 悬浮态（:hover）----
+        // 内联 style 表达不了伪类，所以悬浮态是"改了立即生效（注入 <style>）+
+        // 保存时写进 CSS 文件的 #id:hover 规则"两条路。折叠组是因为不是每个元素
+        // 都要调它，但按钮/卡片这类高频对象值得一个明确的入口。
+        var hoverGroup = NewCollapsibleGroup("悬浮态（:hover）——鼠标移上去的样子", append: true);
+        AddColorRow(hoverGroup, n, "悬浮文字",
+            n.Hover != null && n.Hover.TryGetValue("color", out var hfg) ? hfg : "",
+            "hover:color");
+        AddColorRow(hoverGroup, n, "悬浮背景",
+            n.Hover != null && n.Hover.TryGetValue("background-color", out var hbg) ? hbg : "",
+            "hover:background-color");
+
         // 说明
         var note = NewGroup("说明");
         AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"

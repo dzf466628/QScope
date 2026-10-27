@@ -207,8 +207,9 @@
     var cs = window.getComputedStyle(el);
     var visible = rect.width > 0 && rect.height > 0 &&
                   cs.visibility !== "hidden" && cs.display !== "none";
+    var qpath = cssPath(el);
     return {
-      p: cssPath(el),
+      p: qpath,
       t: el.tagName,
       // <input> 的 type：分类要靠它区分 提交按钮 / 文本框 / 勾选框，
       // 属性面板才能给正确的段落（按钮给文字，勾选框不给字体）
@@ -248,6 +249,9 @@
         bc: rgbToHex(cs.borderTopColor),
         // 背景图：渐变最常用（渐变色块、遮罩），url() 给原样字符串
         bi: (cs.backgroundImage || "none"),
+        // 悬浮态当前值（面板回显）：只有被改过的元素才有这个键
+        hv: (hoverMap[qpath] && Object.keys(hoverMap[qpath]).length)
+                ? hoverMap[qpath] : undefined,
         // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
         mt: parseFloat(cs.marginTop) || 0,
         mr: parseFloat(cs.marginRight) || 0,
@@ -407,6 +411,32 @@
                   "border-radius", "opacity", "z-index", "cursor",
                   "border-width", "border-style", "border-color", "background-image"];
 
+  // ---- 悬浮态（:hover）----
+  // 内联 style 表达不了伪类，:hover 只能进 <style> 规则。按 cssPath 记账，
+  // 每次变更整体重写这一个标签（规则数量是"被改过 hover 的元素数"，很小）。
+  // 属性名带 "hover:" 前缀进来（如 hover:background-color），与宿主的
+  // 改动记录 / 撤销 / 回写分流共用同一条管线，不另起炉灶。
+  var hoverMap = {};
+
+  function applyHoverStyle() {
+    var el = document.getElementById("qscope-hover");
+    if (!el) {
+      el = document.createElement("style");
+      el.id = "qscope-hover";
+      el.setAttribute("data-qscope", "1");   // 与 overlay 同标记：枚举时跳过
+      document.head.appendChild(el);
+    }
+    var rules = [];
+    for (var p in hoverMap) {
+      var decls = hoverMap[p];
+      var keys = Object.keys(decls);
+      if (!keys.length) continue;
+      var body = keys.map(function (k) { return k + ":" + decls[k]; }).join(";");
+      rules.push(p + ":hover{" + body + "}");
+    }
+    el.textContent = rules.join("\n");
+  }
+
   function setText(el, value) {
     for (var i = 0; i < el.childNodes.length; i++) {
       var n = el.childNodes[i];
@@ -421,6 +451,22 @@
     try {
       if (prop === "text") {
         if (!setText(el, value)) return { ok: false, err: "element has no direct text node" };
+      } else if (prop.indexOf("hover:") === 0) {
+        var hp = prop.slice(6);
+        if (SETTABLE.indexOf(hp) < 0) return { ok: false, err: "property not settable: " + prop };
+        var hv = String(value).trim();
+        // 空值 = 清除这一项悬浮声明（面板清空输入框的语义）
+        if (!hv) {
+          var cur = hoverMap[path];
+          if (cur) { delete cur[hp]; if (!Object.keys(cur).length) delete hoverMap[path]; applyHoverStyle(); }
+          return { ok: true };
+        }
+        var probeStyle2 = document.createElement("div").style;
+        probeStyle2.setProperty(hp, hv);
+        if (!probeStyle2.getPropertyValue(hp)) return { ok: false, err: "invalid CSS value for " + prop };
+        var bucket = hoverMap[path] || (hoverMap[path] = {});
+        bucket[hp] = hv;
+        applyHoverStyle();
       } else if (SETTABLE.indexOf(prop) >= 0) {
         var probeStyle = document.createElement("div").style;
         if (!String(value).trim()) return { ok: false, err: "invalid CSS value for " + prop };
@@ -442,6 +488,13 @@
   function unsetProp(path, prop) {
     var el = resolve(path);
     if (!el) return { ok: false, err: "element not found: " + path };
+    if (prop.indexOf("hover:") === 0) {
+      // 撤销悬浮态 = 从记账表里删掉这一项；没有就直接算成功
+      var hp = prop.slice(6);
+      var cur = hoverMap[path];
+      if (cur) { delete cur[hp]; if (!Object.keys(cur).length) delete hoverMap[path]; applyHoverStyle(); }
+      return { ok: true };
+    }
     if (SETTABLE.indexOf(prop) < 0) return { ok: false, err: "property not settable: " + prop };
     try {
       el.style.removeProperty(prop);
