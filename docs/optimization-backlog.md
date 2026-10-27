@@ -1476,6 +1476,32 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 预览浏览器增强（2026-10-27，用户点名 + 新增三项）
+
+**OPT-054 视口预设按钮组**：两级下拉（点开→选）改为一排互斥 ToggleButton
+（自适应 / 375 / 390 / 768 / 1024 / 1280 / 1920），一击直达；长名放 ToolTip；
+按钮由代码按 `Viewports` 列表生成（加预设只改一处），复用 TogglePick 样式；
+选中态跨模式切换保留。ApplyViewport 的 CDP 逻辑一字未动，只换了 UI 入口。
+
+**OPT-055 页面错误转发**：probe 捕获 `console.error` / 未捕获异常 / 被拒绝的
+Promise → postMessage → 宿主日志（`[page] [console.error] …`）。
+只转 error 级（log/warn 太吵），500ms 同文本去重。审查别人的界面时，
+页面自己的报错是最重要的线索——以前它只存在于 F12 里。
+WebSmoke +2 端到端（error-test.html 夹具：console.error 与 undefinedFn 都被收到）。
+
+**OPT-056 暗色一键切换**：工具条 🌙 按钮 → `Profile.PreferredColorScheme`
+（prefers-color-scheme）。只对支持暗色适配的页面生效，不支持就纹丝不动——说清楚就行。
+
+**OPT-057 视口截图**：📷 按钮 → `CapturePreviewAsync` 存 PNG 到 `%TEMP%\QScope\`
+（文件名带毫秒防覆盖），路径写日志——审查界面的"存证"按钮。
+
+**覆盖边界**：视口按钮组 / 暗色切换 / 视口截图是宿主 UI，现有测试框架无法自动化
+（WebSmoke 裸探针层、UiSmoke 假树面板）——以代码审查 + 编译验证；页面错误转发
+走探针层，WebSmoke 端到端覆盖。
+
+**验收**：WebSmoke **206**、run_all 23/23、HostSmoke / UiSmoke 77 / smoke_windows /
+e2e_injection 全过；Release `-warnaserror` 0 警告 0 错误。
+
 ## 三件增量优化第二批（2026-10-27，均已推送）
 
 **OPT-052 dev server 映射会话**：按网址打开的弹窗加可选「本地源码目录」——填了升级为

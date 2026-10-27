@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Copyright (C) 2026 dudu <https://duadu.cc> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- OPT-055 用夹具：页面自身报错（console.error + 未捕获异常）。
+     供 WebSmoke 验证「页面错误转发到宿主日志」。 -->
+<html>
+<head><meta charset="utf-8"><title>ErrorTest</title></head>
+<body>
+  <script>console.error("页面自己的报错：数据加载失败");</script>
+  <script>undefinedFn();</script>
+</body>
+</html>

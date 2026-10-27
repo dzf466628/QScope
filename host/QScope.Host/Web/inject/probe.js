@@ -632,6 +632,39 @@
     resolve: resolve,
   };
 
+  // ---- 页面错误转发 ----
+  // 审查别人的界面时，页面自己的报错是最重要的线索：console.error / 未捕获异常 /
+  // 被拒绝的 Promise 直接转给宿主日志。只转 error 级（log/warn 太吵）；
+  // 500ms 内同文本去重（onerror 连环触发会把日志刷穿）。
+  var _lastErr = { line: "", at: 0 };
+  function reportError(kind, msg) {
+    try {
+      var now = Date.now();
+      var line = "[" + kind + "] " + msg;
+      if (line === _lastErr.line && now - _lastErr.at < 500) return;
+      _lastErr = { line: line, at: now };
+      send({ t: "log", m: line });
+    } catch (_) { }
+  }
+  window.addEventListener("error", function (e) {
+    reportError("页面异常", (e.message || "unknown") + " @"
+      + (e.filename ? e.filename.split("/").pop() : "?") + ":" + (e.lineno || 0));
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    reportError("Promise 拒绝", String(e && e.reason || e));
+  });
+  (function () {
+    var orig = console.error;
+    console.error = function () {
+      try {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) parts.push(String(arguments[i]));
+        reportError("console.error", parts.join(" "));
+      } catch (_) { }
+      return orig.apply(console, arguments);
+    };
+  })();
+
   send({ t: "ready" });
 
   } catch (e) {

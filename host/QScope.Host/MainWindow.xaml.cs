@@ -85,6 +85,65 @@ public partial class MainWindow : Window
     /// <summary>浏览器视口预设（Width=0 表示自适应列宽）。</summary>
     private sealed record ViewportOption(string Name, double Width, double Height);
 
+    /// <summary>视口预设。Name 用于按钮短文本，长名放 ToolTip；0×0 = 自适应列宽。</summary>
+    private static readonly List<ViewportOption> Viewports = new()
+    {
+        new("自适应", 0, 0),
+        new("375", 375, 667),
+        new("390", 390, 844),
+        new("768", 768, 1024),
+        new("1024", 1024, 768),
+        new("1280", 1280, 800),
+        new("1920", 1920, 1080),
+    };
+    private static readonly string[] ViewportToolTips =
+    {
+        "自适应列宽（清除设备模拟）",
+        "手机 375 × 667（9:16）",
+        "手机 390 × 844（约19.5:9）",
+        "平板 768 × 1024（4:3 竖）",
+        "小桌面 1024 × 768（4:3）",
+        "桌面 1280 × 800（16:10）",
+        "桌面 1920 × 1080（16:9）",
+    };
+    private int _viewportIndex = 0;
+
+    /// <summary>生成视口按钮组：一击直达（替代两级下拉），互斥选中，复用 TogglePick 样式。</summary>
+    private void BuildViewportButtons()
+    {
+        for (int i = 0; i < Viewports.Count; i++)
+        {
+            var opt = Viewports[i];
+            var btn = new System.Windows.Controls.Primitives.ToggleButton
+            {
+                Content = opt.Name,
+                FontSize = 11,
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(0, 0, 4, 0),
+                Style = (Style)FindResource("TogglePick"),
+                Tag = i,
+                ToolTip = ViewportToolTips[i] + "；大于列宽时自动等比缩放整幅预览",
+            };
+            btn.Click += (_, _) => SelectViewport(i);
+            ViewportBtns.Children.Add(btn);
+        }
+        SyncViewportButtons();
+    }
+
+    private void SelectViewport(int index)
+    {
+        _viewportIndex = index;
+        SyncViewportButtons();
+        ApplyViewport();
+    }
+
+    private void SyncViewportButtons()
+    {
+        for (int i = 0; i < ViewportBtns.Children.Count; i++)
+            if (ViewportBtns.Children[i] is System.Windows.Controls.Primitives.ToggleButton tb)
+                tb.IsChecked = i == _viewportIndex;
+    }
+
     private static readonly Brush DimBrush = (Brush)Application.Current.FindResource("TextDimBrush");
     private static readonly Brush OkBrush = (Brush)Application.Current.FindResource("OkBrush");
     private static readonly Brush WhiteBrush = (Brush)Application.Current.FindResource("TextBrush");
@@ -236,21 +295,15 @@ public partial class MainWindow : Window
                 QScope.Host.Services.ElementProfile.CategoryLabel(cat), cat));
         CmbCategory.SelectedIndex = 0;
 
-        // ---- 浏览器视口预设（常用比例 / 各端尺寸） ----
-        CmbViewport.ItemsSource = new List<ViewportOption>
-        {
-            new("自适应列宽", 0, 0),
-            new("手机 375 × 667（9:16）", 375, 667),
-            new("手机 390 × 844（约19.5:9）", 390, 844),
-            new("平板 768 × 1024（3:4）", 768, 1024),
-            new("小桌面 1024 × 768（4:3）", 1024, 768),
-            new("桌面 1280 × 800（16:10）", 1280, 800),
-            new("桌面 1920 × 1080（16:9）", 1920, 1080),
-        };
-        CmbViewport.DisplayMemberPath = nameof(ViewportOption.Name);
-        CmbViewport.SelectedIndex = 0;
+        // ---- 浏览器视口预设（常用比例 / 各端尺寸）——按钮组一击直达（OPT-054） ----
+        BuildViewportButtons();
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
+
+        // ---- 预览浏览器工具条：暗色切换 / 视口截图（OPT-055） ----
+        BtnDarkScheme.Checked += (_, _) => SetPreferredColorScheme(shouldDark: true);
+        BtnDarkScheme.Unchecked += (_, _) => SetPreferredColorScheme(shouldDark: false);
+        BtnViewportShot.Click += async (_, _) => await CaptureViewportAsync();
 
         // ---- Ctrl+Z：撤销上一条改动（目前网页模式支持，见 OPT-003） ----
         // 正在属性面板的输入框里打字时让给 TextBox 自己的文本撤销，不抢快捷键；
@@ -1445,10 +1498,62 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------------- 预览浏览器：暗色切换 / 视口截图 ----------------
+
+    /// <summary>
+    /// 切换页面的 prefers-color-scheme（暗 / 亮）。
+    /// 只对支持暗色适配的页面生效——不支持的话页面纹丝不动，这不丢人，说清楚就行。
+    /// </summary>
+    private void SetPreferredColorScheme(bool shouldDark)
+    {
+        if (_mode != "web") return;
+        var core = _browser.CoreWebView2;
+        if (core == null) return;
+        try
+        {
+            core.Profile.PreferredColorScheme = shouldDark
+                ? Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Dark
+                : Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Light;
+            AppendLog(shouldDark
+                ? "已请求页面使用暗色配色（prefers-color-scheme: dark）"
+                : "已请求页面使用亮色配色（prefers-color-scheme: light）");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("暗色切换失败：" + ex.Message);
+            BtnDarkScheme.IsChecked = false;
+        }
+    }
+
+    /// <summary>
+    /// 把当前预览视口截成 PNG（CoreWebView2.CapturePreviewAsync，含页面全部可见内容），
+    /// 存进临时目录，路径写日志——审查界面时的"存证"按钮。
+    /// </summary>
+    private async Task CaptureViewportAsync()
+    {
+        if (_mode != "web") return;
+        var core = _browser.CoreWebView2;
+        if (core == null) return;
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "QScope");
+            Directory.CreateDirectory(dir);
+            // 文件名带毫秒：连点两次不会互相覆盖
+            var path = Path.Combine(dir, $"web-viewport-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+            await core.CapturePreviewAsync(
+                Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, fs);
+            AppendLog($"视口截图已保存：{path}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("视口截图失败：" + ex.Message);
+        }
+    }
+
     // ---------------- 浏览器视口预设 ----------------
 
-    private void CmbViewport_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => ApplyViewport();
+
 
     /// <summary>
     /// 应用当前选中的视口预设：自适应 = 铺满浏览器列；
@@ -1456,8 +1561,9 @@ public partial class MainWindow : Window
     /// </summary>
     private void ApplyViewport()
     {
-        if (CmbViewport.SelectedItem is not ViewportOption opt) return;
         if (_mode != "web") return;
+        if (_viewportIndex < 0 || _viewportIndex >= Viewports.Count) return;
+        var opt = Viewports[_viewportIndex];
         var core = _browser.CoreWebView2;
         if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
 

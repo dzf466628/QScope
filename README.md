@@ -250,6 +250,15 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 - 预设走 CDP 设备模拟（`Emulation.setDeviceMetricsOverride`），
   页面里的 media query / `vw` / 响应式断点会真实响应，不是单纯把画面缩放。
 
+**预览工具条**（浏览器列顶部）：
+
+- **视口预设按钮组**：自适应 / 375 / 390 / 768 / 1024 / 1280 / 1920 一击直达，
+  大于列宽时自动等比缩放整幅预览（CDP 设备模拟，media query / 响应式断点真实响应）
+- **🌙 暗色切换**：一键切换页面的 prefers-color-scheme，审查暗色适配用
+- **📷 截视口**：当前预览视口存 PNG（`%TEMP%\QScope\`），路径写日志
+- **页面错误自动转发**：页面自己的 `console.error` / 未捕获异常 / 被拒绝的 Promise
+  自动出现在日志面板（`[page] [console.error] …`），不用开 F12
+
 ### 关于退出
 
 关窗口和回工程库都要先收尾（停目标程序、卸内嵌浏览器、存工程状态）。这些动作
@@ -607,9 +616,9 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
   拾取、`SET visible`/`SET windowOpacity` 回显断言）；
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
   git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
-  `WebSmoke`（demo-web + WebView2）**204 项 PASS**（累计 +44：外观/层叠四项实时改 7、
+  `WebSmoke`（demo-web + WebView2）**206 项 PASS**（累计 +46：外观/层叠四项实时改 7、
   属性回写 1、背景图 2、按网址打开的只读会话 3、悬浮态 :hover 7、网页侧类别过滤 2、
-  **Shadow DOM / 同源 iframe 7**、跨文档 hover 拒绝 1、悬浮态重放前提 3、类别图标 1、路径映射与防穿越 6、Tailwind 检测与警告 4）；
+  **Shadow DOM / 同源 iframe 7**、跨文档 hover 拒绝 1、悬浮态重放前提 3、类别图标 1、路径映射与防穿越 6、Tailwind 检测与警告 4、页面错误转发 2）；
   `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
   `smoke_windows`（多窗口 + 浮层快照）**PASS**；
   `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。

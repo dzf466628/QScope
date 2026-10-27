@@ -1633,6 +1633,55 @@ public static class Program
         await NavigateAndWaitAsync("https://qscope.app/index.html");
     }
 
+    // 9.7) OPT-055：页面错误转发——console.error / 未捕获异常转成宿主日志消息。
+    // 处理器必须在导航**前**挂上：报错发生在页面加载阶段。
+    {
+        var pageErrors = new List<string>();
+        void ErrMsgHandler(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(e.WebMessageAsJson);
+                if (doc.RootElement.TryGetProperty("t", out var t) && t.GetString() == "log"
+                    && doc.RootElement.TryGetProperty("m", out var m))
+                    pageErrors.Add(m.GetString() ?? "");
+            }
+            catch { }
+        }
+        async Task<bool> WaitReadyAsync()
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                await Task.Delay(200);
+                var r = await cv.ExecuteScriptAsync(
+                    "typeof window.__qscope === 'object' && window.__qscope.enum ? 'ready' : ''");
+                if (r.Contains("ready")) return true;
+            }
+            return false;
+        }
+        async Task NavAsync(string url)
+        {
+            var tcs = new TaskCompletionSource<bool>();
+            void H(object? sender, CoreWebView2NavigationCompletedEventArgs e) => tcs.TrySetResult(e.IsSuccess);
+            cv.NavigationCompleted += H;
+            cv.Navigate(url);
+            await Task.WhenAny(tcs.Task, Task.Delay(20000));
+            cv.NavigationCompleted -= H;
+            await WaitReadyAsync();
+        }
+
+        cv.WebMessageReceived += ErrMsgHandler;
+        await NavAsync("https://qscope.app/error-test.html");
+        Check("页面错误：console.error 被转发（宿主日志可见）",
+            pageErrors.Any(m => m.Contains("[console.error]") && m.Contains("数据加载失败")),
+            string.Join(" | ", pageErrors));
+        Check("页面错误：未捕获异常被转发（含文件与行号）",
+            pageErrors.Any(m => m.Contains("[页面异常]") && m.Contains("undefinedFn")),
+            string.Join(" | ", pageErrors));
+        cv.WebMessageReceived -= ErrMsgHandler;
+        await NavAsync("https://qscope.app/index.html");
+    }
+
     // 10) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
     string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_" + Guid.NewGuid().ToString("N"));
     string envBehavior;
