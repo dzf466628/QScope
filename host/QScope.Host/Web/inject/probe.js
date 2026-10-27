@@ -505,6 +505,7 @@
     }
     var rules = [];
     for (var p in hoverMap) {
+      if (p.indexOf(" >>> ") >= 0) continue;   // 防御：跨文档键不是合法选择器（见 set 的拦截）
       var decls = hoverMap[p];
       var keys = Object.keys(decls);
       if (!keys.length) continue;
@@ -531,6 +532,11 @@
       } else if (prop.indexOf("hover:") === 0) {
         var hp = prop.slice(6);
         if (SETTABLE.indexOf(hp) < 0) return { ok: false, err: "property not settable: " + prop };
+        // 跨文档元素（shadow / iframe，路径含 >>>）的悬浮态预览暂不支持：
+        // :hover 规则必须注入元素所在的文档/shadowRoot 才能生效，写进主文档的
+        // <style> 是非法选择器，浏览器会静默丢弃——"返回成功但没效果"比报错更糟
+        if (path.indexOf(" >>> ") >= 0)
+          return { ok: false, err: "悬浮态预览暂不支持 shadow/iframe 内元素（hover 规则需注入其所在文档）" };
         var hv = String(value).trim();
         // 空值 = 清除这一项悬浮声明（面板清空输入框的语义）
         if (!hv) {

@@ -1476,6 +1476,29 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 收尾代码复查（2026-10-27，推送前全面检查发现并修复）
+
+对当日全部 diff 做代码级复查（区别于回归测试：读代码找逻辑与边界问题），发现两个真问题：
+
+**1. 悬浮态对跨文档元素生成非法 CSS（probe.js）**
+`applyHoverStyle` 把 hoverMap 的键直接当选择器写进 `<style>`——shadow/iframe 内元素的
+路径含 ` >>> `，不是合法 CSS，浏览器**静默丢弃**：面板显示"改成功"，页面实际没效果。
+修复：`set` 对跨文档路径明确返回错误（:hover 规则必须注入元素所在文档才能生效）；
+`applyHoverStyle` 防御性跳过这类键。`WebSmoke` +1（跨文档 set hover 必须回 ok:false）。
+
+**2. `_qss_color` 读回旧值 / 读到状态色（serializer.py）**
+原实现 `re.search` 取**第一个**匹配，两个污染源：
+- override 块拼在用户 QSS **之后**，用户已有 `color:` 时读到的是旧值；
+- `{selector}:hover { color: … }` 悬浮块里的 color 会被读成常态文字色。
+修复：按块解析——只认"无选择器的顶层声明串"和"选择器含 `#objectName`（或类型名）
+且不含 :hover 的块"（即 `_apply_overrides` 生成的形态），同一位置取最后一个；
+用户别的块、:hover 块、滚动条子控件块一律不认，取不到回落调色板。
+`test_serializer_coverage` +5（旧块不认 / hover 块跳过 / 顶层串 / 非本控件块 / fg-bg 分离）。
+
+**未复现的偶发（留痕）**：`WebSmoke` 在"同一条命令里背靠背跑两遍"时偶发 1 项失败，
+单跑与连跑三次均稳定 190/190，无法复现，判定为 WebView2 环境残留争用（测试基建），
+不为此引入复杂修复；跑它时保持单实例即可。
+
 ## OPT-016 Shadow DOM / iframe 进树（已完成 2026-10-27）
 
 **为什么当初排到后面**：路径模型（`body > tag:nth-of-type`）是树过滤、补丁、撤销、预览四条线

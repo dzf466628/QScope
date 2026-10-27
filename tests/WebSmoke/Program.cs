@@ -1507,6 +1507,16 @@ public static class Program
         Check("元素预览：跨文档路径能取到矩形（走 __qscope.resolve）",
             rect.Contains("\"w\":") && !rect.Contains("null"), rect.Length > 120 ? rect[..120] : rect);
 
+        // 悬浮态：跨文档元素的 :hover 规则需要注入其所在文档才能生效，
+        // 主文档的 <style> 里写 >>> 选择器是非法 CSS（浏览器静默丢弃）——
+        // 所以必须明确拒绝，而不是"返回成功但没效果"
+        var setHoverCross = await cv.ExecuteScriptAsync(
+            "__qscope.set('body > my-card >>> h3', 'hover:color', '#00AA33')");
+        Check("悬浮态：跨文档元素明确拒绝（非法选择器不静默）",
+            setHoverCross.Contains("\"ok\":false")
+            && setHoverCross.Contains("悬浮态预览暂不支持"),
+            setHoverCross);
+
         // 回写：跨文档路径必须明确 Skipped——shadow 内容是脚本渲染的，iframe 内容在另一文档
         var crossPatch = QScope.Host.Web.WebPatcher.Build(root, new[]
         {

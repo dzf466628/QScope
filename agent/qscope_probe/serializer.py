@@ -82,13 +82,20 @@ def _ptr(obj):
         return id(obj)
 
 
-def _qss_color(css: str, prop: str) -> str | None:
-    """从控件 QSS 里取一条颜色声明（只认 #hex，取不到返回 None）。
+def _qss_color(css: str, prop: str, object_name: str = "", type_name: str = "") -> str | None:
+    """从控件 QSS 里取"常态"颜色声明（只认 #hex，取不到返回 None）。
 
     面板改颜色走的是 QSS（`_style_override`），但以前 `fg`/`bg` 只从调色板读——
     两边不是同一个来源，于是"改完文字颜色，下一帧面板又跳回原色"。
-    这里让读跟着写走：QSS 里有 #hex 就用它，没有才回落调色板。
-    只认 #hex 是刻意的：命名色/rgb() 解析不可靠，宁可不认也别显示错。
+
+    解析规则（宁缺勿错，只认两类位置）：
+    - 无选择器的顶层声明串（override 在控件没有样式表时的形态）；
+    - 选择器含 `#objectName`（无 objectName 时为类型名）且**不含 :hover** 的规则块
+      ——正是 `_apply_overrides` 生成的形态。
+    刻意不认：用户自己写的其他规则块（override 在其后才生效，块里是旧值）、
+    `:hover` / 滚动条子控件块（那是状态色，读成常态色会把面板搞错）。
+    同一位置多条取最后一个（CSS 后者覆盖前者）。
+    只认 #hex 也是刻意的：命名色/rgb() 解析不可靠，宁可不认也别显示错。
     """
     if not css:
         return None
@@ -96,8 +103,22 @@ def _qss_color(css: str, prop: str) -> str | None:
         pattern = (r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})"
                    if prop == "color"
                    else r"background-color\s*:\s*(#[0-9a-fA-F]{6})")
-        m = re.search(pattern, css)
-        return m.group(1).upper() if m else None
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", object_name or "")
+        own_selector = (("#" + safe) if safe else type_name or "")
+        best: str | None = None
+        # 按 } 分段：段内有 { 则前半是选择器、后半是声明体；无 { 则整段是顶层声明
+        for chunk in css.split("}"):
+            if "{" in chunk:
+                selector, body = chunk.split("{", 1)
+                if ":hover" in selector:
+                    continue
+                if own_selector and own_selector not in selector:
+                    continue
+            else:
+                body = chunk
+            for m in re.finditer(pattern, body):
+                best = m.group(1).upper()
+        return best
     except Exception:
         return None
 
@@ -918,10 +939,14 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     pal = _safe(lambda: w.palette())
     css_now = _safe(lambda: w.styleSheet(), "") or ""
     if pal is not None:
-        # QSS 优先（面板改颜色写的就是 QSS），否则回落调色板 —— 读写同源
-        node["fg"] = (_qss_color(css_now, "color")
+        # QSS 优先（面板改颜色写的就是 QSS），否则回落调色板 —— 读写同源。
+        # 传 objectName/类型名：只认我们自己 override 块里的声明，用户别的块和
+        # :hover 块一律不认（见 _qss_color 文档）
+        _oname = _safe(lambda: w.objectName(), "") or ""
+        _tname = type(w).__name__
+        node["fg"] = (_qss_color(css_now, "color", _oname, _tname)
                       or _hex(_safe(lambda: pal.color(QPalette.ColorRole.WindowText))))
-        node["bg"] = (_qss_color(css_now, "background-color")
+        node["bg"] = (_qss_color(css_now, "background-color", _oname, _tname)
                       or _hex(_safe(lambda: pal.color(QPalette.ColorRole.Window))))
     node["styleSheet"] = css_now
     # 圆角当前值：从控件 QSS 里解析 border-radius（面板回显用；没有就留空）

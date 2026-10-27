@@ -216,6 +216,27 @@ checks["选项卡上报当前页"] = S.serialize(tabs, {})["currentIndex"] == 1
 checks["表格上报行列数"] = (lambda n: n["rowCount"] == 2 and n["columnCount"] == 2)(S.serialize(tbl, {}))
 
 
+# ---- _qss_color：常态色解析只认"我们 override 的位置"（收尾复查发现的问题）----
+# 1) 用户旧块在前、override 块在后 → 取 override 的（CSS 后者生效，不能读回旧值）
+checks["_qss_color：用户旧块不认，取 override 块"] = (
+    S._qss_color('QLabel#x { color: #111111; }\nQLabel#x { color: #222222; }',
+                 "color", "x", "QLabel") == "#222222")
+# 2) :hover 块里的 color 是悬浮色，不能读成常态文字色
+checks["_qss_color：跳过 :hover 块"] = (
+    S._qss_color('QLabel#x { color: #111111; }\nQLabel#x:hover { color: #333333; }',
+                 "color", "x", "QLabel") == "#111111")
+# 3) 无选择器的顶层声明串（override 的无 base 形态）也要认
+checks["_qss_color：顶层声明串"] = (
+    S._qss_color("color: #ABCDEF; font-size: 14px;", "color", "", "QLabel") == "#ABCDEF")
+# 4) 别的控件的块不认（宁缺勿错，回落调色板）
+checks["_qss_color：非本控件的块不认"] = (
+    S._qss_color('QPushButton#other { color: #444444; }', "color", "x", "QLabel") is None)
+# 5) background-color 不被 color 的正则误命中
+checks["_qss_color：bg 与 fg 分开解析"] = (
+    S._qss_color('QLabel#x { background-color: #555555; }', "background-color", "x", "QLabel")
+    == "#555555"
+    and S._qss_color('QLabel#x { background-color: #555555; }', "color", "x", "QLabel") is None)
+
 for k, v in checks.items():
     print(f"  {k}: {'OK' if v else 'FAIL'}")
 _ok = all(checks.values())
