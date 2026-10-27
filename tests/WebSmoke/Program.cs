@@ -434,6 +434,11 @@ public static class Program
                 Profile.SectionsFor(h1).Contains(Sec.Identity) && Profile.SectionsFor(img).Contains(Sec.Identity));
 
             // 树上徽标：类别名由节点现算（不落快照，改分类规则时自动跟着变）
+            Check("图标：WebNode.CategoryGlyph 反映主导类别（树扫读用）",
+                new WN { Tag = "H1", Text = "标题" }.CategoryGlyph == "A"
+                && new WN { Tag = "BUTTON" }.CategoryGlyph == "\u25B7"
+                && new WN { Tag = "INPUT", InputType = "text" }.CategoryGlyph == "\u25AD",
+                "");
             Check("徽标：WebNode.CategoryLabel 反映主导类别",
                 new WN { Tag = "H1", Text = "标题" }.CategoryLabel == "文本"
                 && new WN { Tag = "IMG" }.CategoryLabel == "图片媒体"

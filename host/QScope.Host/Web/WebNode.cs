@@ -53,6 +53,12 @@ public class WebNode : INotifyPropertyChanged
     /// <style id="qscope-hover">，保存时按 #id:hover 写进源码。
     /// </summary>
     [JsonPropertyName("hv")] public Dictionary<string, string>? Hover { get; set; }
+
+    /// <summary>类别单字符图标（树上扫读用；由 ElementProfile 现算，不落快照）。</summary>
+    [JsonIgnore]
+    public string CategoryGlyph =>
+        QScope.Host.Services.ElementProfile.CategoryGlyph(
+            QScope.Host.Services.ElementProfile.Dominant(WebNodeFacts.Of(this)));
     /// <summary>子节点（JSON 里的 "k"）。反序列化出 null 时归一为空列表，
     /// 避免合并/渲染路径到处判空。</summary>
     [JsonPropertyName("k")]

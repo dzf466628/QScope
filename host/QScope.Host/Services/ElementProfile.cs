@@ -340,6 +340,26 @@ public static class ElementProfile
     }
 
     /// <summary>类别中文名（日志/提示/后续树图标用）。</summary>
+    /// <summary>
+    /// 类别单字符图标（树上扫读用，配合 CategoryLabel 徽标）。
+    /// 选字原则：微软雅黑必有的常见字符、形状或含义直白；不用生僻符号，
+    /// 否则在部分系统字体下会渲染成豆腐块。
+    /// </summary>
+    public static string CategoryGlyph(ElementCategory cat) => cat switch
+    {
+        ElementCategory.Text => "A",          // 文本
+        ElementCategory.Link => "\u2197",    // ↗ 外链
+        ElementCategory.Media => "\u266A",   // ♪ 媒体
+        ElementCategory.Button => "\u25B7",  // ▷ 可点动作
+        ElementCategory.Form => "\u25AD",    // ▭ 输入框
+        ElementCategory.ListTable => "\u2261", // ≡ 列表/表格
+        ElementCategory.Container => "\u25A1", // □ 容器
+        ElementCategory.Root => "\u25C6",    // ◆ 根（延续网页树原符号）
+        ElementCategory.Progress => "%",      // 进度
+        ElementCategory.Item => "\u25AA",    // ▪ 数据项（与 PyQt KindGlyph 一致）
+        _ => "\u00B7",                       // · 未知
+    };
+
     public static string CategoryLabel(ElementCategory cat) => cat switch
     {
         ElementCategory.Text => "文本",

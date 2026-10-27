@@ -173,7 +173,8 @@
         <!-- 网页模式树模板（同一棵树复用，仅数据源与模板切换） -->
         <HierarchicalDataTemplate x:Key="WebTreeTemplate" ItemsSource="{Binding Kids}">
             <StackPanel Orientation="Horizontal" Margin="0,1">
-                <TextBlock Text="◆" Width="16"
+                <!-- 类别单字符图标（OPT-001 第 4 步收尾）：与 CategoryLabel 徽标同源现算 -->
+                <TextBlock Text="{Binding CategoryGlyph}" Width="16"
                            Foreground="{StaticResource AccentLightBrush}"
                            VerticalAlignment="Center" TextAlignment="Center" FontWeight="Bold"/>
                 <TextBlock Text="{Binding DisplayTitle}" VerticalAlignment="Center"
