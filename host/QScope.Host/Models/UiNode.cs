@@ -49,6 +49,9 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("minimumSize")] public SizeInfo? MinimumSize { get; set; }
     [JsonPropertyName("maximumSize")] public SizeInfo? MaximumSize { get; set; }
     [JsonPropertyName("isWindow")] public bool IsWindow { get; set; }
+
+    /// <summary>窗口透明度（0.0~1.0，Qt 语义）。仅顶层窗口有值，面板用它回显。</summary>
+    [JsonPropertyName("windowOpacity")] public double? WindowOpacity { get; set; }
     [JsonPropertyName("inLayout")] public bool InLayout { get; set; }
 
     [JsonPropertyName("windowKind")] public string? WindowKind { get; set; }

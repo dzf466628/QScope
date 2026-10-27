@@ -3219,9 +3219,22 @@ public partial class MainWindow : Window
         if (n.SizePolicy != null) AddRow(geo, "sizePolicy", $"{n.SizePolicy.H} / {n.SizePolicy.V}");
 
         var state = NewGroup("状态（点击实时改）");
-        AddRow(state, "可见", n.Visible ? "是" : "否");
+        // 可见性从只读升级为可切换（OPT-028 PyQt 侧补齐）。
+        // 分寸：隐藏后「不显示隐藏元素」的默认过滤会把它从树里藏起来，
+        // 但面板仍停在这个节点上——取消勾选即可恢复，提示里说清这一点。
+        var chkVisible = MakeStyleCheck("显示", n.Visible, "visible", n.Id);
+        chkVisible.ToolTip = "取消勾选 = 运行时隐藏（源码回写为 setVisible(False)）。"
+            + "隐藏后在树里默认看不到，这里保持选中即可改回来";
+        AddRow(state, "可见性", chkVisible);
         var chkEnabled = MakeStyleCheck("启用", n.Enabled, "enabled", n.Id);
         AddRow(state, "启用状态", chkEnabled);
+        // 窗口透明度：只有顶层窗口给（对子控件 Qt 会静默忽略，探针也会拒绝）
+        if (n.IsWindow)
+        {
+            var opText = (n.WindowOpacity ?? 1.0).ToString("0.##");
+            AddRow(state, "窗口透明度", MakeNumericEditor(opText, "windowOpacity", n.Id,
+                min: 0, max: 1, step: 0.05, width: 80));
+        }
         if (n.Checked.HasValue)
         {
             var chkChecked = MakeStyleCheck("选中", n.Checked.Value, "checked", n.Id);

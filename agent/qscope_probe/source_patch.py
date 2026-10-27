@@ -943,6 +943,8 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
     simple_setters = {
         "windowTitle": ("setWindowTitle", "窗口标题", True),
         "enabled": ("setEnabled", "启用状态", False),
+        "windowOpacity": ("setWindowOpacity", "窗口透明度", False),
+        # visible 不在这里：下方有专属分支（处理 setVisible/setHidden 与语义翻转），加词条会插两遍
         "toolTip": ("setToolTip", "工具提示", True),
         "placeholderText": ("setPlaceholderText", "占位符文本", True),
         "checked": ("setChecked", "选中状态", False),
@@ -954,8 +956,11 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         val = uc[prop]
         if is_str:
             val_repr = repr(val)
-        elif prop == "enabled" or prop == "checked":
+        elif prop in ("enabled", "checked"):
             val_repr = "True" if val in ("1", "true", "True", "on") else "False"
+        elif prop == "windowOpacity":
+            # 透明度是小数（0.0~1.0），走 int() 会被截成 0/1
+            val_repr = str(round(float(val), 2))
         else:
             val_repr = str(int(float(val)))
         found = False

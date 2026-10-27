@@ -1441,6 +1441,12 @@ class ProbeRuntime:
             w.setAutoFillBackground(True)
         elif prop == "visible":
             w.setVisible(value in ("1", "true", "True", "on"))
+        elif prop == "windowOpacity":
+            # 只对顶层窗口有意义：非窗口 Qt 会静默忽略，但 user_changes 仍会记下，
+            # 保存时就会往子控件上写一行无效的 setWindowOpacity —— 必须在这里拒绝。
+            if not w.isWindow():
+                raise ValueError("windowOpacity 只对顶层窗口生效")
+            w.setWindowOpacity(max(0.0, min(1.0, float(value))))
         elif prop in ("marginL", "marginT", "marginR", "marginB", "spacing", "stretch"):
             self._set_layout_prop(w, prop, value)
         else:

@@ -375,6 +375,70 @@ def main() -> None:
             fail(f"SETMANY 未改字号：{(many_node.get('font') or {}).get('size')!r}")
         print("[e2e] SETMANY 一次应用 fg + fontSize，且 fg 以 QSS 为准读回")
 
+        # 6.7) 可见性与窗口透明度（OPT-028 PyQt 侧补齐）：运行时改 + 树回显。
+        # 隐藏后探针树里 visible 应为 False（宿主的过滤是展示层行为，dump 是原始数据）。
+        vis_node = None
+
+        def find_okbtn(n):
+            nonlocal vis_node
+            if n.get("objectName") == "okButton":
+                vis_node = n
+                return True
+            return any(find_okbtn(c) for c in n.get("children", []))
+
+        def wait_btn_visible(expect):
+            def check(line):
+                nonlocal vis_node
+                if not line.startswith("QSCOPE=tree"):
+                    return False
+                try:
+                    with open(tree_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except (OSError, json.JSONDecodeError):
+                    return False
+                for w in data.get("windows", []):
+                    vis_node = None
+                    if find_okbtn(w):
+                        break
+                return vis_node is not None and vis_node.get("visible") is expect
+            return check
+
+        proc.stdin.write(f"SET:{updated['id'][1:]}:visible:0\n")
+        proc.stdin.flush()
+        if read_until(wait_btn_visible(False), 10) is None:
+            fail(f"SET visible:0 后树里没有变成隐藏（visible={vis_node.get('visible') if vis_node else '∅'}）")
+        print("[e2e] SET visible:0 → 树里该控件 visible=False")
+
+        proc.stdin.write(f"SET:{updated['id'][1:]}:visible:1\n")
+        proc.stdin.flush()
+        if read_until(wait_btn_visible(True), 10) is None:
+            fail("SET visible:1 后没有恢复")
+        print("[e2e] SET visible:1 → 恢复可见")
+
+        # 窗口透明度：改主窗口，dump 里 windowOpacity 应回显 0.85
+        win_id = target["windows"][0].get("id")
+        if not win_id:
+            fail("树里没有主窗口 id，无法测 windowOpacity")
+        proc.stdin.write(f"SET:{win_id[1:]}:windowOpacity:0.85\n")
+        proc.stdin.flush()
+
+        def opacity_applied(line):
+            if not line.startswith("QSCOPE=tree"):
+                return False
+            try:
+                with open(tree_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                return False
+            for w in data.get("windows", []):
+                if w.get("id") == win_id:
+                    return abs((w.get("windowOpacity") or 0) - 0.85) < 0.01
+            return False
+
+        if read_until(opacity_applied, 10) is None:
+            fail("SET windowOpacity:0.85 后树里没有回显")
+        print("[e2e] SET windowOpacity:0.85 → 窗口节点回显 0.85")
+
         # 7) QUIT 应让进程自行退出
         proc.stdin.write("QUIT\n")
         proc.stdin.flush()

@@ -785,6 +785,10 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     if node["isWindow"]:
         node["windowKind"] = window_kind(w)
         node["windowTitle"] = _safe(lambda: w.windowTitle(), "") or ""
+        # 窗口透明度回显（面板 0-100% 显示；非窗口不给这个键）
+        op = _safe(lambda: w.windowOpacity())
+        if op is not None:
+            node["windowOpacity"] = round(op, 2)
         node["modal"] = bool(_safe(lambda: w.isModal(), False))
         node["hwnd"] = int(_safe(lambda: w.winId(), 0) or 0)
         # 归属窗口（带 parent 的对话框，QObject 父级通常是主窗口）
