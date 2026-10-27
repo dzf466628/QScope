@@ -599,12 +599,15 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
   【保存修改到源码】可正确生成差异并落盘。
 - 网页模式 WebSmoke：demo-web 全链路（枚举/实时改/定位/HTML 回写/CSS 文件唯一命中回写/多命中回退内联/写前校验）断言通过。
 - 两类冒烟需要外部输入，属可选回归：`smoke`（HostSmoke）需传入 PyQt 工程根，`web-smoke`（WebSmoke）需 WebView2 运行时。
-- **2026-10-27 实测基线**（数字是跑出来的，不是估的）：
-  Python 回归 **22/22**；注入 e2e **PASS**（含 `SHOT` 截图、`SETMANY` 批量、`PICKAT` 薄元素拾取断言）；
+- **2026-10-27 实测基线**（数字是跑出来的，不是估的；当日收尾全量验收的实测值）：
+  Python 回归 **23/23**（新增 `test_visibility_opacity.py`：可见性/透明度回写的插入、替换、
+  不叠加行、小数保真）；注入 e2e **PASS**（含 `SHOT` 截图、`SETMANY` 批量、`PICKAT` 薄元素
+  拾取、`SET visible`/`SET windowOpacity` 回显断言）；
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
   git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
-  `WebSmoke`（demo-web + WebView2）**173 项 PASS**（+13：外观/层叠四项实时改 7、
-  属性回写 1、背景图 2、**按网址打开的只读会话 3**）；
+  `WebSmoke`（demo-web + WebView2）**189 项 PASS**（累计 +29：外观/层叠四项实时改 7、
+  属性回写 1、背景图 2、按网址打开的只读会话 3、悬浮态 :hover 7、网页侧类别过滤 2、
+  **Shadow DOM / 同源 iframe 7**）；
   `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
   `smoke_windows`（多窗口 + 浮层快照）**PASS**；
   `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。
