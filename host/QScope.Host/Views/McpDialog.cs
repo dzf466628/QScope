@@ -130,14 +130,28 @@ public static class McpDialog
             Foreground = text,
             Cursor = Cursors.Hand,
         };
+        // 开关点了但没落盘 = 重启后又变回去。这种事必须当场看得见，
+        // 不能只写进文件日志（用户不会去翻）。
+        var saveHint = new TextBlock
+        {
+            Text = "",
+            Foreground = (Brush)Application.Current.FindResource("WarnBrush"),
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
         enableCheck.Click += (_, _) =>
         {
             // 即时保存：读当前盘上的配置再改，避免拿会话开始时的旧副本覆盖别人的改动
             var cfg = Services.AppSettings.Load();
             cfg.McpEnabled = enableCheck.IsChecked == true;
-            cfg.Save();
+            bool ok = cfg.Save();
+            saveHint.Text = "⚠ 开关没能写进 settings.json（重启后会回到旧值），详见日志文件";
+            saveHint.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         };
         body.Children.Add(enableCheck);
+        body.Children.Add(saveHint);
         body.Children.Add(new TextBlock
         {
             Text = "总开关存在本机 settings.json。关掉后主壳不再导出树快照，MCP 客户端就读不到新数据。",

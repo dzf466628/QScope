@@ -35,4 +35,27 @@ public static class AppLog
         }
         catch { /* 记日志失败不能再抛 */ }
     }
+
+    private static readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 记一条"用户可感知、但被兜住"的失败，**同一类只记一次**。
+    ///
+    /// 约定（README「诊断日志约定」）：`catch` 掉的异常分两种——
+    /// · 降级不影响结果（缩略图抓不到、遥测发不出去）→ 静默，注释写清原因即可；
+    /// · 会改变用户看到的结果（设置没存上、工程没进库、回写失败）→ **必须留痕**。
+    /// 后者一律走这里。否则用户只会说"我明明改了，怎么又变回去了"，
+    /// 而我们手上一点线索都没有——这是最费时间的故障类型。
+    ///
+    /// 只记一次是因为这类失败通常成串出现（磁盘只读、目录被占），
+    /// 每次重试都写一行会把日志刷成一片雪花，反而盖住真正的原因。
+    /// </summary>
+    public static void WarnOnce(string tag, string message)
+    {
+        lock (_warned)
+        {
+            if (!_warned.Add(tag)) return;
+        }
+        Write("[warn] " + message);
+    }
 }

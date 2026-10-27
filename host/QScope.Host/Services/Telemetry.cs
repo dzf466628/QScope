@@ -84,7 +84,7 @@ internal static class Telemetry
             // exit 是最后一次机会：同步发（最多等 5 秒超时），失败即失
             Report("exit", new { up, feat }, wait: true);
         }
-        catch { }
+        catch { /* 遥测是附加能力：发不出去就丢掉，绝不打扰用户 */ }
     }
 
     // ==================== 上报 ====================
@@ -93,7 +93,7 @@ internal static class Telemetry
     {
         var payload = BuildPayload(eventType, extra);
         var task = SendAsync(Endpoint, payload);
-        if (wait) { try { task.Wait(SendTimeoutMs); } catch { } }
+        if (wait) { try { task.Wait(SendTimeoutMs); } catch { /* 退出前最多等一次，超时就放弃 */ } }
         else task.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);   // 显式吞掉未观察异常
     }
 
@@ -208,7 +208,7 @@ internal static class Telemetry
                     if (addr.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
                         return MaskIp(addr.Address.ToString());
         }
-        catch { }
+        catch { /* 取不到网卡地址就当作没有：这一项只用于城市级粗判，缺了不影响统计 */ }
         return null;
     }
 

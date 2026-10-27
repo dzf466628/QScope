@@ -291,7 +291,11 @@ public static class ProjectStore
             File.WriteAllText(tmp, JsonSerializer.Serialize(record, JsonOpts));
             File.Move(tmp, p, overwrite: true);
         }
-        catch { /* 保存失败不影响本次使用 */ }
+        catch (Exception ex)
+        {
+            // 这次不崩，但工程记录没进库 = 用户下次在首页找不到它。必须留痕。
+            AppLog.WarnOnce("project-save", "工程记录没写进工程库（下次可能找不到这个工程）：" + ex.Message);
+        }
     }
 
     public static void Delete(string projectPath)

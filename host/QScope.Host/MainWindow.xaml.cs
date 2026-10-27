@@ -898,10 +898,12 @@ public partial class MainWindow : Window
         {
             var cfg = Services.AppSettings.Load();
             cfg.GitAutoCommit = on;
-            cfg.Save();
+            bool saved = cfg.Save();
             AppendLog(on
                 ? "已开启：保存回写成功后自动提交**本次改动的文件**（不碰暂存区其它内容）"
                 : "已关闭：保存回写后不再自动提交 git");
+            // 开关点了但没落盘 = 下次启动又变回去，必须当场说，不能只写进日志文件
+            if (!saved) AppendLog("注意：这个开关没能写进 settings.json，重启后会回到旧值");
         }
         catch (Exception ex)
         {
@@ -1359,7 +1361,7 @@ public partial class MainWindow : Window
 
         _browserRatio = Math.Clamp(browser / total, 0.15, 0.8);
         _settings.BrowserColRatio = _browserRatio;
-        try { _settings.Save(); } catch { /* 记不住不影响本次使用 */ }
+        _settings.Save();   // 记不住列宽只是下次开窗回到默认，不值得打扰用户；失败已由 Save 内部留痕
         ApplyBrowserRatio();
     }
 
@@ -3743,7 +3745,7 @@ public partial class MainWindow : Window
             };
             panel.Children.Add(swatch);
         }
-        catch { }
+        catch { /* 颜色解析失败：不画色块，只留输入框（功能不丢，只是少了取色入口） */ }
         panel.Children.Add(tb);
         AddRow(gb, label, panel);
     }

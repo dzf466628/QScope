@@ -211,7 +211,7 @@ internal static class GitIntegration
         bool exited = p.WaitForExit(timeoutMs);
         if (!exited)
         {
-            try { p.Kill(true); } catch { }
+            try { p.Kill(true); } catch { /* 进程已经自己退了：杀不到不算错误 */ }
             return (-1, "git 执行超时");
         }
         // git 的错误几乎全部写 stderr。这里必须拼进来再返回——

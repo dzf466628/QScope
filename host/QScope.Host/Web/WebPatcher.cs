@@ -67,7 +67,10 @@ public static class WebPatcher
     private static void EnsureEncodings()
     {
         if (_encProviderRegistered) return;
-        try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch { }
+        // GBK/GB18030 这类代码页要靠它注册；注册失败的后果是这类文件被当 UTF-8 读成乱码，
+        // 进而把乱码写回去。实际在 Windows + .NET 上不会失败，但失败时没有兜底手段，
+        // 所以这里只留注释说明风险，不做假动作。
+        try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch { /* 见上 */ }
         _encProviderRegistered = true;
     }
 
@@ -715,7 +718,7 @@ public static class WebPatcher
         }
         finally
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 临时文件残留不影响结果，下次同路径会覆盖 */ }
         }
     }
 

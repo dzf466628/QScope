@@ -159,7 +159,7 @@ public static class ChangeHistory
                                 .ToList();
             foreach (var d in dirs.Skip(ProjectStore.HistoryKeep))
             {
-                try { Directory.Delete(d, true); } catch { }
+                try { Directory.Delete(d, true); } catch { /* 旧备份删不掉只是占点磁盘，不影响回退 */ }
             }
         }
         catch { /* 清理失败不影响使用 */ }

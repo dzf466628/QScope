@@ -77,7 +77,14 @@ public class AppSettings
         return new AppSettings();
     }
 
-    public void Save()
+    /// <summary>
+    /// 保存设置，返回是否真的落盘。
+    ///
+    /// 失败不能让主流程崩（设置是附加能力），但也**不能一声不响**：
+    /// 用户改了开关、下次启动又变回去，是最难自查的那类问题。
+    /// 内部记一次 WarnOnce，调用方若是用户动作（点开关），应把 false 也说给用户听。
+    /// </summary>
+    public bool Save()
     {
         try
         {
@@ -89,7 +96,12 @@ public class AppSettings
             }));
             // 同一目录内替换，进程中断时旧 settings.json 仍完整可读。
             File.Move(temp, path, overwrite: true);
+            return true;
         }
-        catch { /* 写失败不影响使用 */ }
+        catch (Exception ex)
+        {
+            AppLog.WarnOnce("settings-save", "设置没写进磁盘（本次改动重启后会丢）：" + ex.Message);
+            return false;
+        }
     }
 }
