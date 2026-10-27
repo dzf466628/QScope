@@ -605,9 +605,9 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
   拾取、`SET visible`/`SET windowOpacity` 回显断言）；
   `HostSmoke`（夹具工程 `tests\fixtures\pyqt_demo`）**122 项 PASS**（+6：全局解释器防误杀 1、
   git 只提交清单内文件 2、CSS 注释/字符串里的 `}` 3）；
-  `WebSmoke`（demo-web + WebView2）**189 项 PASS**（累计 +29：外观/层叠四项实时改 7、
+  `WebSmoke`（demo-web + WebView2）**194 项 PASS**（累计 +34：外观/层叠四项实时改 7、
   属性回写 1、背景图 2、按网址打开的只读会话 3、悬浮态 :hover 7、网页侧类别过滤 2、
-  **Shadow DOM / 同源 iframe 7**）；
+  **Shadow DOM / 同源 iframe 7**、跨文档 hover 拒绝 1、悬浮态重放前提 3、类别图标 1）；
   `UiSmoke`（离屏渲染 38 张截图）**77 项 PASS**；
   `smoke_windows`（多窗口 + 浮层快照）**PASS**；
   `dotnet build QScope.sln`（Debug / Release）**0 警告 0 错误**。

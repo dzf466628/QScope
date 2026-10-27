@@ -1476,6 +1476,37 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 收尾后的三项增量优化（2026-10-27 下午，均已推送）
+
+来源是收尾时列出的"还有优化空间"清单，按价值排序做了前三件：
+
+**#1 悬浮态改动的会话一致性**（`16d5a09`）
+:hover 的实时效果住在探针内存里，页面导航后就没了；宿主改动记录还在——
+"页面上看不见、保存时却写进源码"的不一致。修法是**重放**而非清空记录：
+`OnPageReady → PullTree → ReplayHoverChangesAsync`，把 `_changes` 里的 hover: 改动
+经 `_bridge` 直发（不重复记录、不压撤销栈；失败静默跳过，记录保留仍可保存）。
+覆盖边界如实标注：宿主重放链路在三套测试里都无法自动化（WebSmoke 裸探针层 /
+UiSmoke 假树面板 / HostSmoke 是 PyQt 工程），以代码审查 + 编译验证；
+WebSmoke +3 覆盖它的**前提**（探针就绪 / hover 落账 / 导航后记账确已清空）。
+教训：第一版断言用了 attrs.html 的 `input#nameBox`，页面却在 index.html——
+写跨页面断言前先确认元素在哪一页。
+
+**#3 树节点类别图标**（`a16e967`）
+`ElementProfile.CategoryGlyph`：11 类各一个常见字符（A 文本 / ↗ 外链 / ♪ 媒体 /
+▷ 按钮 / ▭ 输入框 / ≡ 列表表格 / □ 容器 / ◆ 根 / % 进度 / ▪ 数据项 / · 未知）。
+选字原则：微软雅黑必有、形状或含义直白——生僻符号在部分系统字体下是豆腐块。
+网页树从固定 ◆ 换成 `CategoryGlyph`（现算不落快照，与 CategoryLabel 同策略）；
+PyQt 树保持 KindGlyph（角色）+ CategoryLabel 不变。WebSmoke +1。
+
+**#6 run_all 并行 4 路**（`387d46b`）
+23 个 test_*.py 是相互独立的进程，瓶颈是每个进程冷启动 import PyQt6 的 1~2 秒
+（I/O 等待型）——线程池并发子进程正好吃掉它：**35s → 10.9s**。输出按固定顺序
+聚合，判定逻辑（退出码 + FAIL 词兜底）一字未动；计时敏感的 e2e / smoke_windows
+本就不在这个集合里。实测三次 23/23。
+
+**验证**：WebSmoke 194 / run_all 23/23 / HostSmoke / UiSmoke 77 / smoke_windows /
+e2e_injection 全过；Debug 0 警告 0 错误。
+
 ## 收尾代码复查（2026-10-27，推送前全面检查发现并修复）
 
 对当日全部 diff 做代码级复查（区别于回归测试：读代码找逻辑与边界问题），发现两个真问题：
