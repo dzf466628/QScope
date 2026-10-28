@@ -930,6 +930,10 @@ public partial class MainWindow : Window
 
     private void MenuAbout_Click(object sender, RoutedEventArgs e) => Views.AboutDialog.Show(this);
 
+    private void BtnDesignGallery_Click(object sender, RoutedEventArgs e) => ShowDesignGallery();
+
+    private void MenuDesignGallery_Click(object sender, RoutedEventArgs e) => ShowDesignGallery();
+
     /// <summary>手动检查更新：结果无论如何都给用户看得见的反馈。</summary>
     private async void MenuCheckUpdate_Click(object sender, RoutedEventArgs e)
     {

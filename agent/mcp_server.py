@@ -141,6 +141,38 @@ TOOLS = [
         "description": "触发 QScope 的保存流程，把累积改动回写源码。PyQt 模式需先在 QScope 里选中一个控件；网页模式直接生效。如弹出确认窗，需要用户在 QScope 里点确认。",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "list_design_systems",
+        "description": "列出随包的设计系统库（83 个知名产品的 DESIGN.md：Apple/Stripe/Linear/"
+                       "Vercel 等，10 个分类）。用于'把界面做成某种风格'前先挑风格。"
+                       "返回分类 + 每个品牌的 slug、一句话风格、主色。选定后用 "
+                       "get_design_system 取该品牌的完整设计规则。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": {"type": "string",
+                             "description": "只列该分类（如 'Developer Tools & IDEs'）；缺省列全部"},
+                "search": {"type": "string", "description": "按品牌名或风格词过滤"},
+            },
+        },
+    },
+    {
+        "name": "get_design_system",
+        "description": "取一个品牌的完整 DESIGN.md（设计令牌 + 组件样式 + 布局原则 + "
+                       "Do's & Don'ts + Agent 提示指南；文档较长，约 10-40KB）。"
+                       "拿到后按它的规则改界面："
+                       "先用 get_tree 找节点，再用 set_property 逐项改；"
+                       "遵守其中的 Do's & Don'ts，不要只抄颜色。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string",
+                         "description": "品牌 slug 或名称，如 linear / linear.app / Stripe"},
+            },
+            "required": ["name"],
+        },
+    },
+
 ]
 
 
@@ -342,6 +374,70 @@ def tool_screenshot(args: dict) -> dict | str:
     return result
 
 
+DESIGN_LIB = Path(__file__).resolve().parent / "design-md"
+
+
+def _design_index() -> dict:
+    path = DESIGN_LIB / "index.json"
+    if not path.exists():
+        raise RuntimeError("随包设计库缺失（design-md/index.json 不存在）——请重新安装 QScope")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def tool_list_design_systems(args: dict) -> str:
+    """按分类列出设计系统（紧凑文本，不炸上下文）。"""
+    index = _design_index()
+    cat = (args.get("category") or "").strip()
+    search = (args.get("search") or "").strip().lower()
+    lines: list[str] = []
+    current = ""
+    shown = 0
+    for item in index["items"]:
+        if cat and item["category"] != cat:
+            continue
+        if search and search not in item["name"].lower() \
+                and search not in item["tagline"].lower() \
+                and search not in item["slug"].lower():
+            continue
+        if item["category"] != current:
+            current = item["category"]
+            lines.append(f"\n## {current}")
+        colors = " ".join(item["colors"][:3]) or "—"
+        lines.append(f"- {item['slug']}（{item['name']}）— {item['tagline']}　[{colors}]")
+        shown += 1
+    src = index["source"]
+    head = (f"设计系统库：{shown} 个（共 {len(index['items'])} 个，" 
+            f"来源 {src['repo']} @ {src['commit'][:7]}，{src['license']}）")
+    tail = "\n\n用 get_design_system(name='<slug>') 取完整规则。"
+    return head + "\n" + "\n".join(lines) + tail
+
+
+def tool_get_design_system(args: dict) -> str:
+    """取一个品牌的 DESIGN.md 全文。"""
+    index = _design_index()
+    raw = (args.get("name") or "").strip()
+    if not raw:
+        raise ValueError("name 不能为空：传品牌 slug 或名称，如 linear")
+    key = raw.lower()
+    hit = next((x for x in index["items"]
+                if x["slug"].lower() == key or x["name"].lower() == key), None)
+    if hit is None:
+        hit = next((x for x in index["items"]
+                    if key in x["slug"].lower() or key in x["name"].lower()), None)
+    if hit is None:
+        names = "、".join(x["slug"] for x in index["items"][:12])
+        raise ValueError(f"没有找到「{raw}」。可用 slug 例如：{names}……"
+                         "（完整清单用 list_design_systems）")
+    md = DESIGN_LIB / hit["slug"] / "DESIGN.md"
+    if not md.exists():
+        raise RuntimeError(f"设计文档缺失：{hit['slug']}/DESIGN.md")
+    src = index["source"]
+    head = (f"# {hit['name']}（{hit['slug']}）\n"
+            f"> 分类：{hit['category']}　一句话风格：{hit['tagline']}\n"
+            f"> 来源：{src['repo']} @ {src['commit'][:7]}（{src['license']}）\n\n")
+    return head + md.read_text(encoding="utf-8", errors="replace")
+
+
 HANDLERS = {
     "get_tree": tool_get_tree,
     "get_node": tool_get_node,
@@ -355,6 +451,8 @@ HANDLERS = {
     "start_app": lambda a: _send_command("start_app", a),
     "stop_app": lambda a: _send_command("stop_app", a),
     "open_in_editor": lambda a: _send_command("open_in_editor", a),
+    "list_design_systems": tool_list_design_systems,
+    "get_design_system": tool_get_design_system,
 }
 
 

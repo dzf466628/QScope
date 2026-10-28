@@ -297,8 +297,8 @@ internal static class ScenesWeb
 
         var mcp = QScope.Host.Views.McpDialog.Build(Ctx.Win);
         Ctx.Element("dlg-11-MCP", (FrameworkElement)mcp.Content, 560);
-        Ctx.Check("MCP 窗口：12 个工具已实现，工具清单里含 screenshot 与 find_nodes",
-            Ctx.HasText((DependencyObject)mcp.Content, "12 个工具已实现")
+        Ctx.Check("MCP 窗口：14 个工具已实现，工具清单里含 screenshot 与设计系统",
+            Ctx.HasText((DependencyObject)mcp.Content, "14 个工具已实现")
             && Ctx.HasText((DependencyObject)mcp.Content, "screenshot")
             && Ctx.HasText((DependencyObject)mcp.Content, "find_nodes"));
         Ctx.Check("MCP 窗口：配置模板指向随包分发的 mcp_server.py",
@@ -319,6 +319,39 @@ internal static class ScenesWeb
         // 起真实 WebView2 + demo-web，程序化点"375"按钮，量 window.innerWidth。
         // 没有窗口消息循环，异步延续必须靠 DispatcherFrame 泵，否则死锁。
         RunRealViewport();
+
+        // ---------- 设计参考面板（随包 83 个设计系统） ----------
+        {
+            var show = typeof(MainWindow).GetMethod("ShowDesignGallery",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            show.Invoke(Ctx.Win, null);
+            var panel = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "_galleryPanel");
+            Ctx.Check("设计参考：面板已显示", panel.Visibility == Visibility.Visible);
+            var cardsHost = (System.Windows.Controls.StackPanel)Ctx.Field(Ctx.Win, "_galleryCards");
+            int cardCount = Ctx.All<System.Windows.Controls.Border>(cardsHost)
+                .Count(b => Math.Abs(b.Width - 196) < 1);
+            Ctx.Check("设计参考：卡片全部渲染（83 个）", cardCount == 83, "实际 " + cardCount);
+            Ctx.Check("设计参考：按分类分组（组标题存在）",
+                Ctx.All<System.Windows.Controls.TextBlock>(cardsHost)
+                    .Any(t => (t.Text ?? "") == "AI & LLM Platforms"));
+            Ctx.Element("design-gallery", panel, 1000, false, 620);
+
+            // 搜索过滤：搜 "stripe" 应该只剩 1 张卡
+            var search = Ctx.All<System.Windows.Controls.TextBox>(panel)
+                .FirstOrDefault(t => (t.ToolTip as string ?? "").Contains("风格词"));
+            if (search != null)
+            {
+                search.Text = "stripe";
+                int filtered = Ctx.All<System.Windows.Controls.Border>(cardsHost)
+                    .Count(b => Math.Abs(b.Width - 196) < 1);
+                Ctx.Check("设计参考：搜索过滤生效（stripe → 1 张）", filtered == 1, "实际 " + filtered);
+                search.Text = "";
+            }
+            else
+            {
+                Ctx.Check("设计参考：搜索框存在", false, "找不到搜索框");
+            }
+        }
 
         // ---------- 首页工程卡片的类型徽章（用户反馈"背景不同看不出来"） ----------
         // 用真实 DataTemplate 渲染两张卡片（PyQt / HTML），截图 + 断言徽章底色:

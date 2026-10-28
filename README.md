@@ -6,7 +6,7 @@
 
 **看得见、改得动、能回写源码**
 
-[![version](https://img.shields.io/badge/version-v1.3.4-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![version](https://img.shields.io/badge/version-v1.3.5-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
 [![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
 [![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)
@@ -256,6 +256,12 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
   大于列宽时自动等比缩放整幅预览（CDP 设备模拟，media query / 响应式断点真实响应）
 - **页面错误自动转发**：页面自己的 `console.error` / 未捕获异常 / 被拒绝的 Promise
   自动出现在日志面板（`[page] [console.error] …`），不用开 F12
+
+**设计参考**（首页「设计参考」按钮 / 视图菜单）：随包 83 个产品的设计系统
+（Apple / Stripe / Linear / Vercel / Figma 等，来自 VoltAgent/awesome-design-md，MIT，
+固定 commit）。挑风格 → 点卡片 → 复制提示词：带 MCP 的版本让 AI 自己调
+`get_design_system` 读规则再改；不带 MCP 的版本把主色/字体/关键约束内联进提示词，
+任意 AI 都能直接照着改。
 
 **自动更新**（帮助 → 检查更新；启动 3 秒后也会静默检查一次，设置可关）：
 发现新版本会在下载窗里显示进度与速度，一键静默安装并自动重启新版。

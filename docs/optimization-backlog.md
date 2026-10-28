@@ -1476,6 +1476,50 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 设计系统库接入 1.3.5（2026-10-28）
+
+**来源**：`VoltAgent/awesome-design-md`（MIT），固定 commit `3b60532`（2026-10-14），
+84 个品牌 × 每份约 560 行 DESIGN.md（9 章：主题氛围/色板/字体/组件/布局/层次/
+Do's & Don'ts/响应式/Agent 提示指南）。3.8MB Markdown，压缩后约 0.6MB。
+
+**收录与索引**（`agent/design-md/`，随包分发）：
+- 只收 DESIGN.md + LICENSE + 上游 README 快照（`SOURCE-README.md`）；
+  **1win（博彩站）连目录一起剔除**，不做"文件还在只是没列"；
+- `build/extract_design_index.py` 生成 `index.json`：分类来自 README 的 `###`（10 类），
+  tagline 用 README 人工描述，色板取 DESIGN.md 前 3 个 hex，字体取 fontFamily，
+  Do's 取前 3 条。硬规矩：解析 0 条就退出、不产出空索引；README/目录双向不匹配全部打印
+  （slack 上游漏列 → 人工归入生产力）。
+- 字体名带引号的坑：`fontFamily: 'CopernicusText'` 单引号要剥，否则卡片显示 `'CopernicusText'`。
+
+**MCP 两个工具**（`mcp_server.py`，工具数 12 → **14**）：
+- `list_design_systems(category?, search?)`：紧凑文本分组列出（slug/名称/tagline/色值），
+  不返回 JSON——控制上下文；
+- `get_design_system(name)`：返回完整 DESIGN.md（10-40KB）+ 来源头。
+- 读文件用 `Path(__file__).parent/design-md`——发布时 agent 目录整体拷贝，零额外打包逻辑。
+
+**UI（首页入口 + 整屏面板）**：
+- 首页"选择工程"旁加「设计参考」按钮；视图菜单加「设计参考…」兜底
+  （**不放工程内侧边条**：首页是全屏覆盖，侧边条在那里不可见；且挑风格属于"开工前的准备"）；
+- 面板：分类 chip（单选+全部）+ 搜索框（品牌/风格/分类）+ 分组标题 + 卡片栅格；
+  卡片用**向量色带**（三条主色）+ 名称 + tagline + 分类/字体，不截图；
+- 详情浮层：色板 hex / 字体 / 三条 Do's + 两个复制按钮——
+  「带 MCP」提示词让 AI 自己调 get_design_system；「不带 MCP」把 tokens 内联进去，
+  **没接 MCP 的 AI 也能开箱用**。
+
+**打包 bug（自查发现）**：`build_installer.ps1` 的 `Copy-Item -Recurse` 在目标已存在时
+会把源**嵌套**复制成 `agent\agent`，导致 design-md/mcp_server.py 根本没进发布目录——
+第一次打包出来的安装包里没有设计库。修：先 Remove-Item 再 Copy；并验证发布目录里
+`agent/design-md/index.json` 存在、83 个品牌目录、无 1win。
+
+**测试**：新增 `tests/test_design_library.py`（19 条：索引↔文件双向一致、剔除生效、
+token 覆盖率、两个 handler 行为）；UiSmoke +4（面板显示/83 卡片/分组标题/搜索过滤）。
+run_all 23 → **24**，UiSmoke 81 → **87**。
+
+**版本 1.3.4 → 1.3.5**（self-contained 50.4MB），安装包已上传 NAS。
+
+**验收**：run_all 24/24、HostSmoke、WebSmoke 209、UiSmoke 87、ViewportSmoke、
+smoke_windows、e2e_injection 全过；Release `-warnaserror` 0 警告 0 错误。
+
 ## 首页类型徽章改实色底 1.3.4（2026-10-27，用户反馈"背景不同看不出来"）
 
 **问题**：卡片左上角的类型徽章原来是**同一个半透明深底**（#CC1B1B1F），只有 10px

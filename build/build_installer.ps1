@@ -44,9 +44,13 @@ Write-Host "[QScope] 发布 host → $Dist"
 # 代价是体积（安装包 ~80MB vs 依赖框架版 ~5MB）——按 dudu 规范"打包=完整的安装包"，选全。
 & $dotnet publish (Join-Path $Root "host\QScope.Host\QScope.Host.csproj") -c Release -r win-x64 --self-contained true -o $Dist --nologo -v minimal
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败。" }
-Copy-Item (Join-Path $Root "agent") (Join-Path $Dist "agent") -Recurse -Force
+# 先删后拷：Copy-Item -Recurse 在目标已存在时会把源**放进**目标（变成 agent\agent），
+# 上一次打包的残留会让新文件（如 design-md、mcp_server.py）根本进不去发布目录。
+$agentDest = Join-Path $Dist "agent"
+if (Test-Path $agentDest) { Remove-Item $agentDest -Recurse -Force }
+Copy-Item (Join-Path $Root "agent") $agentDest -Recurse -Force
 # 不带字节码缓存出货：别的 Python 版本留下的陈旧 .pyc 会遮住 sitecustomize.py
-Get-ChildItem (Join-Path $Dist "agent") -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
+Get-ChildItem $agentDest -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
 if (-not (Test-Path (Join-Path $Dist "agent\sitecustomize.py"))) {
     throw "agent\sitecustomize.py 没进发布目录——纯 publish 的包 PyQt 模式是死的，禁止出货。"
 }

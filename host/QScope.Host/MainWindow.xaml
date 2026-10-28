@@ -274,6 +274,8 @@
                               Click="MenuToggleInternal_Click"/>
                     <MenuItem x:Name="MenuItemHidden" Header="显示隐藏元素" IsCheckable="True"
                               Click="MenuToggleHidden_Click"/>
+                    <Separator Style="{StaticResource MenuSeparatorStyle}"/>
+                    <MenuItem Header="设计参考…" Click="MenuDesignGallery_Click"/>
                 </MenuItem>
 
                 <MenuItem Header="工具" SubmenuOpened="ToolsMenu_Opened">
@@ -326,6 +328,9 @@
 
                 <!-- 工程路径 -->
                 <Button x:Name="BtnBrowse" Grid.Column="2" Content="选择工程" Style="{StaticResource Btn}" Margin="20,0,4,0" Click="BtnBrowse_Click" Visibility="Collapsed"/>
+                <Button x:Name="BtnDesignGallery" Grid.Column="2" Content="设计参考" Style="{StaticResource Btn}"
+                        Margin="128,0,4,0" Click="BtnDesignGallery_Click"
+                        ToolTip="83 个产品的设计系统：挑风格、复制提示词给 AI 改界面"/>
                 <TextBlock Grid.Column="3" x:Name="TxtWorkdir" Text="未选择工程" VerticalAlignment="Center" Margin="8,0" Visibility="Collapsed"
                            Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"/>
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed">
