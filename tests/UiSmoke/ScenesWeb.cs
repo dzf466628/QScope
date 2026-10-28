@@ -377,6 +377,37 @@ internal static class ScenesWeb
                         .Any(t => (t.Text ?? "").Contains("搜索品牌")),
                 searchBorder == null ? "找不到搜索框" : "宽度 " + searchBorder.Width);
 
+            // 悬浮层：Popup 在离屏环境不会真正弹出，但它的 Child 是可渲染的 Border——
+            // 直接取出来 Measure/Arrange 渲染，就能验证背景是否实色、引导线是否指向正确。
+            var indexObj = Ctx.Field(Ctx.Win, "_designIndex");
+            var itemsProp = indexObj.GetType().GetProperty("Items")!;
+            var itemsList = (System.Collections.IList)itemsProp.GetValue(indexObj)!;
+            var claude = itemsList[0];
+            var hoverMethod = typeof(MainWindow).GetMethod("ShowDesignHover",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            try
+            {
+                hoverMethod.Invoke(Ctx.Win, new object[] { firstCard, claude });
+                var popup = (System.Windows.Controls.Primitives.Popup)Ctx.Field(Ctx.Win, "_designPopup");
+                var hoverShell = (System.Windows.Controls.Border)popup.Child!;
+                Ctx.Check("设计参考：悬浮层背景实色（不透明）",
+                    hoverShell.Background is SolidColorBrush { Color.A: 255 },
+                    (hoverShell.Background as SolidColorBrush)?.Color.ToString() ?? "null");
+                int leaders = Ctx.All<System.Windows.Shapes.Path>(hoverShell).Count();
+                Ctx.Check("设计参考：悬浮层三条引导线", leaders == 3, "实际 " + leaders);
+                var labels = Ctx.All<System.Windows.Controls.TextBlock>(hoverShell)
+                    .Select(t => t.Text ?? "").ToList();
+                Ctx.Check("设计参考：引导线标注齐全（标题/正文/按钮）",
+                    labels.Any(t => t.StartsWith("标题")) &&
+                    labels.Any(t => t.StartsWith("正文")) &&
+                    labels.Any(t => t.StartsWith("按钮")));
+                Ctx.Element("design-hover", hoverShell, 700, true);
+            }
+            catch (Exception ex)
+            {
+                Ctx.Check("设计参考：悬浮层可渲染", false, ex.GetBaseException().Message);
+            }
+
             var libRoot = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "LibraryRoot");
             Ctx.Element("design-gallery", libRoot, 1200, false, 700);
 

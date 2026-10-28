@@ -1476,6 +1476,29 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 悬浮层修复 1.3.10（2026-10-28，用户截图：透明 + 指向错误）
+
+**两个根因**（都出在"两个容器并排"的布局上）：
+1. **透明**：Popup 的 `AllowsTransparency=true` 下，Border 没设 Background 就整块透明，
+   底下的卡片透上来。修：shell.Background = BgBrush + DropShadowEffect 分层。
+2. **引导线指错**：上一版把预览（320×190）和引导线放在**并排的两个容器**里，
+   `Leader(300, 44, ...)` 的起点被当成第二个容器的坐标 → 线画在了预览内部，文字压在卡片上。
+   修：预览与引导线放在**同一个 Canvas**（预览在 0,0），起点直接用预览内元素坐标——
+   标题右缘 110/43、正文第一行右缘 200/80、按钮右缘 116/145，折点后文字统一从 x=352 起。
+
+**同时修掉两个交互问题**（第 3 遍代码审查发现）：
+- 点卡片打开详情时先 `HideDesignHover()`，否则 Popup 浮在模态窗下面；
+- 鼠标移进浮层本身时停掉关闭计时（原来 180ms 后无条件关，想看细节会闪退）。
+
+**验证方式（这次的改进）**：Popup 在离屏环境不会真正弹出，但它的 `Child` 是普通 Border——
+UiSmoke 里直接取 `_designPopup.Child` 做 Measure/Arrange 再渲染，**能截图看到引导线与文字**。
+新增 3 条断言：背景必须是不透明纯色、引导线恰好 3 条、标注文字含"标题/正文/按钮"。
+→ UiSmoke **95 项**，另出 `design-hover.png` 截图。
+
+**版本 1.3.9 → 1.3.10**；安装包已上传 NAS。
+验收：run_all 24/24、UiSmoke 95、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke 全过；Release 0 警告 0 错误。
+
 ## 设计参考第三轮：令牌渲染 + 悬浮标注 1.3.9（2026-10-28）
 
 **数据扩展**（`build/extract_design_index.py`）：
@@ -1511,6 +1534,29 @@ mono 类 → Consolas、其余 → Segoe UI；**卡片始终标注真实字体�
 **版本 1.3.8 → 1.3.9**（self-contained 50.4MB），已上传 NAS。
 验收：run_all 24/24、UiSmoke 92、HostSmoke、ViewportSmoke、smoke_windows、
 e2e_injection、WebSmoke、test_design_library 全过；Release 0 警告 0 错误。
+
+## 悬浮层修复 1.3.10（2026-10-28，用户截图：透明 + 指向错误）
+
+**两个根因**（都出在"两个容器并排"的布局上）：
+1. **透明**：Popup 的 `AllowsTransparency=true` 下，Border 没设 Background 就整块透明，
+   底下的卡片透上来。修：shell.Background = BgBrush + DropShadowEffect 分层。
+2. **引导线指错**：上一版把预览（320×190）和引导线放在**并排的两个容器**里，
+   `Leader(300, 44, ...)` 的起点被当成第二个容器的坐标 → 线画在了预览内部，文字压在卡片上。
+   修：预览与引导线放在**同一个 Canvas**（预览在 0,0），起点直接用预览内元素坐标——
+   标题右缘 110/43、正文第一行右缘 200/80、按钮右缘 116/145，折点后文字统一从 x=352 起。
+
+**同时修掉两个交互问题**（第 3 遍代码审查发现）：
+- 点卡片打开详情时先 `HideDesignHover()`，否则 Popup 浮在模态窗下面；
+- 鼠标移进浮层本身时停掉关闭计时（原来 180ms 后无条件关，想看细节会闪退）。
+
+**验证方式（这次的改进）**：Popup 在离屏环境不会真正弹出，但它的 `Child` 是普通 Border——
+UiSmoke 里直接取 `_designPopup.Child` 做 Measure/Arrange 再渲染，**能截图看到引导线与文字**。
+新增 3 条断言：背景必须是不透明纯色、引导线恰好 3 条、标注文字含"标题/正文/按钮"。
+→ UiSmoke **95 项**，另出 `design-hover.png` 截图。
+
+**版本 1.3.9 → 1.3.10**；安装包已上传 NAS。
+验收：run_all 24/24、UiSmoke 95、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke 全过；Release 0 警告 0 错误。
 
 ## 设计参考第三轮：令牌渲染 + 悬浮标注 1.3.9（2026-10-28）
 
