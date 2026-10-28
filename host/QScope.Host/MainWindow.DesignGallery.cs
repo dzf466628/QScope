@@ -836,11 +836,15 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 弹出放大层：左边 1:1 预览，右边引导线 + 规范标注，整体从左侧"扩展"出现。
+    /// 弹出放大层：左边 1:1 预览，右边引导线 + 规范标注。
     ///
-    /// 坐标的关键：预览与引导线画在**同一个 Canvas** 上（预览在 0,0），
-    /// 这样引导线起点可以直接用预览里的元素坐标——上一版把两者放在并排的两个容器里，
-    /// 起点坐标被当成第二个容器的坐标，线就指到了预览内部（用户截图"指向完全不对"）。
+    /// 坐标的关键：预览与引导线画在**同一个 Canvas** 上（预览在 0,0），起点直接用
+    /// 预览内元素坐标——曾经把两者放在并排的两个容器里，起点被当成第二个容器的坐标，
+    /// 线就指到了预览内部、文字压住卡片。
+    ///
+    /// 动效（用户要求"从缩略图处放大，然后右侧延伸出标注"）：
+    /// 预览先 scale 0.9→1 弹入，随后 5 条标注按 70ms 间隔依次淡入——
+    /// 用"逐条淡入"而不是"宽度裁剪"，是因为线要跨到预览内部，裁剪方案会把起点裁掉。
     /// </summary>
     private void ShowDesignHover(FrameworkElement card, DesignSystemItem item)
     {
@@ -848,8 +852,9 @@ public partial class MainWindow
         var text = (Brush)FindResource("TextBrush");
         var accent = (Brush)FindResource("AccentLightBrush");
 
-        const double canvasW = 640;
-        const double textX = 352;          // 引导线折点之后，文字从这里开始
+        const double canvasW = 560;        // 预览 320 + 标注区 240（右侧别留空）
+        const double textX = 352;
+        const double labelW = canvasW - textX - 8;
 
         var stage = new Canvas { Width = canvasW, Height = 190 };
 
@@ -857,11 +862,15 @@ public partial class MainWindow
         var preview = BuildPreviewCore(item);
         Canvas.SetLeft(preview, 0);
         Canvas.SetTop(preview, 0);
+        preview.RenderTransformOrigin = new Point(0.5, 0.5);
+        preview.RenderTransform = new ScaleTransform(0.9, 0.9);
         stage.Children.Add(preview);
 
+        // 每条标注包成一组（线 + 端点 + 文字），便于逐条淡入
+        var groups = new List<UIElement>();
         void Leader(double anchorX, double anchorY, double labelY, string label, Brush brush)
         {
-            // 起点 → 水平探出 14px → 斜向 labelY → 水平到文字前
+            var group = new Canvas { Width = canvasW, Height = 190 };
             var geometry = new PathGeometry(new[]
             {
                 new PathFigure(new Point(anchorX, anchorY), new[]
@@ -871,49 +880,56 @@ public partial class MainWindow
                     new LineSegment(new Point(textX - 8, labelY), true),
                 }, false),
             });
-            stage.Children.Add(new System.Windows.Shapes.Path
+            group.Children.Add(new System.Windows.Shapes.Path
             {
                 Stroke = brush,
                 StrokeThickness = 1,
                 StrokeDashArray = new DoubleCollection { 3, 2 },
                 Data = geometry,
             });
-            var dot = new System.Windows.Shapes.Ellipse
-            {
-                Width = 4,
-                Height = 4,
-                Fill = brush,
-            };
+            var dot = new System.Windows.Shapes.Ellipse { Width = 4, Height = 4, Fill = brush };
             Canvas.SetLeft(dot, anchorX - 2);
             Canvas.SetTop(dot, anchorY - 2);
-            stage.Children.Add(dot);
-
+            group.Children.Add(dot);
             var tb = new TextBlock
             {
                 Text = label,
-                FontSize = 10,
+                FontSize = 9.5,
                 Foreground = brush,
-                Width = canvasW - textX - 8,
+                Width = labelW,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 13,
             };
             Canvas.SetLeft(tb, textX);
-            Canvas.SetTop(tb, labelY - 7);
-            stage.Children.Add(tb);
+            Canvas.SetTop(tb, labelY - 6);
+            group.Children.Add(tb);
+            group.Opacity = 0;
+            stage.Children.Add(group);
+            groups.Add(group);
         }
 
-        // 锚点与 BuildPreviewCore 里的元素位置一一对应：
-        // 标题 (24,32) 高~22 → 右侧 110 / 中线 43；正文第一行 (24,78) → 右侧 200 / 中线 80；
-        // 按钮 (24,132) 84×26 → 右侧 116 / 中线 145。
+        // 锚点对应 BuildPreviewCore 里的元素：容器左上圆角 (8,10)；标题 (24,32) 右缘 110、
+        // 中线 43；正文第一行 (24,78) 右缘 200；按钮 (24,132) 右缘 116、中线 145；色板取右下空白。
         string hFont = item.HeadingFont.Length > 0 ? item.HeadingFont : "（未标注）";
-        Leader(110, 43, 26,
-            $"标题\n{hFont} · {item.HeadingSize:0}px / {item.Typography?.Heading?.LineHeight} · w{item.HeadingWeight:0}",
+        double cardRadius = item.CardRadius;
+
+        Leader(110, 43, 24,
+            $"标题\n{hFont} · {item.HeadingSize:0}px / {item.Typography?.Heading?.LineHeight}"
+            + $" · w{item.HeadingWeight:0}",
             accent);
-        Leader(200, 80, 84,
+        Leader(312, 12, 60,
+            $"容器 · radius {cardRadius:0}px　背景 {item.Colors.ElementAtOrDefault(2)}",
+            dim);
+        Leader(200, 80, 96,
             $"正文 {item.BodySize:0}px / {item.Typography?.Body?.LineHeight}"
             + $" · {item.Colors.ElementAtOrDefault(1)}",
             dim);
-        Leader(116, 145, 142,
+        Leader(116, 145, 132,
             $"按钮 · radius {item.ButtonRadius:0}px · {item.Colors.ElementAtOrDefault(0)}",
+            dim);
+        Leader(312, 178, 168,
+            $"色板 主 {item.Colors.ElementAtOrDefault(0)} / 辅 {item.Colors.ElementAtOrDefault(1)}"
+            + $" / 底 {item.Colors.ElementAtOrDefault(2)}",
             dim);
 
         var headRow = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -931,20 +947,18 @@ public partial class MainWindow
             Foreground = dim,
         });
 
-        // 背景必须是实色：Popup 的 AllowsTransparency=true 时，Border 没背景就整块透明，
-        // 底下的卡片会透上来（用户截图"现在是透明的"）。
+        // 背景必须实色：AllowsTransparency=true 的 Popup 里，Border 没背景就整块透明
         var shell = new Border
         {
             Background = (Brush)FindResource("BgBrush"),
             CornerRadius = new CornerRadius(8),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10, 14, 12),
+            Padding = new Thickness(12, 10, 12, 12),
             Child = new StackPanel { Children = { headRow, stage } },
-            RenderTransformOrigin = new Point(0, 0.5),   // 从左侧"长出来"
+            RenderTransformOrigin = new Point(0, 0.5),
         };
-        shell.RenderTransform = new ScaleTransform(0.92, 0.92);
-        // 轻微阴影，和底下的卡片分层（Popup 透明背景时阴影也靠它）
+        shell.RenderTransform = new ScaleTransform(0.96, 0.96);
         shell.Effect = new System.Windows.Media.Effects.DropShadowEffect
         {
             BlurRadius = 18,
@@ -953,17 +967,6 @@ public partial class MainWindow
             Color = Colors.Black,
         };
 
-        var popup = new Popup
-        {
-            PlacementTarget = card,
-            Placement = PlacementMode.Right,
-            HorizontalOffset = 10,
-            VerticalOffset = -8,
-            AllowsTransparency = true,
-            StaysOpen = true,
-            PopupAnimation = PopupAnimation.None,     // 自己控制，不用系统的淡入
-            Child = shell,
-        };
         // 鼠标移进浮层本身时取消关闭计时——不然想仔细看细节它就闪没了
         shell.MouseEnter += (_, _) => _designLeaveTimer?.Stop();
         shell.MouseLeave += (_, _) =>
@@ -981,22 +984,53 @@ public partial class MainWindow
             }
         };
 
+        var popup = new Popup
+        {
+            PlacementTarget = card,
+            Placement = PlacementMode.Right,
+            HorizontalOffset = 10,
+            VerticalOffset = -8,
+            AllowsTransparency = true,
+            StaysOpen = true,
+            PopupAnimation = PopupAnimation.None,
+            Child = shell,
+        };
         if (_designPopup != null) _designPopup.IsOpen = false;
         _designPopup = popup;
         popup.IsOpen = true;
 
-        // 动效：0.92 → 1 放大 + 淡入，180ms（从左侧"扩展"出来的感觉）
-        var scale = (ScaleTransform)shell.RenderTransform;
+        // ---- 动效：整体淡入 → 预览放大 → 标注逐条从右侧延伸出来 ----
         var ease = new System.Windows.Media.Animation.CubicEase
         {
             EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut,
         };
-        var dur = TimeSpan.FromMilliseconds(180);
         shell.BeginAnimation(OpacityProperty,
-            new System.Windows.Media.Animation.DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
-            new System.Windows.Media.Animation.DoubleAnimation(0.92, 1, dur) { EasingFunction = ease });
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty,
-            new System.Windows.Media.Animation.DoubleAnimation(0.92, 1, dur) { EasingFunction = ease });
+            new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+        var shellScale = (ScaleTransform)shell.RenderTransform;
+        shellScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.96, 1,
+                TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        shellScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.96, 1,
+                TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+
+        var previewScale = (ScaleTransform)preview.RenderTransform;
+        previewScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.9, 1,
+                TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        previewScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.9, 1,
+                TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+
+        for (int i = 0; i < groups.Count; i++)
+        {
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(0, 1,
+                TimeSpan.FromMilliseconds(150))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(140 + i * 70),
+                EasingFunction = ease,
+            };
+            groups[i].BeginAnimation(OpacityProperty, anim);
+        }
     }
 }

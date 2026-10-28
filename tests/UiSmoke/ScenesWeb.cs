@@ -394,14 +394,21 @@ internal static class ScenesWeb
                     hoverShell.Background is SolidColorBrush { Color.A: 255 },
                     (hoverShell.Background as SolidColorBrush)?.Color.ToString() ?? "null");
                 int leaders = Ctx.All<System.Windows.Shapes.Path>(hoverShell).Count();
-                Ctx.Check("设计参考：悬浮层三条引导线", leaders == 3, "实际 " + leaders);
+                Ctx.Check("设计参考：悬浮层五条引导线（标题/容器/正文/按钮/色板）",
+                    leaders == 5, "实际 " + leaders);
                 var labels = Ctx.All<System.Windows.Controls.TextBlock>(hoverShell)
                     .Select(t => t.Text ?? "").ToList();
-                Ctx.Check("设计参考：引导线标注齐全（标题/正文/按钮）",
+                Ctx.Check("设计参考：引导线标注齐全（标题/容器/正文/按钮/色板）",
                     labels.Any(t => t.StartsWith("标题")) &&
+                    labels.Any(t => t.StartsWith("容器")) &&
                     labels.Any(t => t.StartsWith("正文")) &&
-                    labels.Any(t => t.StartsWith("按钮")));
-                Ctx.Element("design-hover", hoverShell, 700, true);
+                    labels.Any(t => t.StartsWith("按钮")) &&
+                    labels.Any(t => t.StartsWith("色板")));
+                // 动画在离屏环境不推进，标注停在 Opacity=0——截图前手动置 1（只影响测试渲染）
+                foreach (var canvasChild in Ctx.All<System.Windows.Controls.Canvas>(hoverShell))
+                    foreach (var g in canvasChild.Children)
+                        if (g is System.Windows.UIElement ue) ue.Opacity = 1;
+                Ctx.Element("design-hover", hoverShell, 640, true);
             }
             catch (Exception ex)
             {
