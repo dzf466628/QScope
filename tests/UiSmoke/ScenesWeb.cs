@@ -344,11 +344,23 @@ internal static class ScenesWeb
                 libContent.Visibility == Visibility.Collapsed);
             var cardsHost = (System.Windows.Controls.StackPanel)Ctx.Field(Ctx.Win, "_galleryCards");
             int cardCount = Ctx.All<System.Windows.Controls.Border>(cardsHost)
-                .Count(b => Math.Abs(b.Width - 188) < 1);
+                .Count(b => (b.Tag as string) == "design-card");
             Ctx.Check("设计参考：卡片全部渲染（83 个）", cardCount == 83, "实际 " + cardCount);
             Ctx.Check("设计参考：按分类分组（中文组标题存在）",
                 Ctx.All<System.Windows.Controls.TextBlock>(cardsHost)
                     .Any(t => (t.Text ?? "") == "AI 与模型"));
+            // 搜索框（离屏路径测不出 ActualWidth，只能验结构）
+            var searchBorder = Ctx.All<System.Windows.Controls.Border>(panel)
+                .FirstOrDefault(b => Math.Abs(b.Width - 208) < 1);
+            // 只断言结构（存在 + 宽度配置 + 占位文字）：这个面板是运行时构建的，
+            // UiSmoke 的离屏渲染（手动 Measure/Arrange）不会重排动态加入的子树，
+            // ActualWidth 恒为 0，量不出真实尺寸——像素级效果以真机为准。
+            Ctx.Check("设计参考：搜索框已构建（含占位提示）",
+                searchBorder != null && Math.Abs(searchBorder.Width - 208) < 1
+                    && Ctx.All<System.Windows.Controls.TextBlock>(searchBorder!)
+                        .Any(t => (t.Text ?? "").Contains("搜索品牌")),
+                searchBorder == null ? "找不到搜索框" : "宽度 " + searchBorder.Width);
+
             var libRoot = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "LibraryRoot");
             Ctx.Element("design-gallery", libRoot, 1200, false, 700);
 
@@ -359,7 +371,7 @@ internal static class ScenesWeb
             {
                 search.Text = "stripe";
                 int filtered = Ctx.All<System.Windows.Controls.Border>(cardsHost)
-                    .Count(b => Math.Abs(b.Width - 188) < 1);
+                    .Count(b => (b.Tag as string) == "design-card");
                 Ctx.Check("设计参考：搜索过滤生效（stripe → 1 张）", filtered == 1, "实际 " + filtered);
                 search.Text = "";
             }

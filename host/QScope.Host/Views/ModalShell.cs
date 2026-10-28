@@ -55,11 +55,14 @@ internal static class ModalShell
 
         // ---- 标题行 ----
         var head = new DockPanel { Margin = new Thickness(22, 16, 16, 10) };
+        // 不套 Btn 样式：Btn 有最小宽/Padding，会把 ✕ 压扁成一个看不出的符号
+        //（用户反馈"关闭按钮看不出来"，截图里只剩下一个 ">"）。
         var close = new Button
         {
             Content = "✕",
-            Width = 26,
-            Height = 22,
+            Width = 30,
+            Height = 26,
+            FontSize = 13,
             Foreground = dim,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
@@ -67,7 +70,6 @@ internal static class ModalShell
             Focusable = false,
             ToolTip = "关闭（Esc）",
         };
-        if (StyleOrNull("Btn") is { } btnStyle) close.Style = btnStyle;
         close.Click += (_, _) => win.Close();
         DockPanel.SetDock(close, Dock.Right);
         head.Children.Add(close);

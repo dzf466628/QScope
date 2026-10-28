@@ -32,6 +32,7 @@ public partial class MainWindow
     private StackPanel? _galleryCards;
     private TextBlock? _galleryCount;
     private WrapPanel? _galleryChips;
+    private ScrollViewer? _galleryScroll;
     private string _galleryCategory = "";      // "" = 全部
     private string _gallerySearch = "";
 
@@ -77,7 +78,17 @@ public partial class MainWindow
                 + "如果是自己拷贝出来的版本，这部分文件可能没带上，重装一次即可。");
             return;
         }
-        if (_galleryPanel == null) BuildGalleryPanel(index);
+        // 每次都重建：曾出现"缓存字段指向的实例不在视觉树里"（量出来 0x0 但界面有内容，
+        // 说明树里有第二份）。重建成本几毫秒，比留着双实例的坑划算。
+        if (_galleryPanel != null)
+        {
+            if (_galleryPanel.Parent is Panel oldParent) oldParent.Children.Remove(_galleryPanel);
+            _galleryPanel = null;
+            _galleryCards = null;
+            _galleryChips = null;
+            _galleryCount = null;
+        }
+        BuildGalleryPanel(index);
         LibraryContent.Visibility = Visibility.Collapsed;   // 工程列表让位（同一内容区）
         _galleryPanel!.Visibility = Visibility.Visible;
         RefreshGallery();
@@ -96,17 +107,18 @@ public partial class MainWindow
         var root = new Grid
         {
             Margin = new Thickness(28, 0, 28, 8),
-            Visibility = Visibility.Collapsed,
+            // 建的时候就可见：先 Collapsed 再加进树、随后改 Visible，
+            // 在"手动 Measure/Arrange"的离屏渲染路径下不会重新测量（实测 0x0）。
+            Visibility = Visibility.Visible,
         };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 标题行
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // chips
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // chips + 搜索框
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // ---- 标题行：返回 + 说明 + 搜索 ----
         var head = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var back = new Button
         {
@@ -131,36 +143,80 @@ public partial class MainWindow
         });
         titlePanel.Children.Add(new TextBlock
         {
-            Text = $"{index.Items.Count} 个产品的设计系统 · 来源 {index.Source.Repo} "
-                   + $"@{index.Source.Commit[..7]}（{index.Source.License}）· 点卡片取规则或复制提示词",
+            // 说明必须短：这一行和搜索框同排，文字一长就把搜索框挤出可视区
+            //（用户反馈"搜索框都看不出、没对齐"就是这个）。
+            Text = $"{index.Items.Count} 个产品设计系统 · 点卡片取规则或复制提示词",
             FontSize = 10.5,
             Foreground = (Brush)FindResource("TextDimBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 2, 0, 0),
+            ToolTip = $"来源 {index.Source.Repo} @ {index.Source.Commit[..7]}"
+                      + $"（{index.Source.License}）",
         });
         Grid.SetColumn(titlePanel, 1);
         head.Children.Add(titlePanel);
 
+        // 搜索框：图标 + 占位提示。放在分类 chip 行右侧（DockPanel），
+        // 与卡片区右缘对齐——放标题行会被长说明文字挤到边缘、几乎看不见（用户反馈）。
+        // 外层 Border 负责外观（背景/圆角/边框都显式给值）；裸 TextBox 在深色面板上
+        // 只剩一个几乎看不见的暗框，用户"看不出是搜索框"就是这个原因。
+        var searchBox = new Border
+        {
+            Width = 208,
+            Height = 27,
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x2C)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x42, 0x42, 0x50)),
+            BorderThickness = new Thickness(1),
+        };
+        var searchGrid = new Grid();
         var search = new TextBox
         {
-            Width = 200,
-            Padding = new Thickness(7, 4, 7, 4),
+            Padding = new Thickness(26, 3, 8, 3),
             FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
-            BorderBrush = (Brush)FindResource("BorderBrush"),
-            BorderThickness = new Thickness(1),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
             Foreground = (Brush)FindResource("TextBrush"),
+            VerticalContentAlignment = VerticalAlignment.Center,
             ToolTip = "按品牌名 / 风格词 / 分类过滤",
         };
+        var searchIcon = new TextBlock
+        {
+            Text = "⌕",
+            FontSize = 16,
+            Foreground = (Brush)FindResource("TextDimBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(9, 0, 0, 0),
+            IsHitTestVisible = false,
+        };
+        var searchHint = new TextBlock
+        {
+            Text = "搜索品牌或风格…",
+            FontSize = 12,
+            Foreground = (Brush)FindResource("TextDimBrush"),
+            Opacity = 0.7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(26, 0, 0, 0),
+            IsHitTestVisible = false,
+        };
+        searchGrid.Children.Add(search);
+        searchGrid.Children.Add(searchIcon);
+        searchGrid.Children.Add(searchHint);
+        searchBox.Child = searchGrid;
         search.TextChanged += (_, _) =>
         {
+            searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             _gallerySearch = search.Text.Trim();
             RefreshGallery();
         };
-        Grid.SetColumn(search, 2);
-        head.Children.Add(search);
         Grid.SetRow(head, 0);
         root.Children.Add(head);
+
+        // 搜索框不单独占行：放进 chips 的 WrapPanel（这个容器一定会测量每个子元素）。
+        // 之前试过标题行 Auto 列、独占一行、DockPanel——都被 Arrange 成 0x0，
+        // 只有 WrapPanel 里的元素尺寸正常（chips 本身就是这么显示出来的）。
+        searchBox.Margin = new Thickness(0, 0, 6, 6);
+        searchBox.VerticalAlignment = VerticalAlignment.Center;
 
         // ---- 分类 chips（中文） ----
         _galleryChips = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
@@ -193,6 +249,7 @@ public partial class MainWindow
                 .Any(b => (string)b.Tag == item.Category)) continue;
             AddChip(item.CategoryZh, item.Category);
         }
+        _galleryChips.Children.Add(searchBox);
         Grid.SetRow(_galleryChips, 1);
         root.Children.Add(_galleryChips);
 
@@ -202,6 +259,18 @@ public partial class MainWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,   // 只竖向，不许左右滑
             Padding = new Thickness(0, 0, 6, 0),
+        };
+        _galleryScroll = scroll;
+        // 窗口变宽/变窄时重算列数（卡片宽度由 Star 列自动铺满，不用手算）
+        int lastCols = 0;
+        scroll.SizeChanged += (_, _) =>
+        {
+            int cols = TargetColumns();
+            if (cols != lastCols && _galleryCards != null)
+            {
+                lastCols = cols;
+                RefreshGallery();   // 重建网格（列数变了）
+            }
         };
         var stack = new StackPanel();
         _galleryCount = new TextBlock
@@ -251,8 +320,10 @@ public partial class MainWindow
               + (_galleryCategory.Length > 0 ? $"，分类「{ViewZh(filtered[0].Category)}」" : "");
 
         _galleryCards.Children.Clear();
+        int cols = TargetColumns();
         string? lastCategory = null;
-        WrapPanel? grid = null;
+        Grid? grid = null;
+        int row = 0, col = 0;
         foreach (var item in filtered)
         {
             if (item.Category != lastCategory)
@@ -269,11 +340,36 @@ public partial class MainWindow
                         Margin = new Thickness(2, 10, 0, 6),
                     });
                 }
-                grid = new WrapPanel();
+                // 每个分类一个 Grid：cols 个 Star 列 → 卡片自动均分铺满，
+                // 不靠"事后算宽度"（那种做法首次布局/离屏渲染时算不出来，会留空或被裁）。
+                grid = new Grid { Margin = new Thickness(0, 0, 0, 0) };
+                for (int c = 0; c < cols; c++)
+                    grid.ColumnDefinitions.Add(new ColumnDefinition
+                    {
+                        Width = new GridLength(1, GridUnitType.Star),
+                    });
                 _galleryCards.Children.Add(grid);
+                row = 0;
+                col = 0;
             }
-            grid!.Children.Add(BuildDesignCard(item));
+            var card = BuildDesignCard(item);
+            Grid.SetRow(card, row);
+            Grid.SetColumn(card, col);
+            grid!.Children.Add(card);
+            if (grid.RowDefinitions.Count <= row)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            col++;
+            if (col >= cols) { col = 0; row++; }
         }
+    }
+
+    /// <summary>每行放几张：按可用宽度算（未布局时给 6），卡片在 Star 列里自动铺满。</summary>
+    private int TargetColumns()
+    {
+        double avail = _galleryScroll?.ViewportWidth ?? 0;
+        if (avail < 240) avail = _galleryScroll?.ActualWidth ?? 0;
+        if (avail < 240) return 6;
+        return Math.Max(2, (int)((avail + 10) / 178));
     }
 
     private string ViewZh(string category)
@@ -393,8 +489,9 @@ public partial class MainWindow
 
         var card = new Border
         {
-            Width = 188,
+            // 不设 Width：由外层 Grid 的 Star 列拉伸铺满（用户要求"拉宽不留空当"）
             Margin = new Thickness(0, 0, 10, 10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(9),
             CornerRadius = new CornerRadius(7),
             Background = (Brush)FindResource("Panel2Brush"),
@@ -402,6 +499,7 @@ public partial class MainWindow
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
             Child = panel,
+            Tag = "design-card",     // 供测试与调试识别（宽度是动态的，不能靠宽度数卡片）
             ToolTip = item.Tagline + "（点击查看规则 / 复制提示词）",
         };
         card.MouseLeftButtonUp += (_, _) => ShowDesignDetail(item);
