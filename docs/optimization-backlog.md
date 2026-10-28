@@ -1476,6 +1476,24 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 设计参考入口归位 1.3.7（2026-10-28，用户截图纠正）
+
+**问题**：1.3.6 把「设计参考」按钮加在 `BtnBrowse`（"选择工程"）后面——那是**工程内工具栏**，
+于是它出现在打开工程后的标题栏上（用户截图红箭头）。用户要的是工程库首页。
+
+**根因**：grep 到 `BtnBrowse` 就当成首页按钮，没确认它属于哪一层 XAML。
+工程库首页的按钮是 `BtnAddProject`（"+ 添加工程"，在 LibraryRoot 标题区右对齐）。
+
+**修**：删掉工程内工具栏那个；加进 LibraryRoot 标题区，与「+ 添加工程」并排。
+
+**防回归**：UiSmoke 新增断言"入口按钮在工程库页面内（不在工程工具栏）"——从按钮沿
+VisualTree 向上找祖先里有没有 LibraryRoot，找得到才算过。89 项全过；
+补 `library-home` 截图（工程库原始状态，能看到两个按钮的位置）。
+
+**版本 1.3.6 → 1.3.7**；安装包已上传 NAS。
+验收：run_all 24/24、UiSmoke 89、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke 全过；Release `-warnaserror` 0 警告。
+
 ## 设计参考面板返工 1.3.6（2026-10-28，用户四条真机反馈）
 
 1. **详情浮层"关闭"按钮看不到**：三个按钮文案太长（"复制提示词（不带 MCP）"等）在 620 宽
