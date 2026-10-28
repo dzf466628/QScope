@@ -32,7 +32,28 @@
     "Anchor every page on the cream canvas. Pure white reads as \"any other AI tool\"; the warm tint is the brand differentiato",
     "Use Copernicus serif for every display headline. Pair with StyreneB sans body. Negative letter-spacing on display sizes ",
     "Reserve `{colors.primary}` (coral) for primary CTAs and full-bleed `{component.callout-card-coral}` moments. Don't paint"
-   ]
+   ],
+   "url": "claude.ai",
+   "typography": {
+    "heading": {
+     "font": "Copernicus",
+     "size": "64px",
+     "weight": "400",
+     "lineHeight": "1.05",
+     "letterSpacing": "-1.5px"
+    },
+    "body": {
+     "font": "StyreneB",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "cohere",
@@ -49,7 +70,28 @@
     "Use white canvas as the default surface; introduce dark green or navy as full-width product bands.",
     "Keep primary CTAs pill-shaped and near-black on light surfaces.",
     "Use 22px radius on major media cards and placeholders."
-   ]
+   ],
+   "url": "cohere.com",
+   "typography": {
+    "heading": {
+     "font": "CohereText",
+     "size": "96px",
+     "weight": "400",
+     "lineHeight": "1",
+     "letterSpacing": "-1.92px"
+    },
+    "body": {
+     "font": "Unica77 Cohere Web",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "elevenlabs",
@@ -66,7 +108,28 @@
     "Reserve `{colors.primary}` (ink pill) for primary CTAs.",
     "Use Waldenburg Light at weight 300 for every display headline. Never bold.",
     "Use Inter at +0.15-0.18px tracking for body — the editorial dialect."
-   ]
+   ],
+   "url": "elevenlabs.io",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "300",
+     "lineHeight": "1.05",
+     "letterSpacing": "-1.92px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0.16px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "jobright",
@@ -83,7 +146,28 @@
     "Reserve `{colors.primary}` for the logo, links, the signature green pill, and highlights — the one electric accent that ",
     "Carry section rhythm on the pale-mint band (`{colors.canvas-mint}`), alternating with white and full-black bands.",
     "Use black pills (`{rounded.lg}`) for primary CTAs and the mint-green pill (`{rounded.pill}`) for the one signature accen"
-   ]
+   ],
+   "url": "jobright.ai",
+   "typography": {
+    "heading": {
+     "font": "Titillium Web",
+     "size": "80px",
+     "weight": "700",
+     "lineHeight": "1.05",
+     "letterSpacing": "-1px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "500",
+     "lineHeight": "1.6",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "minimax",
@@ -100,7 +184,28 @@
     "Use `{colors.primary}` (black) as the dominant CTA — it's the brand's most recognizable interactive element.",
     "Reserve product brand colors (`{colors.brand-coral}`, `{colors.brand-magenta}`, `{colors.brand-blue}`, `{colors.brand-pu",
     "Pair `{rounded.hero}` (32px) gradient cards with `{rounded.xl}` (16px) white cards in the same viewport — the radius con"
-   ]
+   ],
+   "url": "minimax.io",
+   "typography": {
+    "heading": {
+     "font": "DM Sans",
+     "size": "56px",
+     "weight": "600",
+     "lineHeight": "1.10",
+     "letterSpacing": "-1.5px"
+    },
+    "body": {
+     "font": "DM Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mistral.ai",
@@ -117,7 +222,28 @@
     "Reserve `{colors.primary}` (saturated orange) for primary CTAs and active states only",
     "Use the **sunset stripe band** at the foot of every page — it's the brand's most recognizable signature",
     "Pair PP Editorial Old (display) with Inter (UI) — never substitute either with a generic alternative"
-   ]
+   ],
+   "url": "mistral.ai",
+   "typography": {
+    "heading": {
+     "font": "PP Editorial Old",
+     "size": "64px",
+     "weight": "400",
+     "lineHeight": "1.10",
+     "letterSpacing": "-1px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "ollama",
@@ -134,7 +260,28 @@
     "Treat the page like a Markdown document: single reading column, plenty of `{spacing.section}` air between sections, no d",
     "Use `{component.button-primary}` (black pill) for every primary action. There is no green, no blue, no brand-tinted CTA.",
     "Default to `{rounded.full}` for any interactive element. Cards get `{rounded.lg}` (12px) and that is the only exception."
-   ]
+   ],
+   "url": "ollama.com",
+   "typography": {
+    "heading": {
+     "font": "SF Pro Rounded",
+     "size": "36px",
+     "weight": "500",
+     "lineHeight": "1.11",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "ui-sans-serif",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "opencode.ai",
@@ -151,7 +298,28 @@
     "Render every text role in Berkeley Mono. The single-font decision is the entire identity.",
     "Keep `{colors.canvas}` (`#fdfcfc`) as the only body background. Don't introduce gray section bands.",
     "Use ASCII bracket markers (`[+]`, `[-]`, `[x]`, `+`, `−`) as bullets, toggles, and section glyphs. They are the brand's "
-   ]
+   ],
+   "url": "opencode.ai",
+   "typography": {
+    "heading": {
+     "font": "Berkeley Mono",
+     "size": "38px",
+     "weight": "700",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Berkeley Mono",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "replicate",
@@ -168,7 +336,28 @@
     "Use `{colors.canvas}` (cream) as the default page background. White (`{colors.surface-card}`) appears only on individual",
     "Reserve `{colors.primary}` for the primary CTA, the home hero band, and inline links — three roles, nothing else.",
     "Set every interactive element to `{rounded.full}` — buttons, inputs, badges, avatars, pills."
-   ]
+   ],
+   "url": "replicate.com",
+   "typography": {
+    "heading": {
+     "font": "rb-freigeist-neue",
+     "size": "128px",
+     "weight": "700",
+     "lineHeight": "1.0",
+     "letterSpacing": "-3px"
+    },
+    "body": {
+     "font": "basier-square",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "runwayml",
@@ -185,7 +374,12 @@
     "Use full-bleed cinematic photography as the primary visual element",
     "Use abcNormal for all text — maintain the single-typeface commitment",
     "Keep display line-heights at 1.0 with negative letter-spacing for film-title density"
-   ]
+   ],
+   "url": "runwayml.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "together.ai",
@@ -202,7 +396,28 @@
     "Reserve `{colors.primary}` (`#000000`) for every primary CTA. One black pill per visible viewport — that consistency is ",
     "Set every section eyebrow and button label in `{typography.mono-caps-button}` / `{typography.mono-caps-eyebrow}` — upper",
     "Pair the brand gradient (`{colors.accent-orange}` → `{colors.accent-magenta}` → `{colors.accent-periwinkle}`) at hero sc"
-   ]
+   ],
+   "url": "together.ai",
+   "typography": {
+    "heading": {
+     "font": "The Future",
+     "size": "64px",
+     "weight": "500",
+     "lineHeight": "70.4px",
+     "letterSpacing": "-1.92px"
+    },
+    "body": {
+     "font": "The Future",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "20.8px",
+     "letterSpacing": "-0.16px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "voltagent",
@@ -219,7 +434,28 @@
     "Reserve `{colors.primary}` (`#00d992`) for every primary CTA, the lightning logo glyph, and live-status indicators. The ",
     "Use the dark `{colors.canvas}` (`#101010`) as the only page surface. There is no light-mode rhythm.",
     "Build cards with 1 px `{colors.hairline}` borders, not shadows. Hairlines on dark IS the brand's elevation system."
-   ]
+   ],
+   "url": "voltagent.dev",
+   "typography": {
+    "heading": {
+     "font": "Inter",
+     "size": "60px",
+     "weight": "400",
+     "lineHeight": "60px",
+     "letterSpacing": "-0.65px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "26px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "x.ai",
@@ -236,7 +472,28 @@
     "Reserve `{colors.canvas}` (`#0a0a0a`) as the only page surface. The brand is dark-canvas only.",
     "Set hero headlines in `{typography.display-xl}` Universal Sans weight 400 with `-2.4 px` tracking. The precision IS the ",
     "Use `{rounded.pill}` 9999 px on every interactive element. The pill is the brand."
-   ]
+   ],
+   "url": "x.ai",
+   "typography": {
+    "heading": {
+     "font": "universalSans",
+     "size": "96px",
+     "weight": "400",
+     "lineHeight": "96px",
+     "letterSpacing": "-2.4px"
+    },
+    "body": {
+     "font": "universalSans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "24px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "cursor",
@@ -253,7 +510,28 @@
     "Reserve `{colors.primary}` (Cursor Orange) for primary CTAs and brand wordmark.",
     "Keep display weight at 400. The editorial voice depends on this.",
     "Use the cream `{colors.canvas}` page floor — never pure white."
-   ]
+   ],
+   "url": "cursor.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "72px",
+     "weight": "400",
+     "lineHeight": "1.1",
+     "letterSpacing": "-2.16px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "expo",
@@ -270,7 +548,28 @@
     "Reserve `{colors.primary}` (black) for primary CTAs.",
     "Use `{colors.text-link}` (blue) for inline body links only — never on CTAs or buttons.",
     "Set every CTA at `{rounded.md}` (8px) — developer dialect."
-   ]
+   ],
+   "url": "expo.dev",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "600",
+     "lineHeight": "1.05",
+     "letterSpacing": "-1.92px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "lovable",
@@ -287,7 +586,12 @@
     "Use the warm cream background (`#f7f4ed`) as the page foundation — it's the brand's signature warmth",
     "Use Camera Plain Variable at display sizes with negative letter-spacing (-0.9px to -1.5px)",
     "Derive all grays from `#1c1c1c` at varying opacity levels for tonal unity"
-   ]
+   ],
+   "url": "lovable.dev",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "raycast",
@@ -304,7 +608,28 @@
     "Render the entire site in one continuous dark mode. There is no light variant in the system.",
     "Use `{colors.primary}` (white pill) for every primary CTA. There is no second primary color — white IS the brand action.",
     "Build elevation from the surface-color ladder (`{colors.canvas}` → `{colors.surface}` → `{colors.surface-elevated}` → `{"
-   ]
+   ],
+   "url": "raycast.com",
+   "typography": {
+    "heading": {
+     "font": "Inter",
+     "size": "64px",
+     "weight": "600",
+     "lineHeight": "1.1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.6",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "superhuman",
@@ -321,7 +646,28 @@
     "Pair every hero with the violet-sky atmospheric backdrop and a half-bleed portrait subject when possible.",
     "Render display tiers at sub-default weights (460 / 540) — the warmth is the typographic signature.",
     "Use rounded-rectangle CTAs at 8px radius everywhere except the hero (where pill-shaped is the rule)."
-   ]
+   ],
+   "url": "superhuman.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "540",
+     "lineHeight": "0.96",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "460",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "vercel",
@@ -338,7 +684,28 @@
     "Reserve `{colors.primary}` (`#171717`) for primary CTAs across the page. Black ink IS the conversion target.",
     "Use `{rounded.pill}` 100 px for every marketing-scale CTA and `{rounded.sm}` 6 px for nav-scale buttons. The two pill sc",
     "Set every headline in `{typography.display-*}` weight 600, sentence-case, often period-terminated. Aggressive negative t"
-   ]
+   ],
+   "url": "vercel.com",
+   "typography": {
+    "heading": {
+     "font": "Geist",
+     "size": "48px",
+     "weight": "600",
+     "lineHeight": "48px",
+     "letterSpacing": "-2.4px"
+    },
+    "body": {
+     "font": "Geist",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "24px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "warp",
@@ -355,7 +722,28 @@
     "Reserve `{colors.primary}` off-white for primary CTA pills and default text. There is no chromatic accent.",
     "Use tight `{rounded.sm}` 3 px or `{rounded.md}` 4 px button radii. The brand never uses generous pills for CTAs.",
     "Set hero headlines in Inter weight 400 with `-1.6 px` tracking. The brand reads as quietly confident."
-   ]
+   ],
+   "url": "warp.dev",
+   "typography": {
+    "heading": {
+     "font": "Inter",
+     "size": "64px",
+     "weight": "400",
+     "lineHeight": "70.4px",
+     "letterSpacing": "-1.6px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "24px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "clickhouse",
@@ -372,7 +760,28 @@
     "Anchor every page on the black canvas. The yellow + black pairing is the brand voltage.",
     "Reserve `{colors.primary}` (yellow) for primary CTAs, stat-callout numbers, and full-bleed yellow CTA bands. The yellow'",
     "Use Inter at weight 700 for every display headline, with -1 to -2.5px letter-spacing."
-   ]
+   ],
+   "url": "clickhouse.com",
+   "typography": {
+    "heading": {
+     "font": "Inter",
+     "size": "72px",
+     "weight": "700",
+     "lineHeight": "1.05",
+     "letterSpacing": "-2.5px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "composio",
@@ -389,7 +798,28 @@
     "Reserve `{colors.primary}` for primary CTAs, wordmark, and spotlight glows.",
     "Use `{rounded.md}` (8px) for every CTA — not full pills.",
     "Use brightness-step ladder for elevation; avoid drop shadows."
-   ]
+   ],
+   "url": "composio.dev",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "72px",
+     "weight": "500",
+     "lineHeight": "1.05",
+     "letterSpacing": "-2.16px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "hashicorp",
@@ -406,7 +836,28 @@
     "Reserve `{colors.canvas}` (black) and `{colors.surface-1}` (charcoal) as the system's two anchor surfaces. Every band of",
     "When introducing a section about a specific HashiCorp product, use that product's `{colors.product-*}` token consistentl",
     "Use `{rounded.md}` 8px on CTA buttons; HashiCorp's brand reads as engineered, not consumer."
-   ]
+   ],
+   "url": "hashicorp.com",
+   "typography": {
+    "heading": {
+     "font": "hashicorpSans",
+     "size": "80px",
+     "weight": "700",
+     "lineHeight": "1.17",
+     "letterSpacing": "-2.5px"
+    },
+    "body": {
+     "font": "hashicorpSans",
+     "size": "16px",
+     "weight": "500",
+     "lineHeight": "1.50",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mongodb",
@@ -423,7 +874,28 @@
     "Use `{colors.brand-green}` (bright MongoDB green) for primary CTAs everywhere",
     "Pair dark-teal hero bands with bright green CTA pills",
     "Apply `{rounded.full}` to every button, every status badge"
-   ]
+   ],
+   "url": "mongodb.com",
+   "typography": {
+    "heading": {
+     "font": "Euclid Circular A",
+     "size": "56px",
+     "weight": "500",
+     "lineHeight": "1.15",
+     "letterSpacing": "-1px"
+    },
+    "body": {
+     "font": "Euclid Circular A",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "oracle",
@@ -440,7 +912,28 @@
     "Build page structure from the neutral ladder. Moving a section one rung is the system's way of saying \"new region\".",
     "Keep `{colors.brand-mark}` on the wordmark and nowhere else. Its scarcity is what gives it weight.",
     "Run every action through `{colors.primary}` at `{rounded.xs}` with `10px 16px` padding, whatever the context."
-   ]
+   ],
+   "url": "oracle.com",
+   "typography": {
+    "heading": {
+     "font": "Georgia",
+     "size": "56px",
+     "weight": "400",
+     "lineHeight": "67.2px",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Oracle Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "22.4px",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "posthog",
@@ -457,7 +950,28 @@
     "Use `{colors.canvas}` (cream — `#eeefe9`) as the page body. Never substitute pure white as the canvas.",
     "Reserve `{colors.primary}` (yellow-orange) for the primary CTA pill only. The \"Get started — free\" treatment is the bran",
     "Render the brand wordmark with the hedgehog illustration alongside it, not as a stand-alone wordmark. The hedgehog IS th"
-   ]
+   ],
+   "url": "posthog.com",
+   "typography": {
+    "heading": {
+     "font": "IBM Plex Sans Variable",
+     "size": "36px",
+     "weight": "700",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "IBM Plex Sans Variable",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "sanity",
@@ -474,7 +988,12 @@
     "Use the achromatic gray scale as the foundation -- maintain pure neutral discipline with no warm/cool tinting",
     "Apply Electric Blue (`#0052ef`) consistently as the universal hover/active state across all interactive elements",
     "Use extreme negative letter-spacing (-2px to -4.48px) on display headings 48px and above"
-   ]
+   ],
+   "url": "sanity.io",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "sentry",
@@ -491,7 +1010,28 @@
     "Reserve `{colors.accent-lime}` for keyword-highlight chips inside display headlines and the footer squiggle divider — ne",
     "Pair every `button-primary` with `{typography.button-cap}` in uppercase with 0.2px tracking — the cadence is part of the",
     "Treat the dark canvas (`{colors.surface-canvas-dark}`) and light canvas (`{colors.surface-canvas-light}`) as two complet"
-   ]
+   ],
+   "url": "sentry.io",
+   "typography": {
+    "heading": {
+     "font": "Sentri Display",
+     "size": "88px",
+     "weight": "700",
+     "lineHeight": "1.2",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Rubik",
+     "size": "16px",
+     "weight": "500",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "supabase",
@@ -508,7 +1048,28 @@
     "Reserve `{colors.primary}` emerald for filled CTAs and the wordmark accent — it should appear sparingly.",
     "Render display tiers at weight 500 with negative letter-spacing — the engineered tightness is part of the brand.",
     "Use `{rounded.sm}` 6px for buttons — square-ish radii, never pill-shaped."
-   ]
+   ],
+   "url": "supabase.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "500",
+     "lineHeight": "1.1",
+     "letterSpacing": "-1.92px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "cal",
@@ -525,7 +1086,28 @@
     "Reserve `{colors.primary}` (#111111) for primary CTAs and h1/h2 type. Cal.com's button is near-black, not blue.",
     "Use Cal Sans for every display headline. Pair with Inter body. Never blur the boundary.",
     "Apply negative letter-spacing on display sizes (-0.5 to -2px). Cal Sans without it reads as off-brand."
-   ]
+   ],
+   "url": "cal.com",
+   "typography": {
+    "heading": {
+     "font": "Cal Sans",
+     "size": "64px",
+     "weight": "600",
+     "lineHeight": "1.05",
+     "letterSpacing": "-2px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "intercom",
@@ -542,7 +1124,28 @@
     "Reserve `{colors.canvas}` cream as the system's anchor surface — never replace with pure white.",
     "Lift cards from cream onto white (`{colors.surface-1}`) for hierarchy.",
     "Use **`button-fin`** Fin Orange ONLY on Fin AI product CTAs and Fin badges."
-   ]
+   ],
+   "url": "intercom.com",
+   "typography": {
+    "heading": {
+     "font": "Saans",
+     "size": "72px",
+     "weight": "500",
+     "lineHeight": "1.05",
+     "letterSpacing": "-2.0px"
+    },
+    "body": {
+     "font": "Saans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "linear.app",
@@ -559,7 +1162,28 @@
     "Reserve `{colors.canvas}` (#010102) as the system's anchor surface — the faint blue tint is intentional.",
     "Use `{colors.primary}` lavender ONLY for: brand mark, primary CTA, focus ring, link emphasis.",
     "Use the four-step surface ladder for hierarchy. Avoid skipping levels."
-   ]
+   ],
+   "url": "linear.app",
+   "typography": {
+    "heading": {
+     "font": "Linear Display",
+     "size": "80px",
+     "weight": "600",
+     "lineHeight": "1.05",
+     "letterSpacing": "-3.0px"
+    },
+    "body": {
+     "font": "Linear Text",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": "-0.05px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mintlify",
@@ -576,7 +1200,28 @@
     "Reserve `{colors.brand-green}` (Mintlify mint) for accent CTAs and active state indicators only — even one accent button",
     "Use `{colors.primary}` (black) as the dominant CTA on light backgrounds; switch to `button-on-dark` (white pill) on dark",
     "Apply `{rounded.full}` to every button and pill; never soften pill corners"
-   ]
+   ],
+   "url": "mintlify.com",
+   "typography": {
+    "heading": {
+     "font": "Inter",
+     "size": "56px",
+     "weight": "600",
+     "lineHeight": "1.10",
+     "letterSpacing": "-1.5px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "notion",
@@ -593,7 +1238,28 @@
     "Use `{colors.primary}` (purple) as the dominant CTA across all surfaces — it's the brand's recognizable signal",
     "Pair deep navy hero bands ({colors.brand-navy}) with the purple button + decorative sticky-note dots",
     "Use pastel feature card tints (peach, rose, mint, lavender, sky, yellow) generously"
-   ]
+   ],
+   "url": "notion.so",
+   "typography": {
+    "heading": {
+     "font": "Notion Sans",
+     "size": "56px",
+     "weight": "600",
+     "lineHeight": "1.10",
+     "letterSpacing": "-1px"
+    },
+    "body": {
+     "font": "Notion Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "resend",
@@ -610,7 +1276,28 @@
     "Use `{colors.canvas}` (true black) as the default page background. Every public page lives here.",
     "Reserve `{component.button-primary}` (white pill) as the only solid bright surface. One per viewport at most.",
     "Set hero headlines in **Domaine Display** at 76–96px with `lineHeight: 1.0` and `ss01 / ss04 / ss11` features engaged."
-   ]
+   ],
+   "url": "resend.com",
+   "typography": {
+    "heading": {
+     "font": "Domaine Display",
+     "size": "96px",
+     "weight": "400",
+     "lineHeight": "1.0",
+     "letterSpacing": "-0.96px"
+    },
+    "body": {
+     "font": "ABC Favorit",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "-0.8px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "sap",
@@ -627,7 +1314,28 @@
     "Keep `{colors.primary}` for things that act — buttons, inline links, the active tab — and let everything else stay neutr",
     "Separate sections with a full-width band rather than a border or a shadow. The bands are this layout's punctuation.",
     "Run every band square. `{rounded.none}` at full width is what makes a zone read as a zone."
-   ]
+   ],
+   "url": "sap.com",
+   "typography": {
+    "heading": {
+     "font": "72 Brand Variable",
+     "size": "57px",
+     "weight": "700",
+     "lineHeight": "62.7px",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "72 Brand Variable",
+     "size": "18px",
+     "weight": "400",
+     "lineHeight": "27px",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "zapier",
@@ -644,7 +1352,28 @@
     "Reserve `{colors.primary}` Zapier orange for every primary CTA. The saturated orange IS the conversion signature.",
     "Keep canvas WARM — `{colors.canvas}` `#fffefb` cream, not pure white. The temperature is the brand voice.",
     "Set hero headlines in `{typography.display-xl}` Degular Display weight 500. Sentence-case, no uppercase."
-   ]
+   ],
+   "url": "zapier.com",
+   "typography": {
+    "heading": {
+     "font": "Degular Display",
+     "size": "56px",
+     "weight": "500",
+     "lineHeight": "56px",
+     "letterSpacing": ""
+    },
+    "body": {
+     "font": "Inter",
+     "size": "18px",
+     "weight": "400",
+     "lineHeight": "27px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "airtable",
@@ -661,7 +1390,28 @@
     "Keep `{component.button-primary}` near-black. The brand's primary CTA is `{colors.primary}`, not the link blue. Mixing t",
     "Reserve `{component.button-primary}` for one primary action per viewport. The system is designed for scarcity at the bra",
     "Use `{component.button-secondary}` (white with hairline outline) as the natural pair with `{component.button-primary}`. "
-   ]
+   ],
+   "url": "airtable.com",
+   "typography": {
+    "heading": {
+     "font": "Haas Groot Disp",
+     "size": "48px",
+     "weight": "500",
+     "lineHeight": "1.1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Haas",
+     "size": "14px",
+     "weight": "400",
+     "lineHeight": "1.25",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "clay",
@@ -678,7 +1428,28 @@
     "Anchor every page on the cream canvas (`{colors.canvas}` — #fffaf0). The warm tint differentiates Clay from cool-gray da",
     "Use 3D claymation illustrations as hero artifacts. Hand-crafted 3D characters and mountains ARE the brand.",
     "Cycle saturated feature cards across the page — pink → teal → lavender → peach → ochre → cream. Repeating the same color"
-   ]
+   ],
+   "url": "clay.com",
+   "typography": {
+    "heading": {
+     "font": "Plain Black",
+     "size": "72px",
+     "weight": "500",
+     "lineHeight": "1",
+     "letterSpacing": "-2.5px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "figma",
@@ -695,7 +1466,28 @@
     "Reserve `{colors.primary}` for genuine primary CTAs and selected states (e.g., `pricing-tab-selected`). Don't use it as ",
     "When introducing a story section, choose **one** color block from the `{colors.block-*}` family and let it span full con",
     "Keep type in `figmaSans` at variable weights — pick from 320, 330, 340, 480, 540, 700 to express hierarchy. Avoid interm"
-   ]
+   ],
+   "url": "figma.com",
+   "typography": {
+    "heading": {
+     "font": "figmaSans",
+     "size": "86px",
+     "weight": "340",
+     "lineHeight": "1.00",
+     "letterSpacing": "-1.72px"
+    },
+    "body": {
+     "font": "figmaSans",
+     "size": "18px",
+     "weight": "320",
+     "lineHeight": "1.45",
+     "letterSpacing": "-0.26px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "framer",
@@ -712,7 +1504,28 @@
     "Reserve `{colors.primary}` (white) and `{colors.canvas}` (near-black) as the system's two anchor surfaces. Every band of",
     "Push display-size letter-spacing aggressively negative — `{typography.display-xxl}` at -5.5px is the brand signature, no",
     "Use `{colors.accent-blue}` only for hyperlinks, focus rings, and selected indicators. Never as a background or button fi"
-   ]
+   ],
+   "url": "framer.com",
+   "typography": {
+    "heading": {
+     "font": "GT Walsheim Framer Medium",
+     "size": "110px",
+     "weight": "500",
+     "lineHeight": "0.85",
+     "letterSpacing": "-5.5px"
+    },
+    "body": {
+     "font": "Inter Variable",
+     "size": "15px",
+     "weight": "400",
+     "lineHeight": "1.30",
+     "letterSpacing": "-0.15px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "miro",
@@ -729,7 +1542,28 @@
     "Reserve `{colors.brand-yellow}` for the wordmark, top promo banner, and \"yellow tag\" chips",
     "Use `{colors.primary}` (black) as the dominant CTA on all surfaces",
     "Pair pastel feature cards (yellow, rose, coral, teal) with white feature cards in the same viewport"
-   ]
+   ],
+   "url": "miro.com",
+   "typography": {
+    "heading": {
+     "font": "Roobert PRO",
+     "size": "60px",
+     "weight": "500",
+     "lineHeight": "1.10",
+     "letterSpacing": "-1.5px"
+    },
+    "body": {
+     "font": "Roobert PRO",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "webflow",
@@ -746,7 +1580,28 @@
     "Reserve `{colors.primary}` (`#080808`) for every primary CTA, every heading, and every wordmark. Near-black is the conve",
     "Use the five chromatic accents (purple / pink / blue / orange / green) as full-fill category cards, NOT as button backgr",
     "Set hero headlines in `{typography.display-xxl}` weight 600 with `-0.8 px` tracking."
-   ]
+   ],
+   "url": "webflow.com",
+   "typography": {
+    "heading": {
+     "font": "WF Visual Sans Variable",
+     "size": "80px",
+     "weight": "600",
+     "lineHeight": "83.2px",
+     "letterSpacing": "-0.8px"
+    },
+    "body": {
+     "font": "WF Visual Sans Variable",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "25.6px",
+     "letterSpacing": "-0.16px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "binance",
@@ -763,7 +1618,28 @@
     "Reserve `{colors.primary}` (Binance Yellow) for primary actions, brand-claim headlines, and the wordmark. Never use it f",
     "Keep `{component.button-primary}` (yellow with black text) as the universal primary CTA across both dark and light modes",
     "Use `{component.button-trading-up}` (green) and `{component.button-trading-down}` (red) only for explicit Buy/Sell or Lo"
-   ]
+   ],
+   "url": "binance.com",
+   "typography": {
+    "heading": {
+     "font": "BinanceNova",
+     "size": "48px",
+     "weight": "700",
+     "lineHeight": "1.1",
+     "letterSpacing": "-0.5px"
+    },
+    "body": {
+     "font": "BinanceNova",
+     "size": "14px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "coinbase",
@@ -780,7 +1656,28 @@
     "Reserve `{colors.primary}` (Coinbase Blue) for primary CTAs, wordmark, brand-glyph illustrations, inline accent links.",
     "Set every CTA as `{rounded.pill}` (100px); every asset glyph as `{rounded.full}`.",
     "Keep CoinbaseDisplay headlines at weight 400."
-   ]
+   ],
+   "url": "coinbase.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "80px",
+     "weight": "400",
+     "lineHeight": "1.0",
+     "letterSpacing": "-2px"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "kraken",
@@ -797,7 +1694,12 @@
     "Use Kraken Purple (#7132f5) for CTAs and links",
     "Apply 12px radius on all buttons",
     "Use Kraken-Brand for headings, Kraken-Product for body"
-   ]
+   ],
+   "url": "kraken.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mastercard",
@@ -814,7 +1716,12 @@
     "Use Canvas Cream (`#F3F0EE`) as the default body background — never pure white",
     "Mask service/feature imagery as perfect circles, not rectangles or rounded rectangles",
     "Attach a white satellite CTA to the bottom-right of each circular portrait"
-   ]
+   ],
+   "url": "mastercard.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mercury",
@@ -831,7 +1738,28 @@
     "Use `{colors.primary}` for the single most important action on a view, usually \"Open account\".",
     "Make secondary actions translucent pills (`{rounded.pill}`): lavender-grey or periwinkle on dark, indigo or grey-violet ",
     "Frame light pages with the `{colors.night}` nav and footer."
-   ]
+   ],
+   "url": "mercury.com",
+   "typography": {
+    "heading": {
+     "font": "arcadiaDisplay",
+     "size": "52px",
+     "weight": "480",
+     "lineHeight": "1.1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "arcadia",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "nerdwallet",
@@ -848,7 +1776,28 @@
     "Spend `{colors.primary}` on actions and active states only — buttons, rating stars, active tabs, in-body links.",
     "Reach for the mint ladder (`{colors.mint-50}` → `{colors.mint-200}`) when a section needs separation; it is the system's",
     "Keep controls at `{rounded.xs}` and cards at `{rounded.lg}`; save `{rounded.xxxl}` for decorative panels and photo frame"
-   ]
+   ],
+   "url": "nerdwallet.com",
+   "typography": {
+    "heading": {
+     "font": "Gotham",
+     "size": "52px",
+     "weight": "700",
+     "lineHeight": "1.15",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Gotham",
+     "size": "16px",
+     "weight": "300",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "revolut",
@@ -865,7 +1814,28 @@
     "Switch full bands between `{colors.canvas-dark}` (storytelling) and `{colors.canvas-light}` (catalogue). The two-mode rh",
     "Use `{component.button-primary}` (white pill on dark) as the primary CTA on every dark hero band. It's the brand's loude",
     "Reserve `{colors.primary}` for the featured plan card and the brand wordmark — the cobalt should feel like a deliberate "
-   ]
+   ],
+   "url": "revolut.com",
+   "typography": {
+    "heading": {
+     "font": "Aeonik Pro",
+     "size": "136px",
+     "weight": "500",
+     "lineHeight": "1.0",
+     "letterSpacing": "-2.72px"
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0.24px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "stripe",
@@ -882,7 +1852,28 @@
     "Reserve `{colors.primary}` for filled CTAs and inline link emphasis — it should appear sparingly, one filled button per ",
     "Apply the gradient mesh to every marketing hero; bare-canvas heroes feel off-brand.",
     "Render display tiers at weight 300 with negative letter-spacing — the thin tracking is the typographic signature."
-   ]
+   ],
+   "url": "stripe.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "56px",
+     "weight": "300",
+     "lineHeight": "1.03",
+     "letterSpacing": "-1.4px"
+    },
+    "body": {
+     "font": "",
+     "size": "15px",
+     "weight": "300",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "wise",
@@ -899,7 +1890,28 @@
     "Reserve `{colors.primary}` Wise green for every primary CTA. The lime-green pill IS the brand's conversion signature.",
     "Set hero headlines in `{typography.display-mega}` / `{typography.display-xl}` Wise Sans weight 900. Never lighter.",
     "Use `{rounded.xl}` 24 px for buttons and cards. The generous radius is the brand's friendliness signature."
-   ]
+   ],
+   "url": "wise.com",
+   "typography": {
+    "heading": {
+     "font": "Wise Sans",
+     "size": "126px",
+     "weight": "900",
+     "lineHeight": "107.1px",
+     "letterSpacing": ""
+    },
+    "body": {
+     "font": "Inter",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "24px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "airbnb",
@@ -912,7 +1924,28 @@
     "#FFD1DA"
    ],
    "font": "Airbnb Cereal VF",
-   "dos": []
+   "dos": [],
+   "url": "airbnb.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "28px",
+     "weight": "700",
+     "lineHeight": "1.43",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "meta",
@@ -929,7 +1962,28 @@
     "Reserve `{colors.primary}` (cobalt) for buy-now CTAs only — its visual weight is meaningful precisely because it doesn't",
     "Use `{colors.ink-button}` (black) for marketing-surface primary CTAs. Pair with `{colors.button-secondary}` ghost outlin",
     "Apply `{rounded.full}` to every button, every category pill, every badge, every chip — buttons are NEVER squared in Meta"
-   ]
+   ],
+   "url": "meta.com",
+   "typography": {
+    "heading": {
+     "font": "Optimistic VF",
+     "size": "48px",
+     "weight": "500",
+     "lineHeight": "1.17",
+     "letterSpacing": ""
+    },
+    "body": {
+     "font": "Optimistic VF",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": "-0.16px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "mydealz",
@@ -946,7 +2000,28 @@
     "Reserve `{colors.primary}` green for actions and prices — it is the single thread tying the feed together.",
     "Keep the `temperature-control` pairing intact: `{colors.cold}` down, `{colors.hot}` up and temperature — it's the brand'",
     "Pill every button, chip, search, and the temperature control to `{rounded.full}`; keep content cards at `{rounded.md}`."
-   ]
+   ],
+   "url": "mydealz.de",
+   "typography": {
+    "heading": {
+     "font": "Averta CY",
+     "size": "48px",
+     "weight": "700",
+     "lineHeight": "1.1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Averta CY",
+     "size": "16px",
+     "weight": "500",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "nike",
@@ -963,7 +2038,28 @@
     "Reserve `{typography.display-campaign}` exclusively for editorial campaign hero lockups — never use 96px Futura for sect",
     "Use `{component.button-primary}` (`{colors.ink}` pill) as the single primary action per viewport. Pair it at most with `",
     "Stage every product photograph on `{colors.soft-cloud}` — the gray is the system's \"studio.\""
-   ]
+   ],
+   "url": "nike.com",
+   "typography": {
+    "heading": {
+     "font": "Nike Futura ND",
+     "size": "96px",
+     "weight": "500",
+     "lineHeight": "0.9",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Helvetica Now Text",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "shopify",
@@ -980,7 +2076,28 @@
     "Reserve `{colors.aloe-10}` and `{colors.pistachio-10}` for the light track only — they don't appear on cinematic black p",
     "Always use `{rounded.pill}` for buttons; never `{rounded.md}` or `{rounded.lg}`.",
     "Render display tiers at weight 330; bumping to 400 or 500 breaks the brand's thin-display signature."
-   ]
+   ],
+   "url": "shopify.com",
+   "typography": {
+    "heading": {
+     "font": "NeueHaasGrotesk Display",
+     "size": "96px",
+     "weight": "330",
+     "lineHeight": "1.0",
+     "letterSpacing": "2.4px"
+    },
+    "body": {
+     "font": "Inter Variable",
+     "size": "16px",
+     "weight": "420",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "starbucks",
@@ -997,7 +2114,12 @@
     "Use Neutral Warm (`#f2f0eb`) or Ceramic (`#edebe9`) as page canvas instead of pure white — the warm cream is the signatu",
     "Map the green tiers to their intended surface role — Starbucks Green for headings, Green Accent for CTAs, House Green fo",
     "Keep tracking tight at `-0.01em` / `-0.16px` on SoDoSans across the whole system"
-   ]
+   ],
+   "url": "starbucks.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "aljazeera",
@@ -1014,7 +2136,28 @@
     "Keep `{colors.primary}` to identity duty — the logo block and the eyebrow bar — and let black pills carry every action.",
     "Reserve `{colors.live-red}` strictly for live/breaking state: badges, bands, timeline dots.",
     "Open every editorial section with the `section-eyebrow-lockup` (orange bar + 300-weight uppercase label)."
-   ]
+   ],
+   "url": "aljazeera.com",
+   "typography": {
+    "heading": {
+     "font": "Roboto",
+     "size": "40px",
+     "weight": "700",
+     "lineHeight": "1.2",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Roboto",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "apple",
@@ -1031,7 +2174,28 @@
     "Use `{colors.primary}` (Action Blue #0066cc) for every interactive element — links, pill CTAs, focus signals — and nothi",
     "Set headlines in `{typography.hero-display}` or `{typography.display-lg}` with negative letter-spacing (`-0.28 → -0.374p",
     "Run body copy at `{typography.body}` (17px / 400 / 1.47 / -0.374px) — not 16px. The extra pixel defines the brand's read"
-   ]
+   ],
+   "url": "apple.com",
+   "typography": {
+    "heading": {
+     "font": "SF Pro Display",
+     "size": "40px",
+     "weight": "600",
+     "lineHeight": "1.1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "SF Pro Text",
+     "size": "17px",
+     "weight": "400",
+     "lineHeight": "1.47",
+     "letterSpacing": "-0.374px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "dji",
@@ -1048,7 +2212,28 @@
     "Let product photography fill square, gutter-separated tiles; keep text centred above the render.",
     "Use `{colors.primary}` (brand site) or `{colors.store-blue}` (store) for every primary action, always as a pill.",
     "Pair a filled blue pill with a 1px `{colors.ink}` outline pill for the secondary action."
-   ]
+   ],
+   "url": "dji.com",
+   "typography": {
+    "heading": {
+     "font": "Open Sans",
+     "size": "48px",
+     "weight": "600",
+     "lineHeight": "1.08",
+     "letterSpacing": "-1.44px"
+    },
+    "body": {
+     "font": "Open Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "-0.32px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "hp",
@@ -1065,7 +2250,28 @@
     "Reserve `{colors.primary}` for the primary CTA, link color, and `chevron-decoration` motif — at most twice per viewport",
     "Set every headline in Forma DJR Micro at weight 500 with line-height 1.0 — resist the urge to bump weight at hero scale",
     "Use `{rounded.xl}` (16px) for cards and photo frames; `{rounded.md}` (4px) for buttons and inputs — keep the two-tier sp"
-   ]
+   ],
+   "url": "hp.com",
+   "typography": {
+    "heading": {
+     "font": "Forma DJR Micro",
+     "size": "72px",
+     "weight": "500",
+     "lineHeight": "1.0",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Forma DJR Micro",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.38",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "ibm",
@@ -1082,7 +2288,28 @@
     "Use `{rounded.none}` 0px on every CTA, card, input, and container. The flat-square aesthetic is the brand.",
     "Pair Plex Sans weight 300 for display sizes (42px+) with weight 400 for body. Resist the urge to bold the headline.",
     "Reserve `{colors.primary}` IBM Blue for primary CTAs, links, focused-input underlines, and CTA banner. Do not use it as "
-   ]
+   ],
+   "url": "ibm.com",
+   "typography": {
+    "heading": {
+     "font": "IBM Plex Sans",
+     "size": "76px",
+     "weight": "300",
+     "lineHeight": "1.17",
+     "letterSpacing": "-0.5px"
+    },
+    "body": {
+     "font": "IBM Plex Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.50",
+     "letterSpacing": "0.16px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "nvidia",
@@ -1099,7 +2326,28 @@
     "Reserve `{colors.primary}` for primary CTAs, active states, decorative corner squares, and the NVIDIA wordmark itself. T",
     "Stack hero/footer chapters in `{colors.surface-dark}` and body sections in `{colors.canvas}` — alternate them in a predi",
     "Anchor a `{component.corner-square}` to one corner of every reusable card. It is the system's identity tag."
-   ]
+   ],
+   "url": "nvidia.com",
+   "typography": {
+    "heading": {
+     "font": "NVIDIA-EMEA",
+     "size": "48px",
+     "weight": "700",
+     "lineHeight": "1.25",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "NVIDIA-EMEA",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "oura",
@@ -1116,7 +2364,28 @@
     "Reserve `{colors.primary}` strictly for the primary conversion CTA — one blue moment per view, maximum.",
     "Default every surface to `{colors.canvas}` (warm paper), not white. White (`{colors.surface}`) is for elevated cards and",
     "Use `{colors.stone}` for the wordmark, secondary pills, outlines, form fills, and links — it is the workhorse neutral."
-   ]
+   ],
+   "url": "ouraring.com",
+   "typography": {
+    "heading": {
+     "font": "Editorial New",
+     "size": "110px",
+     "weight": "300",
+     "lineHeight": "1.05",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "AkkuratLL",
+     "size": "18px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "pinterest",
@@ -1133,7 +2402,28 @@
     "Reserve `{colors.primary}` (Pinterest Red) for primary CTAs, the active-tab indicator, and the brand wordmark only. It i",
     "Use `{rounded.md}` (16px) on every interactive element and standard card; reserve `{rounded.lg}` (32px) for large pin ca",
     "Stage every pin image inside a `{component.pin-card}` with no internal padding — the photograph IS the card."
-   ]
+   ],
+   "url": "pinterest.com",
+   "typography": {
+    "heading": {
+     "font": "Pin Sans",
+     "size": "70px",
+     "weight": "600",
+     "lineHeight": "1.1",
+     "letterSpacing": "-1.2px"
+    },
+    "body": {
+     "font": "Pin Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "playstation",
@@ -1150,7 +2440,28 @@
     "Reserve `{colors.primary}` (PlayStation Blue) for primary CTAs and the footer surface only. The blue band is precious — ",
     "Reserve `{colors.commerce}` (orange) for store/buy/pre-order CTAs only. It is never used on marketing chrome or hero pil",
     "Use PlayStation SST at weight 300 for display headings (54 / 44 / 35 / 28 / 22). The light weight is the brand voice."
-   ]
+   ],
+   "url": "playstation.com",
+   "typography": {
+    "heading": {
+     "font": "PlayStation SST",
+     "size": "54px",
+     "weight": "300",
+     "lineHeight": "1.25",
+     "letterSpacing": "-0.1px"
+    },
+    "body": {
+     "font": "PlayStation SST",
+     "size": "18px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0.1px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "spacex",
@@ -1167,7 +2478,28 @@
     "Use full-bleed photography or autoplaying video as the dominant decorative element on every marketing band.",
     "Render display tiers in uppercase D-DIN-Bold with positive 0.96–1.6px letter-spacing — the wide tracking is the signatur",
     "Use a single `{button-ghost-on-dark}` per band — the brand does NOT show two CTAs side by side on marketing surfaces."
-   ]
+   ],
+   "url": "spacex.com",
+   "typography": {
+    "heading": {
+     "font": "D-DIN-Bold",
+     "size": "80px",
+     "weight": "700",
+     "lineHeight": "0.95",
+     "letterSpacing": "1.6px"
+    },
+    "body": {
+     "font": "D-DIN",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0.32px"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "spotify",
@@ -1184,7 +2516,12 @@
     "Use near-black backgrounds (`#121212`–`#1f1f1f`) — depth through shade variation",
     "Apply Spotify Green (`#1ed760`) only for play controls, active states, and primary CTAs",
     "Use pill shape (500px–9999px) for all buttons — circular (50%) for play controls"
-   ]
+   ],
+   "url": "spotify.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "theverge",
@@ -1201,7 +2538,12 @@
     "**Do** use `#131313` as the canvas for every view. There is no light mode.",
     "**Do** use Jelly Mint (`#3cffd0`) and Verge Ultraviolet (`#5200ff`) as hazard accents — buttons, borders, active states,",
     "**Do** use Manuka exclusively at 60px+ for hero headlines. Treat anything smaller as a bug."
-   ]
+   ],
+   "url": "theverge.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "uber",
@@ -1218,7 +2560,28 @@
     "Reserve `{colors.primary}` (`#000000`) for every primary CTA pill. One black pill per visible viewport is the brand's wh",
     "Use `{rounded.pill}` 999 px on every interactive element (buttons, chips, app pills). The pill IS the brand's geometric ",
     "Render cards in `{rounded.xl}` 16 px — promo cards, content cards, the ride-request form card, the annual-showcase card "
-   ]
+   ],
+   "url": "uber.com",
+   "typography": {
+    "heading": {
+     "font": "UberMove",
+     "size": "52px",
+     "weight": "700",
+     "lineHeight": "64px",
+     "letterSpacing": ""
+    },
+    "body": {
+     "font": "UberMoveText",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "24px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "vodafone",
@@ -1235,7 +2598,28 @@
     "Reserve `{colors.primary}` Vodafone Red for primary CTAs and the `speechmark-logo-orb`. Every conversion target uses the",
     "Set hero headlines in `{typography.display-hero}` weight 800 UPPERCASE with tight `-1px` tracking. That stencil look IS ",
     "Use `{rounded.pill-lg}` 60 px on every interactive pill. The brand never uses square corners on CTAs."
-   ]
+   ],
+   "url": "vodafone.com",
+   "typography": {
+    "heading": {
+     "font": "Vodafone",
+     "size": "144px",
+     "weight": "800",
+     "lineHeight": "114px",
+     "letterSpacing": "-1px"
+    },
+    "body": {
+     "font": "Vodafone",
+     "size": "18px",
+     "weight": "400",
+     "lineHeight": "28px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "wired",
@@ -1252,7 +2636,28 @@
     "Reserve `{colors.primary}` black for the wordmark, every CTA, and the footer fill. The brand IS the strict black-on-whit",
     "Set hero headlines in `{typography.display-hero}` (WiredDisplay 64 px weight 400). The proprietary serif IS the brand's ",
     "Use `{rounded.none}` 0 px on every button and form input. The brand reads as a printed magazine — square corners are non"
-   ]
+   ],
+   "url": "wired.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "400",
+     "lineHeight": "59.52px",
+     "letterSpacing": "-0.5px"
+    },
+    "body": {
+     "font": "",
+     "size": "17px",
+     "weight": "400",
+     "lineHeight": "20px",
+     "letterSpacing": ""
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "bmw",
@@ -1269,7 +2674,28 @@
     "Sit every page on `{colors.canvas}` (pure white); reserve `{colors.surface-dark}` for hero bands only.",
     "Pair primary CTAs with `{colors.primary}` (BMW Blue) + `{colors.on-primary}` white text + `{rounded.none}` 0px corners —",
     "Set display headlines in BMW Type Next Latin 700 and body in Light 300. The contrast is non-negotiable."
-   ]
+   ],
+   "url": "bmw.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "64px",
+     "weight": "700",
+     "lineHeight": "1.05",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "",
+     "size": "16px",
+     "weight": "300",
+     "lineHeight": "1.55",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "bmw-m",
@@ -1286,7 +2712,28 @@
     "Anchor every page with full-bleed automotive photography. The cars are the brand voltage; chrome backs off.",
     "Use UPPERCASE display headlines in `{typography.display-xl}` or `{typography.display-lg}`. Sentence-case display reads a",
     "Pair heavy display (700) with light body (300). The weight contrast is the editorial signature."
-   ]
+   ],
+   "url": "bmw-m.com",
+   "typography": {
+    "heading": {
+     "font": "BMWTypeNextLatin",
+     "size": "80px",
+     "weight": "700",
+     "lineHeight": "1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "BMWTypeNextLatin Light",
+     "size": "16px",
+     "weight": "300",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "bugatti",
@@ -1303,7 +2750,28 @@
     "Anchor every page with full-bleed automotive photography. The cars are the brand voltage; chrome backs off entirely.",
     "Keep all display headlines in UPPERCASE Bugatti Display with 2-4px letter-spacing. The wordmark gets 6px.",
     "Use Bugatti Display for headlines, Bugatti Text Regular (serif!) for body, Bugatti Monospace for buttons + captions + na"
-   ]
+   ],
+   "url": "bugatti.com",
+   "typography": {
+    "heading": {
+     "font": "Bugatti Display",
+     "size": "64px",
+     "weight": "400",
+     "lineHeight": "1.1",
+     "letterSpacing": "4px"
+    },
+    "body": {
+     "font": "Bugatti Text Regular",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "ferrari",
@@ -1320,7 +2788,28 @@
     "Reserve `{colors.primary}` (Rosso Corsa) for primary CTAs, the Cavallino mark, and F1 race-position highlights.",
     "Set every CTA at `{rounded.none}` (0px sharp corners) — the brand's signature precision.",
     "Render CTA labels in uppercase with 1.4px tracking via `{typography.button}`."
-   ]
+   ],
+   "url": "ferrari.com",
+   "typography": {
+    "heading": {
+     "font": "",
+     "size": "80px",
+     "weight": "500",
+     "lineHeight": "1.05",
+     "letterSpacing": "-1.6px"
+    },
+    "body": {
+     "font": "",
+     "size": "14px",
+     "weight": "400",
+     "lineHeight": "1.5",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "lamborghini",
@@ -1337,7 +2826,12 @@
     "Use absolute black (`#000000`) as the primary background — never dark gray as a substitute",
     "Apply Lamborghini Gold (`#FFC000`) exclusively for primary CTA buttons — never for decorative purposes",
     "Set all display headings in uppercase with LamboType — the brand voice is always SHOUTING"
-   ]
+   ],
+   "url": "lamborghini.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "renault",
@@ -1354,7 +2848,28 @@
     "Reserve `{colors.primary}` exclusively for primary CTAs, \"yeni\"/\"NEW\" badges, and at most one accent promo tile per band",
     "Pair `{colors.primary}` only with `{colors.on-primary}` text. Yellow + white is forbidden.",
     "Set everything in **NouvelR** — no secondary serif, no script, no decorative italic."
-   ]
+   ],
+   "url": "renault.com",
+   "typography": {
+    "heading": {
+     "font": "NouvelR",
+     "size": "56px",
+     "weight": "700",
+     "lineHeight": "0.95",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "NouvelR",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "tesla",
@@ -1371,7 +2886,12 @@
     "Let photography dominate every screen — the product IS the design",
     "Use Electric Blue (`#3E6AE1`) exclusively for primary CTAs — never for decorative purposes",
     "Maintain viewport-height sections for major content blocks — one message per screen"
-   ]
+   ],
+   "url": "tesla.com",
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "dell-1996",
@@ -1388,7 +2908,28 @@
     "Keep the literal `{components.page-frame}` black border on every page — this is the brand's single most identifiable con",
     "Reserve `{colors.primary}` (Dell red) for the `{components.cta-block-red}` panel and the `{components.phone-callout}` on",
     "Use the eight ribbon-card tint colors (`{colors.tint-olive}` / sage / salmon / peach / lime / sky / steel / periwinkle) "
-   ]
+   ],
+   "url": "dell.com",
+   "typography": {
+    "heading": {
+     "font": "Arial Black",
+     "size": "36px",
+     "weight": "900",
+     "lineHeight": "1.0",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Times New Roman",
+     "size": "14px",
+     "weight": "400",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "nintendo-2001",
@@ -1405,7 +2946,28 @@
     "Build every region as a **beveled plate**: a `{colors.canvas}` body with a brighter top edge and a `{colors.chrome-indig",
     "Reserve warm color for **wayfinding only** — `{colors.nav-gold}` for nav words, `{colors.amber}` for utility/badges, `{c",
     "Keep structural labels **uppercase Arial Bold with 0.5px tracking** (`{typography.ui-label}`) — it is the silkscreen-leg"
-   ]
+   ],
+   "url": "nintendo.com",
+   "typography": {
+    "heading": {
+     "font": "Arial Black",
+     "size": "44px",
+     "weight": "900",
+     "lineHeight": "1",
+     "letterSpacing": "0"
+    },
+    "body": {
+     "font": "Arial",
+     "size": "12px",
+     "weight": "400",
+     "lineHeight": "1.4",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   },
   {
    "slug": "slack",
@@ -1422,7 +2984,28 @@
     "Reserve `{colors.primary}` aubergine for filled CTAs, the featured pricing tier, and the closing aubergine band — it's t",
     "Use `{rounded.pill}` (90px) for every button across the system — never a rounded-rectangle button.",
     "Pair display tiers with negative letter-spacing (`-0.768px` at 64px); the proprietary face needs the tracking pull."
-   ]
+   ],
+   "url": "slack.com",
+   "typography": {
+    "heading": {
+     "font": "Salesforce-Avant-Garde",
+     "size": "64px",
+     "weight": "700",
+     "lineHeight": "1.12",
+     "letterSpacing": "-0.768px"
+    },
+    "body": {
+     "font": "Salesforce-Sans",
+     "size": "16px",
+     "weight": "400",
+     "lineHeight": "1.55",
+     "letterSpacing": "0"
+    }
+   },
+   "radius": {
+    "md": 8,
+    "lg": 12
+   }
   }
  ]
 }

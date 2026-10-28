@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using System.Windows.Media;
 using QScope.Host.Models;
 
@@ -399,55 +401,9 @@ public partial class MainWindow
                                  Color.FromRgb(0x1B, 0x1B, 0x20));
         var onSurface = IsDark(surface) ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1C);
 
-        // 迷你界面：底色 = 第三个色（通常是背景/表面），标题条与按钮用主色
-        var preview = new Border
-        {
-            Height = 88,
-            CornerRadius = new CornerRadius(5),
-            Background = new SolidColorBrush(surface),
-            Padding = new Thickness(9, 8, 9, 8),
-        };
-        var pv = new StackPanel();
-        var topRow = new StackPanel { Orientation = Orientation.Horizontal };
-        for (int i = 0; i < 3; i++)
-            topRow.Children.Add(new System.Windows.Shapes.Ellipse
-            {
-                Width = 5,
-                Height = 5,
-                Margin = new Thickness(0, 0, 3, 0),
-                Fill = new SolidColorBrush(Color.FromArgb(0x66, onSurface.R, onSurface.G, onSurface.B)),
-            });
-        pv.Children.Add(topRow);
-        pv.Children.Add(new Border
-        {
-            Height = 7,
-            Width = 62,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            CornerRadius = new CornerRadius(2),
-            Margin = new Thickness(0, 7, 0, 0),
-            Background = new SolidColorBrush(primary),
-        });
-        for (int i = 0; i < 2; i++)
-            pv.Children.Add(new Border
-            {
-                Height = 4,
-                Width = i == 0 ? 108 : 84,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(2),
-                Margin = new Thickness(0, 5, 0, 0),
-                Background = new SolidColorBrush(Color.FromArgb((byte)(i == 0 ? 0xAA : 0x66),
-                    secondary.R, secondary.G, secondary.B)),
-            });
-        pv.Children.Add(new Border
-        {
-            Height = 13,
-            Width = 40,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(0, 8, 0, 0),
-            Background = new SolidColorBrush(primary),
-        });
-        preview.Child = pv;
+        // 缩略图：按该品牌的 typography / radius 令牌渲染（BuildCardThumb），
+        // 不再是"三色带 + 通用形状"——不同品牌的字号/字重/圆角差别能看出来。
+        var preview = BuildCardThumb(item);
 
         // 主题色小圆点
         var dots = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(1, 7, 0, 0) };
@@ -503,6 +459,7 @@ public partial class MainWindow
             ToolTip = item.Tagline + "（点击查看规则 / 复制提示词）",
         };
         card.MouseLeftButtonUp += (_, _) => ShowDesignDetail(item);
+        AttachDesignHover(card, item);   // 悬浮 380ms → 放大层 + 引导线标注
         return card;
     }
 
@@ -539,6 +496,36 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 3, 0, 0),
         });
+
+        // 官网：只放在详情里（卡片上不显示），点了用默认浏览器打开
+        if (item.Url.Length > 0)
+        {
+            var link = new TextBlock
+            {
+                Text = "官网 " + item.Url + " ↗",
+                FontSize = 11.5,
+                Foreground = (Brush)FindResource("AccentLightBrush"),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Margin = new Thickness(0, 5, 0, 0),
+                ToolTip = "在浏览器中打开 https://" + item.Url,
+            };
+            link.MouseLeftButtonUp += (_, _) =>
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "https://" + item.Url,
+                        UseShellExecute = true,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("打开官网失败：" + ex.Message);
+                }
+            };
+            body.Children.Add(link);
+        }
 
         body.Children.Add(Views.ModalShell.Section("配色与字体"));
         var swatchRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -641,5 +628,333 @@ public partial class MainWindow
         {
             AppendLog("复制失败：" + ex.Message);
         }
+    }
+}
+
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// 设计参考的预览渲染 + 悬浮放大层。
+//
+// 为什么自己画而不截图：缩略图里每个元素的坐标都是我定的，引导线可以直接算出来
+// （截图方案得去量真实控件，既慢又容易错位）。代价是"只能近似"——字号/字重/字距/
+// 圆角按 DESIGN.md 的令牌等比缩小，字体本身用系统回退（商业字体不能随包分发）。
+
+public partial class MainWindow
+{
+    private Popup? _designPopup;
+    private DispatcherTimer? _designHoverTimer;
+    private DispatcherTimer? _designLeaveTimer;
+    private FrameworkElement? _designHoverSource;
+
+    /// <summary>
+    /// 字体族回退：DESIGN.md 里的字体多是商业授权（Copernicus / SF Pro / Styrene…），
+    /// 不能随包分发，这里按字形特征映射到系统里最接近的族。
+    /// 卡片上始终标注真实字体名，缩略图只是"气质近似"。
+    /// </summary>
+    private static FontFamily ResolveFont(string name, bool mono = false)
+    {
+        var raw = (name ?? "").ToLowerInvariant();
+        if (mono || raw.Contains("mono") || raw.Contains("code"))
+            return new FontFamily("Consolas, Cascadia Mono, Courier New");
+        if (raw.Contains("serif") || raw.Contains("copernicus") || raw.Contains("tiempos")
+            || raw.Contains("editorial") || raw.Contains("canela") || raw.Contains("gt super")
+            || raw.Contains("publico") || raw.Contains("lyon"))
+            return new FontFamily("Georgia, Times New Roman, serif");
+        return new FontFamily("Segoe UI, Inter, Arial");
+    }
+
+    /// <summary>
+    /// 基准预览画布（320×190）：按该品牌的令牌画一个迷你界面。
+    /// 卡片里用 Viewbox 缩到 88 高；悬浮层里 1:1 显示并叠加引导线。
+    /// </summary>
+    private FrameworkElement BuildPreviewCore(DesignSystemItem item)
+    {
+        var primary = ParseColor(item.Colors.ElementAtOrDefault(0) ?? "#5E6AD2",
+                                 Color.FromRgb(0x5E, 0x6A, 0xD2));
+        var secondary = ParseColor(item.Colors.ElementAtOrDefault(1) ?? "#8A8A94",
+                                   Color.FromRgb(0x8A, 0x8A, 0x94));
+        var surface = ParseColor(item.Colors.ElementAtOrDefault(2) ?? "#1B1B20",
+                                 Color.FromRgb(0x1B, 0x1B, 0x20));
+        var onSurface = IsDark(surface) ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1C);
+        var mute = Color.FromArgb(0xB0, onSurface.R, onSurface.G, onSurface.B);
+
+        var canvas = new Canvas { Width = 320, Height = 190 };
+        var bg = new Border
+        {
+            Width = 320,
+            Height = 190,
+            CornerRadius = new CornerRadius(Math.Min(item.CardRadius, 16)),
+            Background = new SolidColorBrush(surface),
+        };
+        Canvas.SetLeft(bg, 0);
+        Canvas.SetTop(bg, 0);
+        canvas.Children.Add(bg);
+
+        // 窗口圆点
+        for (int i = 0; i < 3; i++)
+        {
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = new SolidColorBrush(Color.FromArgb(0x55, onSurface.R, onSurface.G, onSurface.B)),
+            };
+            Canvas.SetLeft(dot, 24 + i * 11);
+            Canvas.SetTop(dot, 14);
+            canvas.Children.Add(dot);
+        }
+
+        // 标题：字号/字重/字距按 DESIGN.md 的 heading 级等比缩小
+        var heading = new TextBlock
+        {
+            Text = item.Name,
+            FontFamily = ResolveFont(item.HeadingFont),
+            FontSize = Math.Clamp(item.HeadingSize * 0.34, 13, 30),
+            FontWeight = FontWeight.FromOpenTypeWeight(
+                (int)Math.Clamp(item.HeadingWeight, 100, 900)),
+            Foreground = new SolidColorBrush(onSurface),
+            // WPF 的 TextBlock 没有字距属性（那是 UWP/WinUI 的），
+            // 所以 DESIGN.md 里的 letterSpacing 只用于标注文字，不参与缩略图渲染。
+        };
+        Canvas.SetLeft(heading, 24);
+        Canvas.SetTop(heading, 32);
+        canvas.Children.Add(heading);
+
+        // 正文两行（用辅色/降低不透明度表现层级）
+        double bodySize = Math.Clamp(item.BodySize * 0.55, 7, 11);
+        for (int i = 0; i < 2; i++)
+        {
+            var line = new Border
+            {
+                Width = i == 0 ? 168 : 130,
+                Height = Math.Max(3, bodySize * 0.45),
+                CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(Color.FromArgb((byte)(i == 0 ? 0x9A : 0x55),
+                    mute.R, mute.G, mute.B)),
+            };
+            Canvas.SetLeft(line, 24);
+            Canvas.SetTop(line, 78 + i * 16);
+            canvas.Children.Add(line);
+        }
+
+        // 按钮：圆角用 radius.md，填充主色
+        var button = new Border
+        {
+            Width = 84,
+            Height = 26,
+            CornerRadius = new CornerRadius(Math.Clamp(item.ButtonRadius * 0.9, 2, 13)),
+            Background = new SolidColorBrush(primary),
+        };
+        var btnText = new TextBlock
+        {
+            Text = "Button",
+            FontFamily = ResolveFont(item.HeadingFont),
+            FontSize = 8,
+            FontWeight = FontWeights.Medium,
+            Foreground = new SolidColorBrush(IsDark(primary) ? Colors.White : Color.FromRgb(0x10, 0x10, 0x12)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        button.Child = btnText;
+        Canvas.SetLeft(button, 24);
+        Canvas.SetTop(button, 132);
+        canvas.Children.Add(button);
+
+        // 一个小卡片块（体现 radius.lg 与辅色）
+        var chip = new Border
+        {
+            Width = 74,
+            Height = 26,
+            CornerRadius = new CornerRadius(Math.Clamp(item.CardRadius * 0.8, 3, 14)),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, secondary.R, secondary.G, secondary.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x50, secondary.R, secondary.G, secondary.B)),
+            BorderThickness = new Thickness(1),
+        };
+        Canvas.SetLeft(chip, 118);
+        Canvas.SetTop(chip, 132);
+        canvas.Children.Add(chip);
+
+        return canvas;
+    }
+
+    /// <summary>卡片的缩略图：把基准画布等比缩进 88 高的区域。</summary>
+    private FrameworkElement BuildCardThumb(DesignSystemItem item)
+        => new Viewbox
+        {
+            Height = 88,
+            Stretch = Stretch.UniformToFill,
+            Child = BuildPreviewCore(item),
+            ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+    // ---------------- 悬浮放大层（动效 + 引导线） ----------------
+
+    private void AttachDesignHover(FrameworkElement card, DesignSystemItem item)
+    {
+        card.MouseEnter += (_, _) =>
+        {
+            _designHoverSource = card;
+            _designLeaveTimer?.Stop();
+            _designHoverTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
+            _designHoverTimer.Stop();
+            _designHoverTimer.Tick -= HoverTimerTick;
+            _designHoverTimer.Tick += HoverTimerTick;
+            _designHoverTimer.Start();
+        };
+        card.MouseLeave += (_, _) =>
+        {
+            _designHoverTimer?.Stop();
+            // 留一点时间让鼠标移进浮层本身（浮层不抢焦点，但用户可能想看细节）
+            _designLeaveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            _designLeaveTimer.Stop();
+            _designLeaveTimer.Tick -= LeaveTimerTick;
+            _designLeaveTimer.Tick += LeaveTimerTick;
+            _designLeaveTimer.Start();
+        };
+
+        void HoverTimerTick(object? s, EventArgs e)
+        {
+            _designHoverTimer?.Stop();
+            ShowDesignHover(card, item);
+        }
+
+        void LeaveTimerTick(object? s, EventArgs e)
+        {
+            _designLeaveTimer?.Stop();
+            if (_designHoverSource == card && !(card.IsMouseOver))
+                HideDesignHover();
+        }
+    }
+
+    private void HideDesignHover()
+    {
+        if (_designPopup != null) _designPopup.IsOpen = false;
+        _designHoverSource = null;
+    }
+
+    /// <summary>弹出放大层：左边 1:1 预览，右边引导线 + 规范标注，整体从左侧"扩展"出现。</summary>
+    private void ShowDesignHover(FrameworkElement card, DesignSystemItem item)
+    {
+        var dim = (Brush)FindResource("TextDimBrush");
+        var text = (Brush)FindResource("TextBrush");
+        var accent = (Brush)FindResource("AccentLightBrush");
+
+        var preview = BuildPreviewCore(item);
+
+        // 引导线层：坐标与 BuildPreviewCore 里的元素位置一一对应（自己画的，坐标已知）
+        var lines = new Canvas { Width = 230, Height = 190 };
+        void Leader(double x1, double y1, double x2, double y2, string label, Brush brush)
+        {
+            var path = new System.Windows.Shapes.Path
+            {
+                Stroke = brush,
+                StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 3, 2 },
+                Data = new PathGeometry(new[]
+                {
+                    new PathFigure(new Point(x1, y1), new[]
+                    {
+                        new LineSegment(new Point(x1 + 8, y1), true),
+                        new LineSegment(new Point(x1 + 16, y2), true),
+                        new LineSegment(new Point(x2, y2), true),
+                    }, false),
+                }),
+            };
+            lines.Children.Add(path);
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 3, Height = 3, Fill = brush,
+            };
+            Canvas.SetLeft(dot, x1 - 1.5);
+            Canvas.SetTop(dot, y1 - 1.5);
+            lines.Children.Add(dot);
+            var tb = new TextBlock
+            {
+                Text = label,
+                FontSize = 9.5,
+                Foreground = brush,
+                Width = 200,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            Canvas.SetLeft(tb, x2 + 4);
+            Canvas.SetTop(tb, y2 - 7);
+            lines.Children.Add(tb);
+        }
+
+        string hFont = item.HeadingFont.Length > 0 ? item.HeadingFont : "（未标注）";
+        Leader(300, 44, 214, 30,
+            $"标题 · {hFont} {item.HeadingSize:0}px / {item.Typography?.Heading?.LineHeight} · w{item.HeadingWeight:0}",
+            accent);
+        Leader(196, 92, 214, 86,
+            $"正文 {item.BodySize:0}px / {item.Typography?.Body?.LineHeight} · {item.Colors.ElementAtOrDefault(1)}",
+            dim);
+        Leader(118, 145, 214, 142,
+            $"按钮 · radius {item.ButtonRadius:0}px · {item.Colors.ElementAtOrDefault(0)}",
+            dim);
+
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Background = (Brush)FindResource("PanelBrush"),
+        };
+        content.Children.Add(preview);
+        content.Children.Add(lines);
+
+        var headRow = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+        headRow.Children.Add(new TextBlock
+        {
+            Text = item.Name,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = text,
+        });
+        headRow.Children.Add(new TextBlock
+        {
+            Text = item.CategoryZh + (item.Url.Length > 0 ? "　·　" + item.Url : ""),
+            FontSize = 10,
+            Foreground = dim,
+        });
+
+        var shell = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = (Brush)FindResource("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 12, 10),
+            Child = new StackPanel { Children = { headRow, content } },
+            RenderTransformOrigin = new Point(0, 0.5),   // 从左侧"长出来"
+        };
+        shell.RenderTransform = new ScaleTransform(0.92, 0.92);
+
+        var popup = new Popup
+        {
+            PlacementTarget = card,
+            Placement = PlacementMode.Right,
+            HorizontalOffset = 6,
+            VerticalOffset = 0,
+            AllowsTransparency = true,
+            StaysOpen = true,
+            PopupAnimation = PopupAnimation.None,     // 自己控制，不用系统的淡入
+            Child = shell,
+        };
+        if (_designPopup != null) _designPopup.IsOpen = false;
+        _designPopup = popup;
+        popup.IsOpen = true;
+
+        // 动效：0.92 → 1 放大 + 轻微右移入场，180ms
+        var scale = (ScaleTransform)shell.RenderTransform;
+        var ease = new System.Windows.Media.Animation.CubicEase
+        {
+            EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut,
+        };
+        var dur = TimeSpan.FromMilliseconds(180);
+        shell.BeginAnimation(OpacityProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.92, 1, dur) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.92, 1, dur) { EasingFunction = ease });
     }
 }

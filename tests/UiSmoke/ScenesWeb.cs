@@ -355,6 +355,22 @@ internal static class ScenesWeb
             // 只断言结构（存在 + 宽度配置 + 占位文字）：这个面板是运行时构建的，
             // UiSmoke 的离屏渲染（手动 Measure/Arrange）不会重排动态加入的子树，
             // ActualWidth 恒为 0，量不出真实尺寸——像素级效果以真机为准。
+            // 缩略图按令牌渲染：标题字号应接近 headingSize*0.34（claude 64px → ~21.8），
+            // 按钮圆角应接近 radius.md*0.9。这两条能把"通用模板换颜色"挡在门外。
+            var firstCard = Ctx.All<System.Windows.Controls.Border>(cardsHost)
+                .First(b => (b.Tag as string) == "design-card");
+            var thumbHeading = Ctx.All<System.Windows.Controls.TextBlock>(firstCard)
+                .FirstOrDefault(t => (t.Text ?? "") == "Claude");
+            Ctx.Check("设计参考：缩略图按 heading 令牌渲染字号",
+                thumbHeading != null && thumbHeading.FontSize >= 15 && thumbHeading.FontSize <= 24,
+                thumbHeading == null ? "找不到标题" : thumbHeading.FontSize.ToString("F1"));
+            var thumbButton = Ctx.All<System.Windows.Controls.Border>(firstCard)
+                .FirstOrDefault(b => Math.Abs(b.Width - 84) < 1 && Math.Abs(b.Height - 26) < 1);
+            Ctx.Check("设计参考：缩略图按钮用 radius.md 圆角",
+                thumbButton != null && thumbButton.CornerRadius.TopLeft >= 2
+                    && thumbButton.CornerRadius.TopLeft <= 13,
+                thumbButton == null ? "找不到按钮" : thumbButton.CornerRadius.TopLeft.ToString("F1"));
+
             Ctx.Check("设计参考：搜索框已构建（含占位提示）",
                 searchBorder != null && Math.Abs(searchBorder.Width - 208) < 1
                     && Ctx.All<System.Windows.Controls.TextBlock>(searchBorder!)

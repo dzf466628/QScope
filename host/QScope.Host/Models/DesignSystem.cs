@@ -32,6 +32,46 @@ public sealed class DesignSystemItem
     [JsonPropertyName("font")] public string Font { get; set; } = "";
     [JsonPropertyName("dos")] public List<string> Dos { get; set; } = new();
 
+    /// <summary>官网（不含 https://，如 claude.ai）；详情卡里可点开。</summary>
+    [JsonPropertyName("url")] public string Url { get; set; } = "";
+
+    [JsonPropertyName("typography")] public DesignTypography? Typography { get; set; }
+    [JsonPropertyName("radius")] public DesignRadius? Radius { get; set; }
+
+    /// <summary>标题层级的字号（px）；缺失时按 40 处理。</summary>
+    public double HeadingSize => ParsePx(Typography?.Heading?.Size) ?? 40;
+    public double HeadingWeight => ParseWeight(Typography?.Heading?.Weight) ?? 600;
+    public double HeadingLetterSpacing => ParsePx(Typography?.Heading?.LetterSpacing) ?? 0;
+    public string HeadingFont =>
+        (Typography?.Heading?.Font is { Length: > 0 } f ? f : Font);
+
+    public double BodySize => ParsePx(Typography?.Body?.Size) ?? 16;
+    public double BodyLineHeight => ParsePx(Typography?.Body?.LineHeight) ?? 1.5;
+    /// <summary>按钮圆角（radius.md），缩略图里按比例缩放使用。</summary>
+    public double ButtonRadius => Radius?.Md ?? 8;
+    public double CardRadius => Radius?.Lg ?? 12;
+
+    internal static double? ParsePx(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(raw, @"-?\d+(\.\d+)?");
+        return m.Success && double.TryParse(m.Value,
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
+    }
+
+    private static double? ParseWeight(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (double.TryParse(raw.Trim(), out var w)) return w;
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "bold" => 700, "semibold" => 600, "medium" => 500,
+            "regular" or "normal" => 400, "light" => 300,
+            _ => null,
+        };
+    }
+
     /// <summary>分类中文名（chip 与分组标题都用这个——英文分类名用户看不懂）。</summary>
     public string CategoryZh => Category switch
     {
@@ -63,4 +103,25 @@ public sealed class DesignSystemItem
         "Retro Web · DESIGN.md Nostalgia" => "怀旧网页",
         _ => Category,
     };
+}
+
+public sealed class DesignTypography
+{
+    [JsonPropertyName("heading")] public DesignTypeLevel? Heading { get; set; }
+    [JsonPropertyName("body")] public DesignTypeLevel? Body { get; set; }
+}
+
+public sealed class DesignTypeLevel
+{
+    [JsonPropertyName("font")] public string Font { get; set; } = "";
+    [JsonPropertyName("size")] public string Size { get; set; } = "";
+    [JsonPropertyName("weight")] public string Weight { get; set; } = "";
+    [JsonPropertyName("lineHeight")] public string LineHeight { get; set; } = "";
+    [JsonPropertyName("letterSpacing")] public string LetterSpacing { get; set; } = "";
+}
+
+public sealed class DesignRadius
+{
+    [JsonPropertyName("md")] public double Md { get; set; } = 8;
+    [JsonPropertyName("lg")] public double Lg { get; set; } = 12;
 }

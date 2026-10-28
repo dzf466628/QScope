@@ -1476,6 +1476,42 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 设计参考第三轮：令牌渲染 + 悬浮标注 1.3.9（2026-10-28）
+
+**数据扩展**（`build/extract_design_index.py`）：
+- `url`：官网映射表（83 条人工核对，DESIGN.md 正文里没有官网链接、slug 不总等于域名）；
+- `typography`：从 YAML 的 `typography:` 块取 heading（display-* 优先）与 body 两级的
+  fontFamily / fontSize / fontWeight / lineHeight / letterSpacing（73/83 有）；
+- `radius`：`rounded:` 块的 md（按钮）/ lg（卡片）（73/83 有）。
+- **坑**：heredoc 把正则里的 `\s` 写成了 `/s`，导致 typography 全部提取为空——
+  症状是"字段有但值是空的"，靠直接调 extract_typography 才发现。
+
+**缩略图按令牌重渲染**（`BuildPreviewCore`，基准画布 320×190）：
+标题用真实品牌名 + heading 的字号（×0.34 缩放）/字重、正文两行按 body 字号、
+按钮按 radius.md 圆角 + 主色填充、卡片块按 radius.lg。卡片里用 Viewbox 缩到 88 高，
+所以"Claude 的衬线标题 + 陶土胶囊按钮"和"Cursor 的橙色圆角按钮"能看出区别。
+**WPF 的 TextBlock 没有 LetterSpacing**（那是 UWP），字距只进标注文字。
+
+**字体**：不打包字体文件（商业字体不能分发；可变字体在 WPF 里兼容性差），
+改为按字形特征回退——serif 类（Copernicus/Tiempos/Editorial）→ Georgia、
+mono 类 → Consolas、其余 → Segoe UI；**卡片始终标注真实字体名**。
+
+**悬浮放大层**（`ShowDesignHover`）：
+悬浮 380ms 后从卡片右侧弹出（Popup，超屏自动翻边），左边 1:1 预览、
+右边三条虚线引导线（标题/正文/按钮）+ 规范标注（字体 字号/行高 · 字重、
+正文 字号/行高 · 颜色、按钮 radius · 颜色）。
+**入场动效**：ScaleTransform 0.92→1 + Opacity 0→1，180ms CubicEase（从左侧"长出来"）。
+引导线坐标直接写死——因为预览是自己画的、坐标已知，不用测量真实控件。
+
+**官网链接**：只在详情浮层里显示（`官网 claude.ai ↗`，点击开默认浏览器）。
+
+**测试**：UiSmoke +2 条"按令牌渲染"断言（缩略图标题字号落在 heading×0.34 区间、
+按钮圆角落在 radius.md 区间）→ **92 项**。
+
+**版本 1.3.8 → 1.3.9**（self-contained 50.4MB），已上传 NAS。
+验收：run_all 24/24、UiSmoke 92、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke、test_design_library 全过；Release 0 警告 0 错误。
+
 ## 设计参考第二轮打磨 1.3.8（2026-10-28，用户第二次截图反馈）
 
 1. **浮层关闭按钮仍"看不出来"**：ModalShell 的关闭按钮套了 `Btn` 样式，最小宽/Padding 把 ✕
