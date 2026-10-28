@@ -17,9 +17,9 @@
     <!-- exe / 任务栏图标 -->
     <ApplicationIcon>Assets\QScope.ico</ApplicationIcon>
     <!-- 版本号：窗口标题与「关于」都读它。改了这里就能让用户看出装的是哪一版 -->
-    <Version>1.3.6</Version>
-    <FileVersion>1.3.6.0</FileVersion>
-    <AssemblyVersion>1.3.6.0</AssemblyVersion>
+    <Version>1.3.7</Version>
+    <FileVersion>1.3.7.0</FileVersion>
+    <AssemblyVersion>1.3.7.0</AssemblyVersion>
     <Product>QScope</Product>
     <Description>PyQt / 网页工程 UI 探测器：零侵入注入、实时改属性、改动回写源码</Description>
   </PropertyGroup>

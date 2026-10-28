@@ -322,6 +322,18 @@ internal static class ScenesWeb
 
         // ---------- 设计参考面板（随包 83 个设计系统） ----------
         {
+            // 入口必须在工程库标题区（用户两次纠正：不能出现在工程内工具栏）
+            var galleryBtn = (System.Windows.Controls.Button)Ctx.Field(Ctx.Win, "BtnDesignGallery");
+            var libRootForBtn = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "LibraryRoot");
+            bool insideLibrary = false;
+            for (DependencyObject cur = galleryBtn; cur != null;
+                 cur = System.Windows.Media.VisualTreeHelper.GetParent(cur))
+            {
+                if (ReferenceEquals(cur, libRootForBtn)) { insideLibrary = true; break; }
+            }
+            Ctx.Check("设计参考：入口按钮在工程库页面内（不在工程工具栏）", insideLibrary);
+            Ctx.Element("library-home", libRootForBtn, 1200, false, 480);
+
             var show = typeof(MainWindow).GetMethod("ShowDesignGallery",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             show.Invoke(Ctx.Win, null);
