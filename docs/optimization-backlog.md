@@ -1476,6 +1476,18 @@ DOM 能枚举出页面元素、实时改在只读会话里仍然生效。171 项
 **验收**：`tests/test_visibility_opacity.py`（新，run_all 自动收集：插入/替换/不叠加行/小数保真）；
 `e2e_injection` +3（SET visible:0/1 树回显、SET windowOpacity:0.85 窗口回显）。
 
+## 悬浮层细节 1.3.12（2026-10-28，用户截图）
+
+1. **删掉卡片的 ToolTip**：悬停时 ToolTip 和悬浮放大层同时弹出，ToolTip 正好压在预览中央
+   （用户截图里那块黄色大提示）——卡片不再设 ToolTip，说明文字本来就在悬浮层顶部。
+2. **色板改长条色块**：原来一行三个 hex 太挤，改为「色板」+ 132×14 的长条，
+   内部三列均分展示主/辅/底色（加 1px 半透明白边，浅色段在深底上也有边界）。
+   `Leader` 拆成 `Leader`（文字）与 `LeaderContent`（任意元素），色板走后者。
+
+**版本 1.3.11 → 1.3.12**；安装包已上传 NAS。
+验收：run_all 24/24、UiSmoke 95、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke 全过；Release 0 警告 0 错误。
+
 ## 悬浮层补充标注 + 收窄 + 新动效 1.3.11（2026-10-28）
 
 1. **标注从 3 条加到 5 条**：标题 / **容器（radius.lg + 背景色）** / 正文 / 按钮 /
@@ -1553,6 +1565,18 @@ mono 类 → Consolas、其余 → Segoe UI；**卡片始终标注真实字体�
 **版本 1.3.8 → 1.3.9**（self-contained 50.4MB），已上传 NAS。
 验收：run_all 24/24、UiSmoke 92、HostSmoke、ViewportSmoke、smoke_windows、
 e2e_injection、WebSmoke、test_design_library 全过；Release 0 警告 0 错误。
+
+## 悬浮层细节 1.3.12（2026-10-28，用户截图）
+
+1. **删掉卡片的 ToolTip**：悬停时 ToolTip 和悬浮放大层同时弹出，ToolTip 正好压在预览中央
+   （用户截图里那块黄色大提示）——卡片不再设 ToolTip，说明文字本来就在悬浮层顶部。
+2. **色板改长条色块**：原来一行三个 hex 太挤，改为「色板」+ 132×14 的长条，
+   内部三列均分展示主/辅/底色（加 1px 半透明白边，浅色段在深底上也有边界）。
+   `Leader` 拆成 `Leader`（文字）与 `LeaderContent`（任意元素），色板走后者。
+
+**版本 1.3.11 → 1.3.12**；安装包已上传 NAS。
+验收：run_all 24/24、UiSmoke 95、HostSmoke、ViewportSmoke、smoke_windows、
+e2e_injection、WebSmoke 全过；Release 0 警告 0 错误。
 
 ## 悬浮层补充标注 + 收窄 + 新动效 1.3.11（2026-10-28）
 

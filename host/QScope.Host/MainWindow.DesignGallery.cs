@@ -456,7 +456,7 @@ public partial class MainWindow
             Cursor = System.Windows.Input.Cursors.Hand,
             Child = panel,
             Tag = "design-card",     // 供测试与调试识别（宽度是动态的，不能靠宽度数卡片）
-            ToolTip = item.Tagline + "（点击查看规则 / 复制提示词）",
+            // 不设 ToolTip：悬停会同时弹出悬浮放大层，两个浮层叠在一起互相遮挡（用户反馈）
         };
         card.MouseLeftButtonUp += (_, _) => ShowDesignDetail(item);
         AttachDesignHover(card, item);   // 悬浮 380ms → 放大层 + 引导线标注
@@ -869,6 +869,20 @@ public partial class MainWindow
         // 每条标注包成一组（线 + 端点 + 文字），便于逐条淡入
         var groups = new List<UIElement>();
         void Leader(double anchorX, double anchorY, double labelY, string label, Brush brush)
+            => LeaderContent(anchorX, anchorY, labelY, Text(label, brush), brush);
+
+        TextBlock Text(string label, Brush brush) => new()
+        {
+            Text = label,
+            FontSize = 9.5,
+            Foreground = brush,
+            Width = labelW,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 13,
+        };
+
+        void LeaderContent(double anchorX, double anchorY, double labelY,
+                           FrameworkElement content, Brush brush)
         {
             var group = new Canvas { Width = canvasW, Height = 190 };
             var geometry = new PathGeometry(new[]
@@ -891,18 +905,9 @@ public partial class MainWindow
             Canvas.SetLeft(dot, anchorX - 2);
             Canvas.SetTop(dot, anchorY - 2);
             group.Children.Add(dot);
-            var tb = new TextBlock
-            {
-                Text = label,
-                FontSize = 9.5,
-                Foreground = brush,
-                Width = labelW,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 13,
-            };
-            Canvas.SetLeft(tb, textX);
-            Canvas.SetTop(tb, labelY - 6);
-            group.Children.Add(tb);
+            Canvas.SetLeft(content, textX);
+            Canvas.SetTop(content, labelY - 6);
+            group.Children.Add(content);
             group.Opacity = 0;
             stage.Children.Add(group);
             groups.Add(group);
@@ -927,10 +932,44 @@ public partial class MainWindow
         Leader(116, 145, 132,
             $"按钮 · radius {item.ButtonRadius:0}px · {item.Colors.ElementAtOrDefault(0)}",
             dim);
-        Leader(312, 178, 168,
-            $"色板 主 {item.Colors.ElementAtOrDefault(0)} / 辅 {item.Colors.ElementAtOrDefault(1)}"
-            + $" / 底 {item.Colors.ElementAtOrDefault(2)}",
-            dim);
+        // 色板：不显示色号，用一个长条展示三色均分（用户要求"长方形颜色图标，三个主色均分"）
+        var swatchRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Width = labelW,
+        };
+        swatchRow.Children.Add(new TextBlock
+        {
+            Text = "色板",
+            FontSize = 9.5,
+            Foreground = dim,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        });
+        var swatchBar = new Grid { Width = 132, Height = 14 };
+        for (int i = 0; i < 3; i++)
+        {
+            swatchBar.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(1, GridUnitType.Star),
+            });
+            var seg = new Border
+            {
+                Background = new SolidColorBrush(ParseColor(
+                    item.Colors.ElementAtOrDefault(i) ?? "#333333", Color.FromRgb(0x33, 0x33, 0x33))),
+            };
+            Grid.SetColumn(seg, i);
+            swatchBar.Children.Add(seg);
+        }
+        // 细白边让浅色段在深底上也有边界
+        var swatchFrame = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = swatchBar,
+        };
+        swatchRow.Children.Add(swatchFrame);
+        LeaderContent(312, 178, 168, swatchRow, dim);
 
         var headRow = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         headRow.Children.Add(new TextBlock
