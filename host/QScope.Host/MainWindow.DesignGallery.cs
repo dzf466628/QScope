@@ -13,16 +13,17 @@ namespace QScope.Host;
 /// <summary>
 /// 设计参考：随包的 83 个产品设计系统（DESIGN.md），供"把界面改成某种风格"时挑风格 + 拿规则。
 ///
-/// 为什么放在首页而不是工程内：
-/// - 看风格是"开工前的准备"（挑好风格再决定改哪个界面），和工程库同级；
-/// - 工程内的注意力应该全给树/属性/预览，不该塞一个素材库。
+/// 位置的分寸（用户两次纠正过的结论）：
+/// - **嵌在工程库页面的内容区里**（LibraryRoot 的 Row 1），不是盖住整个工作区的新层——
+///   后者会盖掉标题和菜单，看着像另一个软件；
+/// - 挑风格是"开工前的准备"，和选工程同一屏，但不抢整个窗口。
 ///
-/// 设计分寸：
-/// - 分组用上游 README 的 10 个分类；筛选只做"分类 chip + 搜索"两个维度——
-///   不做风格标签（要从文档语义猜"暖色/极简"，启发式必不准，伪功能）；
-/// - 卡片不截图，用 DESIGN.md 提取的主色做三条色带（零图片成本、永远清晰）；
-/// - 点卡片 → 详情浮层，两个复制按钮：带 MCP 的提示词 / 不带 MCP 的内联 tokens。
-///   后者才是真正的开箱可用——AI 没接 MCP 也能照着改。
+/// 卡片的分寸（用户反馈"看不出这是个啥"）：
+/// - 用色板 + 字体**画一个迷你界面**（标题条 / 正文行 / 按钮），让人一眼看出气质；
+///   比截图省事（不依赖外部图片）、比英文 tagline 直观；
+/// - 底部一排小圆点展示主题色；分类用中文（英文分类名看不懂是用户原话）。
+///
+/// 布局：WrapPanel 按窗口宽度自动换列，只允许竖向滚动（显式关掉横向滚动条）。
 /// </summary>
 public partial class MainWindow
 {
@@ -30,15 +31,12 @@ public partial class MainWindow
     private Grid? _galleryPanel;
     private StackPanel? _galleryCards;
     private TextBlock? _galleryCount;
+    private WrapPanel? _galleryChips;
     private string _galleryCategory = "";      // "" = 全部
     private string _gallerySearch = "";
 
     // ---------------- 数据 ----------------
 
-    /// <summary>
-    /// 读随包索引。agentDir 取自启动时的探针目录定位（exe 旁 agent\）。
-    /// 读不到就明确说"库缺失"，不显示一个空面板让人以为没数据。
-    /// </summary>
     private DesignIndex? LoadDesignIndex()
     {
         if (_designIndex != null) return _designIndex;
@@ -67,7 +65,7 @@ public partial class MainWindow
 
     // ---------------- 入口 ----------------
 
-    /// <summary>首页/菜单的「设计参考」入口：构建（首次）并显示面板。</summary>
+    /// <summary>工程库页面里的「设计参考」视图：与工程列表互斥显示在同一内容区。</summary>
     private void ShowDesignGallery()
     {
         var index = LoadDesignIndex();
@@ -79,11 +77,8 @@ public partial class MainWindow
                 + "如果是自己拷贝出来的版本，这部分文件可能没带上，重装一次即可。");
             return;
         }
-        if (_galleryPanel == null)
-        {
-            BuildGalleryPanel(index);
-        }
-        // 面板与工程库同层叠放（工程库 LibraryRoot 也是整屏覆盖）
+        if (_galleryPanel == null) BuildGalleryPanel(index);
+        LibraryContent.Visibility = Visibility.Collapsed;   // 工程列表让位（同一内容区）
         _galleryPanel!.Visibility = Visibility.Visible;
         RefreshGallery();
     }
@@ -91,28 +86,34 @@ public partial class MainWindow
     private void HideDesignGallery()
     {
         if (_galleryPanel != null) _galleryPanel.Visibility = Visibility.Collapsed;
+        LibraryContent.Visibility = Visibility.Visible;
     }
 
-    // ---------------- 面板构建 ----------------
+    // ---------------- 面板构建（挂在工程库页面的内容区里） ----------------
 
     private void BuildGalleryPanel(DesignIndex index)
     {
-        var root = new Grid { Background = (Brush)FindResource("BgBrush"), Visibility = Visibility.Collapsed };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var root = new Grid
+        {
+            Margin = new Thickness(28, 0, 28, 8),
+            Visibility = Visibility.Collapsed,
+        };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 标题行
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // chips
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // ---- 头部：返回 + 标题 + 搜索 ----
-        var head = new Grid { Margin = new Thickness(20, 14, 20, 6) };
+        // ---- 标题行：返回 + 说明 + 搜索 ----
+        var head = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var back = new Button
         {
-            Content = "← 返回",
+            Content = "← 返回工程库",
             Padding = new Thickness(10, 4, 10, 4),
             Margin = new Thickness(0, 0, 14, 0),
+            VerticalAlignment = VerticalAlignment.Center,
             Cursor = System.Windows.Input.Cursors.Hand,
             Style = TryFindResource("Btn") as Style,
         };
@@ -124,15 +125,15 @@ public partial class MainWindow
         titlePanel.Children.Add(new TextBlock
         {
             Text = "设计参考",
-            FontSize = 18,
+            FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextBrush"),
         });
         titlePanel.Children.Add(new TextBlock
         {
-            Text = $"{index.Items.Count} 个产品的设计系统 · 来源 {index.Source.Repo} @ "
-                   + $"{index.Source.Commit[..7]}（{index.Source.License}）· 点卡片取规则或复制提示词",
-            FontSize = 11,
+            Text = $"{index.Items.Count} 个产品的设计系统 · 来源 {index.Source.Repo} "
+                   + $"@{index.Source.Commit[..7]}（{index.Source.License}）· 点卡片取规则或复制提示词",
+            FontSize = 10.5,
             Foreground = (Brush)FindResource("TextDimBrush"),
             Margin = new Thickness(0, 2, 0, 0),
         });
@@ -141,7 +142,7 @@ public partial class MainWindow
 
         var search = new TextBox
         {
-            Width = 220,
+            Width = 200,
             Padding = new Thickness(7, 4, 7, 4),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
@@ -149,7 +150,7 @@ public partial class MainWindow
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
             Foreground = (Brush)FindResource("TextBrush"),
-            ToolTip = "按品牌名或风格词过滤",
+            ToolTip = "按品牌名 / 风格词 / 分类过滤",
         };
         search.TextChanged += (_, _) =>
         {
@@ -161,8 +162,8 @@ public partial class MainWindow
         Grid.SetRow(head, 0);
         root.Children.Add(head);
 
-        // ---- 分类 chip 行 ----
-        var chips = new WrapPanel { Margin = new Thickness(20, 2, 20, 6) };
+        // ---- 分类 chips（中文） ----
+        _galleryChips = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         void AddChip(string label, string value)
         {
             var chip = new System.Windows.Controls.Primitives.ToggleButton
@@ -178,30 +179,36 @@ public partial class MainWindow
             chip.Click += (_, _) =>
             {
                 _galleryCategory = value;
-                foreach (var c in chips.Children)
+                foreach (var c in _galleryChips!.Children)
                     if (c is System.Windows.Controls.Primitives.ToggleButton tb)
                         tb.IsChecked = (string)tb.Tag == value;
                 RefreshGallery();
             };
-            chips.Children.Add(chip);
+            _galleryChips.Children.Add(chip);
         }
         AddChip("全部", "");
-        foreach (var cat in index.Categories) AddChip(cat, cat);
-        Grid.SetRow(chips, 1);
-        root.Children.Add(chips);
+        foreach (var item in index.Items)
+        {
+            if (_galleryChips.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()
+                .Any(b => (string)b.Tag == item.Category)) continue;
+            AddChip(item.CategoryZh, item.Category);
+        }
+        Grid.SetRow(_galleryChips, 1);
+        root.Children.Add(_galleryChips);
 
-        // ---- 卡片区 ----
+        // ---- 卡片区：只允许竖向滚动 ----
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(20, 0, 20, 16),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,   // 只竖向，不许左右滑
+            Padding = new Thickness(0, 0, 6, 0),
         };
         var stack = new StackPanel();
         _galleryCount = new TextBlock
         {
             FontSize = 11,
             Foreground = (Brush)FindResource("TextDimBrush"),
-            Margin = new Thickness(2, 0, 0, 8),
+            Margin = new Thickness(2, 0, 0, 6),
         };
         stack.Children.Add(_galleryCount);
         _galleryCards = new StackPanel();
@@ -210,18 +217,15 @@ public partial class MainWindow
         Grid.SetRow(scroll, 2);
         root.Children.Add(scroll);
 
-        // 与工程库同层（LibraryRoot 的父容器），覆盖整个内容区
-        if (LibraryRoot.Parent is Panel parentPanel)
-        {
-            Grid.SetRow(root, Grid.GetRow(LibraryRoot));
-            Grid.SetRowSpan(root, Grid.GetRowSpan(LibraryRoot));
-            parentPanel.Children.Add(root);
-        }
+        // 挂在工程库页面的内容格（与 LibraryContent 同格互斥）
+        var host = (Grid)LibraryContent.Parent;
+        Grid.SetRow(root, Grid.GetRow(LibraryContent));
+        Grid.SetRowSpan(root, Grid.GetRowSpan(LibraryContent));
+        host.Children.Add(root);
         _galleryPanel = root;
 
-        // 初始选中「全部」
-        if (chips.Children.Count > 0 &&
-            chips.Children[0] is System.Windows.Controls.Primitives.ToggleButton first)
+        if (_galleryChips.Children.Count > 0 &&
+            _galleryChips.Children[0] is System.Windows.Controls.Primitives.ToggleButton first)
             first.IsChecked = true;
     }
 
@@ -238,13 +242,13 @@ public partial class MainWindow
                     || i.Name.Contains(_gallerySearch, StringComparison.OrdinalIgnoreCase)
                     || i.Tagline.Contains(_gallerySearch, StringComparison.OrdinalIgnoreCase)
                     || i.Slug.Contains(_gallerySearch, StringComparison.OrdinalIgnoreCase)
-                    || i.Category.Contains(_gallerySearch, StringComparison.OrdinalIgnoreCase)))
+                    || i.CategoryZh.Contains(_gallerySearch, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
         _galleryCount.Text = filtered.Count == 0
             ? "没有匹配的设计系统"
             : $"{filtered.Count} 个设计系统"
-              + (_galleryCategory.Length > 0 ? $"，分类「{_galleryCategory}」" : "");
+              + (_galleryCategory.Length > 0 ? $"，分类「{ViewZh(filtered[0].Category)}」" : "");
 
         _galleryCards.Children.Clear();
         string? lastCategory = null;
@@ -254,16 +258,15 @@ public partial class MainWindow
             if (item.Category != lastCategory)
             {
                 lastCategory = item.Category;
-                // 只在「全部」视图下显示分组标题；选了分类就不重复标题
                 if (_galleryCategory.Length == 0)
                 {
                     _galleryCards.Children.Add(new TextBlock
                     {
-                        Text = item.Category,
+                        Text = item.CategoryZh,
                         FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = (Brush)FindResource("TextDimBrush"),
-                        Margin = new Thickness(2, 12, 0, 6),
+                        Margin = new Thickness(2, 10, 0, 6),
                     });
                 }
                 grid = new WrapPanel();
@@ -273,66 +276,133 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>卡片：三条色带 + 名称 + 一句话风格 + 分类。整卡可点（不截缩略图）。</summary>
+    private string ViewZh(string category)
+        => _designIndex?.Items.FirstOrDefault(i => i.Category == category)?.CategoryZh ?? category;
+
+    /// <summary>取色，失败给中性灰（DESIGN.md 的色值格式略有差异）。</summary>
+    private static Color ParseColor(string hex, Color fallback)
+    {
+        try { return (Color)ColorConverter.ConvertFromString(hex); }
+        catch { return fallback; }
+    }
+
+    /// <summary>按亮度判断深浅，决定迷你界面里的文字/线条用什么颜色。</summary>
+    private static bool IsDark(Color c) => (c.R * 0.299 + c.G * 0.587 + c.B * 0.114) < 140;
+
+    /// <summary>
+    /// 卡片：用该设计的色板画一个迷你界面（标题条 / 正文行 / 按钮），下面一排小圆点
+    /// 展示主题色，再下面是品牌名与分类。不依赖截图，永远清晰。
+    /// </summary>
     private Border BuildDesignCard(DesignSystemItem item)
     {
-        var swatches = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        var colors = item.Colors.Count > 0 ? item.Colors : new List<string> { "#333333", "#555555", "#777777" };
-        foreach (var hex in colors.Take(3))
+        var primary = ParseColor(item.Colors.ElementAtOrDefault(0) ?? "#5E6AD2",
+                                 Color.FromRgb(0x5E, 0x6A, 0xD2));
+        var secondary = ParseColor(item.Colors.ElementAtOrDefault(1) ?? "#8A8A94",
+                                   Color.FromRgb(0x8A, 0x8A, 0x94));
+        var surface = ParseColor(item.Colors.ElementAtOrDefault(2) ?? "#1B1B20",
+                                 Color.FromRgb(0x1B, 0x1B, 0x20));
+        var onSurface = IsDark(surface) ? Colors.White : Color.FromRgb(0x18, 0x18, 0x1C);
+
+        // 迷你界面：底色 = 第三个色（通常是背景/表面），标题条与按钮用主色
+        var preview = new Border
         {
-            Border swatch = new()
+            Height = 88,
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(surface),
+            Padding = new Thickness(9, 8, 9, 8),
+        };
+        var pv = new StackPanel();
+        var topRow = new StackPanel { Orientation = Orientation.Horizontal };
+        for (int i = 0; i < 3; i++)
+            topRow.Children.Add(new System.Windows.Shapes.Ellipse
             {
-                Height = 26,
-                Width = 52,
-                CornerRadius = new CornerRadius(3),
-                Margin = new Thickness(0, 0, 6, 0),
-            };
-            try { swatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
-            catch { swatch.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)); }
-            swatches.Children.Add(swatch);
+                Width = 5,
+                Height = 5,
+                Margin = new Thickness(0, 0, 3, 0),
+                Fill = new SolidColorBrush(Color.FromArgb(0x66, onSurface.R, onSurface.G, onSurface.B)),
+            });
+        pv.Children.Add(topRow);
+        pv.Children.Add(new Border
+        {
+            Height = 7,
+            Width = 62,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(2),
+            Margin = new Thickness(0, 7, 0, 0),
+            Background = new SolidColorBrush(primary),
+        });
+        for (int i = 0; i < 2; i++)
+            pv.Children.Add(new Border
+            {
+                Height = 4,
+                Width = i == 0 ? 108 : 84,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(2),
+                Margin = new Thickness(0, 5, 0, 0),
+                Background = new SolidColorBrush(Color.FromArgb((byte)(i == 0 ? 0xAA : 0x66),
+                    secondary.R, secondary.G, secondary.B)),
+            });
+        pv.Children.Add(new Border
+        {
+            Height = 13,
+            Width = 40,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(0, 8, 0, 0),
+            Background = new SolidColorBrush(primary),
+        });
+        preview.Child = pv;
+
+        // 主题色小圆点
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(1, 7, 0, 0) };
+        foreach (var hex in item.Colors.Take(5))
+        {
+            dots.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Margin = new Thickness(0, 0, 4, 0),
+                Fill = new SolidColorBrush(ParseColor(hex, Color.FromRgb(0x44, 0x44, 0x4C))),
+                Stroke = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+                StrokeThickness = 1,
+                ToolTip = hex,
+            });
         }
 
         var panel = new StackPanel();
-        panel.Children.Add(swatches);
+        panel.Children.Add(preview);
+        panel.Children.Add(dots);
         panel.Children.Add(new TextBlock
         {
             Text = item.Name,
-            FontSize = 13.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextBrush"),
+            Margin = new Thickness(0, 7, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         panel.Children.Add(new TextBlock
         {
-            Text = item.Tagline,
-            FontSize = 10.5,
-            Foreground = (Brush)FindResource("TextDimBrush"),
-            TextWrapping = TextWrapping.Wrap,
-            Height = 30,
-            Margin = new Thickness(0, 3, 0, 0),
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = item.CategoryShort + (item.Font.Length > 0 ? "　·　" + item.Font : ""),
+            Text = item.CategoryZh + (item.Font.Length > 0 ? "　·　" + item.Font : ""),
             FontSize = 10,
             Foreground = (Brush)FindResource("TextDimBrush"),
-            Opacity = 0.75,
-            Margin = new Thickness(0, 5, 0, 0),
+            Opacity = 0.8,
+            Margin = new Thickness(0, 3, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
 
         var card = new Border
         {
-            Width = 196,
+            Width = 188,
             Margin = new Thickness(0, 0, 10, 10),
-            Padding = new Thickness(10, 10, 10, 10),
+            Padding = new Thickness(9),
             CornerRadius = new CornerRadius(7),
             Background = (Brush)FindResource("Panel2Brush"),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
             Child = panel,
-            ToolTip = "点击查看设计规则 / 复制提示词",
+            ToolTip = item.Tagline + "（点击查看规则 / 复制提示词）",
         };
         card.MouseLeftButtonUp += (_, _) => ShowDesignDetail(item);
         return card;
@@ -344,62 +414,68 @@ public partial class MainWindow
     {
         var dim = (Brush)FindResource("TextDimBrush");
         var text = (Brush)FindResource("TextBrush");
-        var accent = (Brush)FindResource("AccentLightBrush");
 
-        var body = new StackPanel { Width = 560 };
-        body.Children.Add(new TextBlock
+        var body = new StackPanel { Width = 580 };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        titleRow.Children.Add(new TextBlock
         {
             Text = item.Name,
             FontSize = 17,
             FontWeight = FontWeights.SemiBold,
             Foreground = text,
         });
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = "　" + item.CategoryZh,
+            FontSize = 11.5,
+            Foreground = dim,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 2),
+        });
+        body.Children.Add(titleRow);
         body.Children.Add(new TextBlock
         {
-            Text = $"{item.Category}　·　{item.Tagline}",
+            Text = item.Tagline,
             FontSize = 11.5,
             Foreground = dim,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 3, 0, 0),
         });
 
-        // 色板
-        body.Children.Add(Views.ModalShell.Section("色板"));
+        body.Children.Add(Views.ModalShell.Section("配色与字体"));
         var swatchRow = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var hex in item.Colors)
         {
             var col = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
-            var box = new Border
+            col.Children.Add(new Border
             {
                 Width = 64,
-                Height = 34,
+                Height = 32,
                 CornerRadius = new CornerRadius(4),
                 BorderBrush = (Brush)FindResource("BorderBrush"),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 3),
-            };
-            try { box.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
-            catch { box.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)); }
-            col.Children.Add(box);
+                Background = new SolidColorBrush(ParseColor(hex, Color.FromRgb(0x33, 0x33, 0x33))),
+            });
             col.Children.Add(new TextBlock { Text = hex, FontSize = 10, Foreground = dim });
             swatchRow.Children.Add(col);
         }
-        body.Children.Add(swatchRow);
-
         if (item.Font.Length > 0)
         {
-            body.Children.Add(new TextBlock
+            swatchRow.Children.Add(new TextBlock
             {
                 Text = "字体：" + item.Font,
                 FontSize = 12,
                 Foreground = text,
-                Margin = new Thickness(0, 8, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
             });
         }
+        body.Children.Add(swatchRow);
 
         if (item.Dos.Count > 0)
         {
-            Views.ModalShell.Section("Do's & Don'ts（节选）");
+            body.Children.Add(Views.ModalShell.Section("Do's & Don'ts（节选）"));
             foreach (var line in item.Dos)
             {
                 body.Children.Add(new TextBlock
@@ -413,11 +489,7 @@ public partial class MainWindow
             }
         }
 
-        var panel = new StackPanel();
-        panel.Children.Add(body);
-
-        // 两个复制按钮 + 关闭。提示词两段式：带 MCP 让 AI 自己查库；不带 MCP 把关键
-        // tokens 内联进提示词——没接 MCP 的 AI 也能照着改，这是"开箱可用"的关键。
+        // 提示词两段式：带 MCP 让 AI 自己查库；不带 MCP 把 tokens 内联——没接 MCP 也能用
         var promptWithMcp =
             $"请用 QScope 的 MCP 工具把界面改成 {item.Name} 的风格：\n"
             + $"1) 调用 get_design_system(name=\"{item.Slug}\") 读取该设计系统的完整规则；\n"
@@ -437,14 +509,26 @@ public partial class MainWindow
         inlineTokens.AppendLine("- 不要只改颜色，间距、圆角与层次也要按该风格处理。");
         var promptPlain = inlineTokens.ToString();
 
-        // 关闭按钮的窗口引用晚绑：回调定义在 Create 之前，用局部变量接住
+        var panel = new StackPanel();
+        panel.Children.Add(body);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "复制提示词后粘贴给你的 AI：带 MCP 的版本会让它自己读取完整设计规则；"
+                 + "不带 MCP 的版本已把配色/字体/约束写进提示词，任意 AI 都能直接用。",
+            FontSize = 10.5,
+            Foreground = dim,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 12, 0, 0),
+        });
+
+        // 关闭按钮的窗口引用晚绑（回调定义在 Create 之前）
         Window? dlg = null;
         panel.Children.Add(Views.ModalShell.Buttons(
-            ("复制提示词（不带 MCP）", false, () => CopyToClipboard(promptPlain, "提示词已复制（可直接粘贴给任意 AI）")),
-            ("复制提示词（带 MCP）", false, () => CopyToClipboard(promptWithMcp, "提示词已复制（AI 会自己调 get_design_system 取规则）")),
+            ("复制（不带 MCP）", false, () => CopyToClipboard(promptPlain, "提示词已复制（可直接粘贴给任意 AI）")),
+            ("复制（带 MCP）", false, () => CopyToClipboard(promptWithMcp, "提示词已复制（AI 会自己调 get_design_system 取规则）")),
             ("关闭", true, () => dlg?.Close())));
 
-        dlg = Views.ModalShell.Create(this, "设计参考 · " + item.Name, 620, panel);
+        dlg = Views.ModalShell.Create(this, "设计参考 · " + item.Name, 660, panel);
         dlg.ShowDialog();
     }
 

@@ -327,14 +327,18 @@ internal static class ScenesWeb
             show.Invoke(Ctx.Win, null);
             var panel = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "_galleryPanel");
             Ctx.Check("设计参考：面板已显示", panel.Visibility == Visibility.Visible);
+            var libContent = (System.Windows.Controls.ScrollViewer)Ctx.Field(Ctx.Win, "LibraryContent");
+            Ctx.Check("设计参考：与工程列表同格互斥（工程列表已让位）",
+                libContent.Visibility == Visibility.Collapsed);
             var cardsHost = (System.Windows.Controls.StackPanel)Ctx.Field(Ctx.Win, "_galleryCards");
             int cardCount = Ctx.All<System.Windows.Controls.Border>(cardsHost)
-                .Count(b => Math.Abs(b.Width - 196) < 1);
+                .Count(b => Math.Abs(b.Width - 188) < 1);
             Ctx.Check("设计参考：卡片全部渲染（83 个）", cardCount == 83, "实际 " + cardCount);
-            Ctx.Check("设计参考：按分类分组（组标题存在）",
+            Ctx.Check("设计参考：按分类分组（中文组标题存在）",
                 Ctx.All<System.Windows.Controls.TextBlock>(cardsHost)
-                    .Any(t => (t.Text ?? "") == "AI & LLM Platforms"));
-            Ctx.Element("design-gallery", panel, 1000, false, 620);
+                    .Any(t => (t.Text ?? "") == "AI 与模型"));
+            var libRoot = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "LibraryRoot");
+            Ctx.Element("design-gallery", libRoot, 1200, false, 700);
 
             // 搜索过滤：搜 "stripe" 应该只剩 1 张卡
             var search = Ctx.All<System.Windows.Controls.TextBox>(panel)
@@ -343,7 +347,7 @@ internal static class ScenesWeb
             {
                 search.Text = "stripe";
                 int filtered = Ctx.All<System.Windows.Controls.Border>(cardsHost)
-                    .Count(b => Math.Abs(b.Width - 196) < 1);
+                    .Count(b => Math.Abs(b.Width - 188) < 1);
                 Ctx.Check("设计参考：搜索过滤生效（stripe → 1 张）", filtered == 1, "实际 " + filtered);
                 search.Text = "";
             }

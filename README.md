@@ -6,7 +6,7 @@
 
 **看得见、改得动、能回写源码**
 
-[![version](https://img.shields.io/badge/version-v1.3.5-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![version](https://img.shields.io/badge/version-v1.3.6-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
 [![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
 [![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)

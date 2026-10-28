@@ -32,6 +32,22 @@ public sealed class DesignSystemItem
     [JsonPropertyName("font")] public string Font { get; set; } = "";
     [JsonPropertyName("dos")] public List<string> Dos { get; set; } = new();
 
+    /// <summary>分类中文名（chip 与分组标题都用这个——英文分类名用户看不懂）。</summary>
+    public string CategoryZh => Category switch
+    {
+        "AI & LLM Platforms" => "AI 与模型",
+        "Developer Tools & IDEs" => "开发者工具",
+        "Backend, Database & DevOps" => "后端与运维",
+        "Productivity & SaaS" => "生产力工具",
+        "Design & Creative Tools" => "设计工具",
+        "Fintech & Crypto" => "金融与加密",
+        "E-commerce & Retail" => "电商与零售",
+        "Media & Consumer Tech" => "媒体与消费",
+        "Automotive" => "汽车",
+        "Retro Web · DESIGN.md Nostalgia" => "怀旧网页",
+        _ => Category,
+    };
+
     /// <summary>卡片的分类小字（长分类名缩一下，卡片上放不下）。</summary>
     public string CategoryShort => Category switch
     {
