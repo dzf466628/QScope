@@ -153,8 +153,9 @@ public static class AndroidInput
 }
 
 /// <summary>
-/// 系统级操作：夜间模式、启动/停止应用。这些是**真的能在运行时改外观**的少数几项，
-/// 不需要重新编译——所以在"改属性要重建"的限制下，它们值得单独给出来。
+/// 系统级操作。目前只有夜间模式（`cmd uimode night`）——它是**少数能在运行时改外观、
+/// 不用重新编译**的项，正好补上"改属性要重建"这个限制下的即时反馈缺口。
+/// （应用启动/停止曾经写过，但没有调用方，已删；需要时再加。）
 /// </summary>
 public static class AndroidSystem
 {
@@ -173,38 +174,5 @@ public static class AndroidSystem
                   && !output.Contains("Error", StringComparison.OrdinalIgnoreCase);
         return (ok, ok ? $"已切换到{(on ? "深色" : "浅色")}模式"
                        : "切换失败（Android 10 以下没有 cmd uimode）：\n" + output);
-    }
-
-    /// <summary>列出第三方应用包名（`pm list packages -3`）。</summary>
-    public static List<string> ThirdPartyPackages(string adb, string? serial)
-    {
-        var (_, output) = AndroidBridge.Run(adb, $"{SerialArg(serial)}shell pm list packages -3", 15000);
-        var list = new List<string>();
-        foreach (string raw in output.Split('\n'))
-        {
-            string line = raw.Trim();
-            if (!line.StartsWith("package:", StringComparison.Ordinal)) continue;
-            string pkg = line["package:".Length..].Trim();
-            if (pkg.Length > 0) list.Add(pkg);
-        }
-        return list;
-    }
-
-    /// <summary>按包名启动（用 monkey 的 LAUNCHER 意图，比 am start -n 更不依赖具体 Activity 名）。</summary>
-    public static (bool Ok, string Message) Launch(string adb, string? serial, string package)
-    {
-        if (string.IsNullOrWhiteSpace(package)) return (false, "包名不能为空");
-        var (code, output) = AndroidBridge.Run(
-            adb, $"{SerialArg(serial)}shell monkey -p {package} -c android.intent.category.LAUNCHER 1", 15000);
-        bool ok = code == 0 && !output.Contains("No activities found", StringComparison.OrdinalIgnoreCase);
-        return (ok, ok ? $"已启动 {package}" : $"启动失败：\n{output}");
-    }
-
-    public static (bool Ok, string Message) ForceStop(string adb, string? serial, string package)
-    {
-        if (string.IsNullOrWhiteSpace(package)) return (false, "包名不能为空");
-        var (code, output) = AndroidBridge.Run(
-            adb, $"{SerialArg(serial)}shell am force-stop {package}", 10000);
-        return (code == 0, code == 0 ? $"已停止 {package}" : output);
     }
 }

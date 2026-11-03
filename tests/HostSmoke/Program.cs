@@ -1283,9 +1283,55 @@ static bool RunAndroidUiDumpChecks()
     }
     catch { /* 留 false */ }
     Check("临时目录可写", writable, tmpDir);
+
+    // ---- 带超时的流复制（截图卡死的那个 bug 类）----
+    // 真实场景：adb 卡住不关 stdout → CopyTo 永不返回 → 只靠 WaitForExit 的超时是摆设，
+    // RunAsync 的忙碌状态解不开，整排按钮会一直灰着。
+    using (var src = new MemoryStream(new byte[] { 0x89, 0x50, 0x4E, 0x47 }))
+    using (var dst = new MemoryStream())
+    {
+        Check("正常流：复制成功且内容一致",
+            AndroidUiDump.TryCopyWithTimeout(src, dst, 2000) && dst.ToArray().Length == 4);
+    }
+
+    var hung = new HangingStream();
+    var sink = new MemoryStream();
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    bool finished = AndroidUiDump.TryCopyWithTimeout(hung, sink, 300);
+    sw.Stop();
+    Check("永不返回的流：按超时返回 false，不会卡死", !finished, "居然返回了 true");
+    Check($"超时后确实及时返回（{sw.ElapsedMilliseconds}ms < 3000ms）", sw.ElapsedMilliseconds < 3000,
+        sw.ElapsedMilliseconds + "ms");
+
+    // ---- MCP 快照：包名回退与结构 ----
+    // 调用方（手动抓取）不传包名时，如果快照里 package 永远是空串，
+    // AI 就看不到"这是哪个应用"。所以要从节点自带 package 属性里取。
+    string sandbox = Path.Combine(Path.GetTempPath(), "qscope_mcp_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(sandbox);
+    try
+    {
+        // 走测试接缝，不要依赖 TEMP 环境变量（GetTempPath 不一定认，会写进用户真实快照）
+        AndroidMcpBridge.DirOverride = sandbox;
+        var snapRoots = new List<AndroidUiNode>
+        {
+            new() { Cls = "android.widget.FrameLayout", Package = "cc.duadu.ceshiandroid" },
+        };
+        int written = AndroidMcpBridge.WriteSnapshot("192.168.0.5:41234", null, snapRoots, "tok123");
+        string json = File.Exists(AndroidMcpBridge.SnapshotPath)
+            ? File.ReadAllText(AndroidMcpBridge.SnapshotPath) : "";
+        Check("快照已写出且节点数为 1", written == 1 && json.Length > 0, $"written={written}");
+        Check("包名从节点回退（调用方没传）",
+            json.Contains("cc.duadu.ceshiandroid"), json.Length > 200 ? json[..200] : json);
+        Check("快照带会话令牌与设备号",
+            json.Contains("\"token\":\"tok123\"") && json.Contains("192.168.0.5:41234"));
+    }
+    finally
+    {
+        AndroidMcpBridge.DirOverride = null;
+        try { Directory.Delete(sandbox, true); } catch { /* 删不掉不影响结论 */ }
+    }
     return ok;
 }
-
 // 界面树的搜索过滤与属性表：纯逻辑，喂构造的树即可。
 // 过滤的核心语义是「保留命中节点的祖先链」——只留命中节点会让树失去层级，
 // 用户看到孤零零一个 Button 挂在根上，反而不知道它在哪个卡片里。
@@ -1553,9 +1599,6 @@ static bool RunAndroidInputChecks()
     Check("弹窗之外的区域仍命中主界面",
         ReferenceEquals(AndroidUiTree.HitTest(stack, 400, 400), page));
 
-    Check("路径：根是 0，子 0/0，孙 0/0/0",
-        AndroidUiTree.PathOf(roots, b) == "0/0/0", AndroidUiTree.PathOf(roots, b));
-
     // 文本转义
     Check("空格转成 %s", AndroidInput.EscapeText("hello world") == "hello%sworld",
         AndroidInput.EscapeText("hello world"));
@@ -1736,4 +1779,23 @@ static bool RunAndroidFileAndUndoChecks()
         try { Directory.Delete(dir, true); } catch { /* 临时目录删不掉不影响结论 */ }
     }
     return ok;
+}
+
+/// <summary>模拟"卡住不返回"的流：Read 永远阻塞。用来钉住读流必须有超时。</summary>
+internal sealed class HangingStream : Stream
+{
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => 0; set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        Thread.Sleep(5000);   // 比测试超时长得多：没有超时就会挂住
+        return 0;
+    }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

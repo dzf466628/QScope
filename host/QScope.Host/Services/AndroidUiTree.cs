@@ -127,26 +127,4 @@ public static class AndroidUiTree
         }
         return node;   // 没有子节点接住，就是它自己
     }
-
-    /// <summary>从根到该节点的路径（按 index 链），用于在树里重新定位同一个节点。</summary>
-    public static string PathOf(List<AndroidUiNode> roots, AndroidUiNode target)
-    {
-        for (int i = 0; i < roots.Count; i++)
-        {
-            var path = PathIn(roots[i], target, i.ToString());
-            if (path != null) return path;
-        }
-        return "";
-    }
-
-    private static string? PathIn(AndroidUiNode node, AndroidUiNode target, string prefix)
-    {
-        if (ReferenceEquals(node, target)) return prefix;
-        for (int i = 0; i < node.Children.Count; i++)
-        {
-            var found = PathIn(node.Children[i], target, prefix + "/" + i);
-            if (found != null) return found;
-        }
-        return null;
-    }
 }

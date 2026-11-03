@@ -245,7 +245,14 @@ public static class AndroidUiDump
             if (p == null) return null;
 
             using var buffer = new MemoryStream();
-            p.StandardOutput.BaseStream.CopyTo(buffer);
+            // 读流必须也带超时：只靠 WaitForExit 是不够的——如果 adb 卡住不关 stdout，
+            // CopyTo 会永远阻塞，WaitForExit 根本轮不到执行，"超时"就成了摆设。
+            // 后果不只是这次截图失败：RunAsync 的忙碌状态解不开，整排按钮会一直灰着。
+            if (!TryCopyWithTimeout(p.StandardOutput.BaseStream, buffer, timeoutMs))
+            {
+                try { p.Kill(true); } catch { /* 已退出 */ }
+                return null;
+            }
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(true); } catch { /* 已退出 */ }
@@ -304,6 +311,24 @@ public static class AndroidUiDump
                 try { File.Delete(tempCopy); } catch { /* 被占用就留给系统清理 */ }
             }
         }
+    }
+
+    /// <summary>
+    /// 带超时的流复制。
+    ///
+    /// 单独抽出来是因为它是**唯一能测到"阻塞不返回"这个 bug 类**的地方：
+    /// 直接测 Screenshot 需要一个真的会卡住的 adb，而这里喂一个永不返回的 Stream 就行。
+    /// 语义：超时返回 false，且不强杀调用方线程（后台任务留着自生自灭，
+    /// 由调用方 Kill 进程让流断掉，那个任务随之结束）。
+    /// </summary>
+    public static bool TryCopyWithTimeout(Stream source, Stream target, int timeoutMs)
+    {
+        Task copy = Task.Run(() =>
+        {
+            try { source.CopyTo(target); }
+            catch { /* 进程被 kill 时流会断，交给调用方判定结果 */ }
+        });
+        return copy.Wait(timeoutMs);
     }
 
     /// <summary>

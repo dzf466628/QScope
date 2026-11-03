@@ -17,7 +17,14 @@ namespace QScope.Host.Services;
 /// </summary>
 public static class AndroidMcpBridge
 {
-    public static string Dir => Path.Combine(Path.GetTempPath(), "qscope-mcp");
+    /// <summary>
+    /// 测试接缝：把快照目录指到沙箱里。
+    /// 不能靠改 TEMP 环境变量——`Path.GetTempPath()` 不一定认运行时改的那个值，
+    /// 测试就会写进用户真实的快照（已经踩过一次）。生产代码不设它。
+    /// </summary>
+    internal static string? DirOverride = null;
+
+    public static string Dir => DirOverride ?? Path.Combine(Path.GetTempPath(), "qscope-mcp");
     public static string SnapshotPath => Path.Combine(Dir, "android.json");
 
     /// <summary>写入快照，返回节点数。写失败不抛（MCP 是附加能力，不能影响抓取本身）。</summary>
@@ -51,6 +58,14 @@ public static class AndroidMcpBridge
 
         for (int i = 0; i < roots.Count; i++) Walk(roots[i], i.ToString(), null);
 
+        // 包名优先用调用方给的；没给就从节点里取（每个 node 都带 package 属性）——
+        // 否则这个字段永远是空串，AI 看不到"这是哪个应用"。
+        string resolvedPackage = !string.IsNullOrWhiteSpace(package)
+            ? package!
+            : roots.SelectMany(r => r.Walk())
+                   .Select(n => n.Package)
+                   .FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+
         try
         {
             Directory.CreateDirectory(Dir);
@@ -62,7 +77,7 @@ public static class AndroidMcpBridge
                 token,
                 exportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 serial = serial ?? "",
-                package = package ?? "",
+                package = resolvedPackage,
                 windowCount = roots.Count,
                 nodeCount = nodes.Count,
                 nodes,

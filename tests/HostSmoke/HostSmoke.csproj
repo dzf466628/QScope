@@ -45,6 +45,8 @@
     <Compile Include="..\..\host\QScope.Host\Services\AndroidInput.cs" Link="AndroidInput.cs" />
     <!-- 改动历史与撤销：撤销是"把那条属性改回去"，不是整文件回滚。 -->
     <Compile Include="..\..\host\QScope.Host\Services\AndroidHistory.cs" Link="AndroidHistory.cs" />
+    <!-- MCP 快照：扁平节点 + parent 指针的结构，以及包名回退。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidMcpBridge.cs" Link="AndroidMcpBridge.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
