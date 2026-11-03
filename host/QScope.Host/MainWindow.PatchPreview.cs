@@ -200,44 +200,6 @@ public partial class MainWindow : Window
                 body.Children.Add(new TextBlock { Text = "· " + s, Foreground = YellowBrushRef(), TextWrapping = TextWrapping.Wrap });
         }
 
-        // 改过 objectName：把「工程里还有谁引用了旧名字」列出来。
-        // 回写只改 setObjectName 那一处，引用一律不碰——跨文件改不干净就是静默失效
-        // （控件还在、QSS 的 #id 失效），比直接报错难查得多。点一行可用 VSCode 打开定位。
-        if (patch.RenameRefs is { Count: > 0 })
-        {
-            var firstRef = patch.RenameRefs[0];
-            body.Children.Add(new TextBlock
-            {
-                Text = $"⚠ 已改名 {firstRef.Old} → {firstRef.New}：下面 {patch.RenameRefs.Count} 处仍引用旧名字（不会自动修改）",
-                Foreground = YellowBrushRef(),
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 12, 0, 2),
-            });
-            foreach (var r in patch.RenameRefs)
-            {
-                string shown = r.File;
-                var projRoot = _current?.Path;
-                if (!string.IsNullOrEmpty(projRoot)
-                    && shown.StartsWith(projRoot, StringComparison.OrdinalIgnoreCase))
-                    shown = shown[projRoot.Length..].TrimStart('\\', '/');
-                string target = $"{r.File}:{r.Line}";
-                var line = new TextBlock
-                {
-                    Text = $"{shown}:{r.Line}   {r.Text}",
-                    Foreground = DimBrush,
-                    FontFamily = new FontFamily("Cascadia Mono,Consolas"),
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, 2),
-                    ToolTip = target,
-                    Cursor = Cursors.Hand,
-                };
-                line.MouseLeftButtonUp += (_, _) => OpenInVsCode(target);
-                body.Children.Add(line);
-            }
-        }
-
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
         root.Children.Add(scroll);
         win.Content = root;

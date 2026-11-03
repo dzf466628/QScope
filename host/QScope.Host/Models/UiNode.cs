@@ -288,22 +288,6 @@ public class SourcePatch
     [JsonPropertyName("edits")] public List<PatchEdit>? Edits { get; set; }
     [JsonPropertyName("skipped")] public List<string>? Skipped { get; set; }
     [JsonPropertyName("multiFiles")] public List<MultiFilePatch>? MultiFiles { get; set; }
-    /// <summary>
-    /// 改过 objectName 时，工程里其它仍然引用「旧名字」的位置（探针扫出来的）。
-    /// 只做展示——回写只改定义处的 setObjectName，引用由用户自己决定要不要动。
-    /// </summary>
-    [JsonPropertyName("renameRefs")] public List<RenameRef>? RenameRefs { get; set; }
-}
-
-/// <summary>改名后仍然引用旧名字的一处位置（file:line + 该行原文）。</summary>
-public class RenameRef
-{
-    [JsonPropertyName("file")] public string File { get; set; } = "";
-    [JsonPropertyName("line")] public int Line { get; set; }
-    [JsonPropertyName("text")] public string Text { get; set; } = "";
-    [JsonPropertyName("old")] public string Old { get; set; } = "";
-    [JsonPropertyName("new")] public string New { get; set; } = "";
-    [JsonPropertyName("widget")] public string Widget { get; set; } = "";
 }
 
 public class MultiFilePatch

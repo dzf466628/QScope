@@ -201,12 +201,7 @@ public partial class MainWindow : Window
         var idGroup = NewGroup("标识");
         AddRow(idGroup, "类名", n.Cls);
         AddRow(idGroup, "角色", n.Role);
-        // objectName 可改：回写只改源码里 setObjectName 的字面量，引用交给预览窗列清单。
-        // 快照节点是已关闭的控件，下命令只会落空，所以给只读行。
-        if (n.Snapshot)
-            AddRow(idGroup, "objectName（快照，只读）", n.ObjectName);
-        else
-            AddRow(idGroup, "objectName", MakeNameEditor(n.ObjectName, n.Id));
+        AddRow(idGroup, "objectName", n.ObjectName);
         AddRow(idGroup, "运行时 id", n.Id);
 
         // 文本和字体属于同一组编辑能力，统一放在一个区域，避免来回找属性。
@@ -750,63 +745,6 @@ public partial class MainWindow : Window
         tb.Tag = _propertyCommitters[^1];
         _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop);
         return tb;
-    }
-
-    /// <summary>
-    /// objectName 专用编辑器：回车 / 失焦各提交一次，**不做 300ms 防抖**。
-    ///
-    /// 为什么不用 MakeEditor：防抖会在打字途中连续提交 "b" → "bt" → "btn"，
-    /// 每一版都进 user_changes 和撤销历史，最后补丁还会在同一段区间叠出多条编辑
-    /// （同区间只允许一条，多余的会被去重掉）。改名是一次性动作，敲完再提交才对。
-    ///
-    /// 本地先校验标识符：探针也会校验，但在这里挡住能立刻看到红框，不用等一个来回。
-    /// </summary>
-    private TextBox MakeNameEditor(string value, string nodeId)
-    {
-        var normal = (Brush)FindResource("BorderBrush");
-        var warn = (Brush)FindResource("WarnBrush");
-        var tb = new TextBox
-        {
-            Text = value ?? "",
-            Padding = new Thickness(4, 2, 4, 2),
-            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1C)),
-            Foreground = WhiteBrush,
-            BorderBrush = normal,
-            BorderThickness = new Thickness(1),
-            AcceptsReturn = false,
-        };
-        string original = tb.Text ?? "";
-        void Commit()
-        {
-            if (_rendering) return;
-            string v = (tb.Text ?? "").Trim();
-            if (v == original) { tb.BorderBrush = normal; return; }
-            if (!IsValidObjectName(v))
-            {
-                tb.BorderBrush = warn;
-                AppendLog($"objectName「{v}」不是合法的 Python 标识符（字母或下划线开头，只含字母数字下划线），未提交");
-                return;
-            }
-            tb.BorderBrush = normal;
-            _session.SendCommand($"SET:{nodeId[1..]}:objectName:{v}");
-            original = v;
-        }
-        tb.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter) { Commit(); e.Handled = true; }
-        };
-        tb.LostFocus += (_, _) => Commit();
-        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of("objectName");
-        return tb;
-    }
-
-    private static bool IsValidObjectName(string name)
-    {
-        if (string.IsNullOrEmpty(name)) return false;
-        if (!char.IsLetter(name[0]) && name[0] != '_') return false;
-        foreach (char c in name)
-            if (!char.IsLetterOrDigit(c) && c != '_') return false;
-        return true;
     }
 
     private TextBox MakeSegmentEditor(string value, int segmentIndex, string prop, string nodeId)

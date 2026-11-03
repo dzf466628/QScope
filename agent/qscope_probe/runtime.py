@@ -182,10 +182,6 @@ class ProbeRuntime:
         self._rich_overrides = weakref.WeakKeyDictionary()
         # 记录用户在属性面板改了哪些属性（用于 PATCH 回写）
         self._user_changes = weakref.WeakKeyDictionary()
-        # 改名前的旧 objectName：PATCH_ALL 要用它在工程里找「还有谁引用了旧名字」。
-        # 只报告、不自动改——引用可能跨文件（findChild / QSS #id / getattr），
-        # 改不干净就是静默失效，比报错更难查。见 source_patch.find_name_refs。
-        self._rename_old = weakref.WeakKeyDictionary()
         # 撤销：每个 (控件, 属性) 的"改动前原值"栈（同属性改多次 = 多步可退）。
         # 值语义：字符串 = 用 SET 改回去；None = 原本无覆盖，移除覆盖即回到原状。
         self._undo_history = weakref.WeakKeyDictionary()
@@ -869,9 +865,6 @@ class ProbeRuntime:
         all_copy_conflicts: list[str] = []
         all_change_refs: list[tuple[object, list[str]]] = []
         total_edits = 0
-        # 改名的定义行（setObjectName 字面量所在行）：引用扫描要跳过它，
-        # 否则会把「马上要被改掉的旧名字」当成别处还在引用。
-        rename_def: dict[object, int] = {}
 
         for w in list(self._user_changes.keys()):
             try:
@@ -880,8 +873,6 @@ class ProbeRuntime:
                     continue
                 current = self._build_current(w)
                 patch = source_patch.build_patch(w, src[0], src[1], current)
-                if patch.get("_rename_def_line"):
-                    rename_def[w] = patch["_rename_def_line"]
                 all_change_refs.append((w, patch.get("_committed_changes", [])))
                 all_copy_conflicts.extend(patch.get("conflicts", []))
                 if patch["edits"] or patch.get("file_copies"):
@@ -912,32 +903,6 @@ class ProbeRuntime:
         if total_edits == 0 and not all_skipped and not all_copy_conflicts:
             all_skipped.append("没有检测到任何改动")
 
-        # 改过 objectName 的控件：把「工程里还有谁引用了旧名字」列出来。
-        # 只报告、不自动改——findChild / QSS #id / getattr 的引用可能跨文件，
-        # 认定权交给用户（改不干净就是静默失效，比报错更难查）。
-        rename_refs: list[dict] = []
-        root_dir = self.workdirs[0] if self.workdirs else ""
-        for w in list(self._rename_old.keys()):
-            uc = self._user_changes.get(w) or {}
-            new_name = uc.get("objectName")
-            old_name = self._rename_old.get(w)
-            if not new_name or not old_name or new_name == old_name:
-                continue
-            rec = self.records.get(w)
-            src_file = os.path.abspath(rec[0]) if rec and rec[0] else None
-            src_line = rename_def.get(w)
-            try:
-                hits = source_patch.find_name_refs(
-                    root_dir, old_name, skip_path=src_file, skip_line=src_line)
-            except Exception as e:
-                self.log(f"refs scan error: {e!r}")
-                hits = []
-            for hit in hits:
-                hit["widget"] = f"q{id(w):x}"
-                hit["old"] = old_name
-                hit["new"] = new_name
-            rename_refs.extend(hits)
-
         payload = {
             "id": "all",
             "file": "",
@@ -946,7 +911,6 @@ class ProbeRuntime:
             "skipped": all_skipped,
             "file_copies": all_file_copies,
             "multiFiles": list(all_files.values()),
-            "renameRefs": rename_refs,
             "_change_refs": all_change_refs,
         }
         # 同一文件同一行的多个控件编辑无法安全叠加，显式标记冲突，禁止半写入。
@@ -1188,9 +1152,6 @@ class ProbeRuntime:
             return
         try:
             self._push_undo(w, prop)   # 改动前记原值：Ctrl+Z 靠它回退
-            if prop == "objectName":
-                # setdefault：同名改两次时，旧名字仍是「最初那个」，引用扫描才对得上
-                self._rename_old.setdefault(w, w.objectName())
             self.apply_set(w, prop, value)
             self._user_changes.setdefault(w, {})[prop] = value
             if w is self.selected_widget:
@@ -1230,8 +1191,6 @@ class ProbeRuntime:
             prop, value = str(item[0]), str(item[1])
             try:
                 self._push_undo(w, prop)
-                if prop == "objectName":
-                    self._rename_old.setdefault(w, w.objectName())
                 self.apply_set(w, prop, value)
                 self._user_changes.setdefault(w, {})[prop] = value
                 applied += 1
@@ -1290,21 +1249,6 @@ class ProbeRuntime:
             elif prop == "h":
                 r.setHeight(max(1, n))
             w.setGeometry(r)
-        elif prop == "objectName":
-            # 改名只改运行时标识；源码里对应的 setObjectName(...) 由 PATCH 回写。
-            # 校验成标识符是硬要求：源码回写要生 `setObjectName("name")`，
-            # 名字里带引号/空格/换行时 repr() 出来的字面量虽然合法，但没有任何
-            # 可读性，也基本不是用户想要的（也挡住误把整段文本粘进来）。
-            name = (value or "").strip()
-            if not name:
-                raise ValueError("objectName 不能为空")
-            if not name.isidentifier():
-                raise ValueError(
-                    "objectName 必须是合法的 Python 标识符：字母或下划线开头，"
-                    "只含字母、数字、下划线")
-            old_name = w.objectName()
-            w.setObjectName(name)
-            self.log(f"objectName: {old_name!r} → {name!r}")
         elif prop == "text":
             setter = getattr(w, "setText", None)
             if callable(setter):
@@ -1551,8 +1495,6 @@ class ProbeRuntime:
         - _UNSUPPORTED：读不到可靠原值 → 该属性不支持撤销
         """
         try:
-            if prop == "objectName":
-                return w.objectName()
             if prop in ("x", "y", "w", "h"):
                 g = w.geometry()
                 return str({"x": g.x(), "y": g.y(), "w": g.width(), "h": g.height()}[prop])
