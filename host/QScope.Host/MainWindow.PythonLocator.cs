@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 using QScope.Host.Models;
 using QScope.Host.Services;
@@ -221,5 +222,95 @@ public partial class MainWindow : Window
         }
         catch { /* ignore */ }
         return result;
+    }
+
+    // ---- 依赖自检（启动前问一次「这个解释器里有没有 PyQt6」）----
+    //
+    // 为什么要有：选错解释器（比如点了系统 Python，而 PyQt6 装在工程 venv 里）时，
+    // 目标程序会在 import 阶段直接崩——用户看到的是窗口一闪、日志里一行 stderr，
+    // 很难自己连到「环境装错地方」。提前问一次，把缺什么、装到哪当场说清楚。
+    //
+    // 为什么缓存：`import PyQt6` 要 0.3~1 秒，不能每次点启动都付一次。
+    // 缓存键是 exe 路径 + 修改时间，所以重装/换了解释器会自动重新探。
+
+    private static readonly Dictionary<string, (DateTime Stamp, bool Ok, string Detail)> PyQtProbeCache = new();
+    private static readonly object PyQtProbeLock = new();
+
+    /// <summary>
+    /// 探测该解释器能否 import PyQt6（QtWidgets 也一并导入，光有 PyQt6 包不够）。
+    /// 返回 (是否可用, 说明)。任何异常都收敛成「不可用 + 原因」，不向调用方抛。
+    /// </summary>
+    private static async Task<(bool Ok, string Detail)> ProbePyQtAsync(string pythonExe)
+    {
+        DateTime stamp;
+        try { stamp = File.GetLastWriteTimeUtc(pythonExe); }
+        catch { stamp = DateTime.MinValue; }
+
+        lock (PyQtProbeLock)
+        {
+            if (PyQtProbeCache.TryGetValue(pythonExe, out var hit) && hit.Stamp == stamp)
+                return (hit.Ok, hit.Detail);
+        }
+
+        var result = await Task.Run(() => ProbePyQtOnce(pythonExe));
+        lock (PyQtProbeLock) PyQtProbeCache[pythonExe] = (stamp, result.Ok, result.Detail);
+        return result;
+    }
+
+    private static (bool Ok, string Detail) ProbePyQtOnce(string pythonExe)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(
+                "import sys; from PyQt6.QtCore import QT_VERSION_STR; import PyQt6.QtWidgets; "
+                + "print(sys.version.split()[0]); print(QT_VERSION_STR)");
+
+            using var p = Process.Start(psi);
+            if (p == null) return (false, "无法启动解释器进程");
+
+            // 先读输出再等退出：反序可能在管道写满时与子进程互等（同 WhereExecutableAll 的注释）
+            string stdout = p.StandardOutput.ReadToEnd();
+            string stderr = p.StandardError.ReadToEnd();
+            if (!p.WaitForExit(8000))
+            {
+                try { p.Kill(true); } catch { /* 已经退出就不用杀了 */ }
+                return (false, "自检超时：8 秒内没有返回（解释器可能卡在启动钩子上）");
+            }
+            if (p.ExitCode != 0)
+            {
+                // Python 的 traceback 首行是它回显的源码行（还带个 ^^^ 箭头），
+                // 直接取第一行会得到「import sys; from PyQt6...」这种没用的东西。
+                // 优先取真正的异常行（ModuleNotFoundError: ...），没有再退回第一行。
+                var errLines = stderr.Split('\n')
+                    .Select(l => l.Trim())
+                    .Where(l => l.Length > 0)
+                    .ToList();
+                string reason = errLines.FirstOrDefault(l => l.Contains("Error:"))
+                                ?? errLines.FirstOrDefault()
+                                ?? $"import PyQt6 失败（退出码 {p.ExitCode}）";
+                return (false, reason);
+            }
+
+            var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            string pyVer = lines.Length > 0 ? lines[0].Trim() : "?";
+            string qtVer = lines.Length > 1 ? lines[1].Trim() : "?";
+            return (true, $"Python {pyVer} · Qt {qtVer}");
+        }
+        catch (Exception e)
+        {
+            return (false, e.Message);
+        }
     }
 }

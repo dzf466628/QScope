@@ -31,6 +31,14 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+try:
+    # 版本号与主壳同源（仓库根 / 发布目录的 VERSION 文件，csproj 也读它）。
+    # 这里不写死：写死就会漂——2026-11-03 之前这里停在 1.1.0，主壳已经 1.3.12，
+    # MCP 客户端握手时看到的版本和用户装的对不上。
+    from qscope_probe import __version__ as QSCOPE_VERSION
+except Exception:  # 单独拷走 mcp_server.py 时也能跑，只是版本号退化
+    QSCOPE_VERSION = "0.0.0-dev"
+
 SNAPSHOT = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "qscope-mcp" / "tree.json"
 
 INSTRUCTIONS = (
@@ -511,7 +519,7 @@ def main() -> None:
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "qscope", "version": "1.1.0"},
+                    "serverInfo": {"name": "qscope", "version": QSCOPE_VERSION},
                     "instructions": INSTRUCTIONS,
                 },
             }, ensure_ascii=False))

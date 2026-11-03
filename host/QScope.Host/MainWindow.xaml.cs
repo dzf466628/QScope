@@ -1671,6 +1671,32 @@ public partial class MainWindow : Window
         // 与语法检查串行跑在 UI 线程上，进度条会僵住 1~3 秒）。
         try
         {
+            // 依赖自检：解释器里 import 不到 PyQt6 时，目标程序会在 import 阶段一闪而过，
+            // 只留一行 stderr——用户很难自己连到「环境装错位置」。先问一次再启动。
+            // 不硬拦：给「仍要启动」的出口（有些工程用 .pth / 自建加载器装 Qt，探不出来）。
+            var (pyOk, pyDetail) = await ProbePyQtAsync(pythonExe);
+            if (!CanContinueStart(startGeneration, startProject)) return;
+            if (!pyOk)
+            {
+                AppendLog("依赖自检未通过：" + pyDetail);
+                bool goOn = Views.ThemedDialog.Confirm(this, "QScope · 依赖自检",
+                    "这个 Python 里 import 不到 PyQt6，目标程序会在启动瞬间退出。\n\n"
+                    + "PyQt6 要装在**被测工程自己的环境**里（不是装在 QScope 上）。\n"
+                    + "可以点顶部「更改」选工程 venv 里的 python.exe，或在命令行执行：\n"
+                    + $"    \"{pythonExe}\" -m pip install PyQt6",
+                    detail: pyDetail,
+                    okText: "仍要启动");
+                if (!goOn)
+                {
+                    SetBusy(false);
+                    return;
+                }
+            }
+            else
+            {
+                AppendLog($"依赖自检通过：{pyDetail}");
+            }
+
             var (syntaxOk, syntaxErr) = await Task.Run(
                 () => SyntaxCheck(pythonExe, workdir, entryPath));
             if (!CanContinueStart(startGeneration, startProject)) return;

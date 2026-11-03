@@ -16,10 +16,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- exe / 任务栏图标 -->
     <ApplicationIcon>Assets\QScope.ico</ApplicationIcon>
-    <!-- 版本号：窗口标题与「关于」都读它。改了这里就能让用户看出装的是哪一版 -->
-    <Version>1.3.12</Version>
-    <FileVersion>1.3.12.0</FileVersion>
-    <AssemblyVersion>1.3.12.0</AssemblyVersion>
+    <!-- 版本号：唯一来源是仓库根的 VERSION 文件（csproj / MCP 服务端 / 探针都读它）。
+         这里不再写字面量——写死就会漂，2026-11-03 之前 MCP 停在 1.1.0、探针停在 0.1.0，
+         主壳已经是 1.3.12，用户报版本时三个数字对不上。
+         VERSION 必须是纯数字 x.y.z：FileVersion 要求四段，这里补一个 .0。 -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\VERSION').Trim())</Version>
+    <FileVersion>$(Version).0</FileVersion>
+    <AssemblyVersion>$(Version).0</AssemblyVersion>
     <Product>QScope</Product>
     <Description>PyQt / 网页工程 UI 探测器：零侵入注入、实时改属性、改动回写源码</Description>
   </PropertyGroup>

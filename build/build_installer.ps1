@@ -1,10 +1,10 @@
 ﻿# QScope 安装包构建（Inno Setup 6）
 # 用法：
-#   powershell -File build\build_installer.ps1            # 用 csproj 当前版本
+#   powershell -File build\build_installer.ps1            # 用 VERSION 文件里的当前版本
 #   powershell -File build\build_installer.ps1 -Version 1.2.1
 #
 # 流程：发布 host + agent 探针到 dist\QScope（start.bat publish 的等价物）→
-# 从 csproj 读版本号（单一来源）→ ISCC 编译安装包 → 产物校验。
+# 从 VERSION 文件读版本号（唯一来源，csproj 也读它）→ ISCC 编译安装包 → 产物校验。
 # 硬规则：任何缺件（dotnet / ISCC / agent 探针）直接失败并给出下一步，不静默。
 param(
     [string]$Version = ""
@@ -12,14 +12,16 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot   # 仓库根
 
-# ---- 1) 版本号：单一来源 = csproj 的 <Version>；-Version 可覆盖 ----
-$csproj = Join-Path $Root "host\QScope.Host\QScope.Host.csproj"
+# ---- 1) 版本号：唯一来源 = 仓库根 VERSION（csproj 也读这个文件）；-Version 可覆盖 ----
+$versionFile = Join-Path $Root "VERSION"
 if (-not $Version) {
-    $line = (Get-Content $csproj | Select-String -Pattern "<Version>([\d\.]+)</Version>").Matches[0]
-    if (-not $line) { throw "csproj 里找不到 <Version>：$csproj" }
-    $Version = $line.Groups[1].Value
+    if (-not (Test-Path $versionFile)) { throw "找不到 VERSION 文件：$versionFile" }
+    $Version = (Get-Content $versionFile -Raw).Trim()
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+        throw "VERSION 必须是纯数字 x.y.z（FileVersion 要四段，脚本会补 .0）：$Version"
+    }
 }
-Write-Host "[QScope] 版本：$Version（来源 csproj <Version>）"
+Write-Host "[QScope] 版本：$Version（来源 VERSION 文件）"
 
 # ---- 2) dotnet ----
 $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source

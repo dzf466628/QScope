@@ -428,6 +428,15 @@ if not exist "%OUTDIR%\agent\sitecustomize.py" (
     pause
     exit /b 1
 )
+rem VERSION sits next to the exe: qscope_probe\__init__.py and mcp_server.py read it
+rem so the probe / MCP server report the same number the csproj compiled in.
+rem Without it they fall back to 0.0.0-dev and users cannot tell which build they run.
+copy /Y "%ROOT%VERSION" "%OUTDIR%\VERSION" >nul
+if errorlevel 1 (
+    echo [QScope] Failed to copy VERSION into the output. Aborting.
+    pause
+    exit /b 1
+)
 echo.
 echo [QScope] Distributable folder ready: "%OUTDIR%"
 echo [QScope] Run "%OUTDIR%\QScope.exe". Requirements on the target machine:

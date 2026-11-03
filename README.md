@@ -267,7 +267,7 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 **自动更新**（帮助 → 检查更新；启动 3 秒后也会静默检查一次，设置可关）：
 发现新版本会在下载窗里显示进度与速度，一键静默安装并自动重启新版。
 更新源是自建 NAS 目录（`dudua.synology.me:8443/download/QScope/`），
-发版流程：改 csproj 版本号 → 跑 build_installer.ps1 →
+发版流程：改仓库根的 `VERSION` 文件 → 跑 build_installer.ps1 →
 把 `build\release\QScope_Setup_*.exe` 上传到 NAS 更新目录。
 
 ### 关于退出
@@ -675,7 +675,6 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 
 - 菜单项 / 数据项只读：不支持改菜单文案、启用状态，也不支持改列表行 / 表格单元格 / 页签文字
   （要支持得先做 `addAction(...)` / `setItem(...)` 的 AST 回写，见 OPT-012）。
-- 目标进程已在运行时的附加模式（当前由工具负责启动）。
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
@@ -707,8 +706,10 @@ start.bat publish D:\some\where   :: 或指定目录
 | WebView2 Runtime | 只用网页模式时 | Win10/11 多数已内置；缺失时打开网页工程会给出安装指引 |
 | Python + PyQt6 | 只用 PyQt 模式时 | **装在你要探测的那个工程里**，不是装在 QScope 上 |
 
-版本号在 `host/QScope.Host/QScope.Host.csproj` 的 `<Version>`，标题栏会显示
-（形如 `QScope · UI 探测器  v1.1.0`），便于用户报版本时核对。
+版本号只有一个来源：仓库根的 **`VERSION`** 文件（形如 `1.3.12`，必须是纯数字三段）。
+主壳的 csproj 在构建时读它、探针和 MCP 服务端在运行时读它，所以标题栏、MCP 握手、
+探针上报看到的是同一个数字——改版本只改这一个文件。`tests/test_version_consistency.py`
+会拦住"又写死一处"的退化。
 
 ---
 
