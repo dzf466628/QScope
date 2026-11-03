@@ -13,6 +13,9 @@
   - 布局：通过源码里「布局变量.addWidget(控件, ...)」反推控件所属布局，
           改其 setContentsMargins / setSpacing / addWidget 的 stretch 参数；
           源码没写这些调用时，在 addWidget 行前补行。
+  - objectName：改就近 `控件.setObjectName("旧名")` 里的字符串字面量。
+          只改定义处，**不碰任何引用**——工程里其它引用了旧名字的位置由
+          find_name_refs 列给用户看，改不改由他判断。
 
 实现要点：
   - Python ast 的 col_offset/end_col_offset 是 UTF-8 字节偏移，非 ASCII 行按字节切片。
@@ -34,6 +37,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import os
+import re
 import shutil
 import time
 from typing import Any
@@ -109,6 +113,68 @@ def _span_replace(line: str, col0: int, col1: int, repl: str) -> str:
     """按 UTF-8 字节偏移替换一行的 [col0, col1)。"""
     b = line.encode("utf-8")
     return (b[:col0] + repl.encode("utf-8") + b[col1:]).decode("utf-8")
+
+
+# 扫引用时跳过的目录。依赖与构建产物里的字符串命中几乎全是噪音，
+# 而 .venv 常有几万个文件，扫一遍能把 PATCH_ALL 卡住。
+_REF_SKIP_DIRS = {
+    ".git", "__pycache__", ".venv", "venv", "env", "node_modules",
+    "dist", "build", "obj", "bin", ".idea", ".vs",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache",
+}
+
+
+def find_name_refs(root: str, old_name: str, skip_path: str | None = None,
+                   skip_line: int | None = None, limit: int = 40) -> list[dict]:
+    """列出工程里「还引用着 old_name 这个 objectName」的位置。
+
+    **只报告，绝不自动改。** 这个名字可能被 `findChild(..., "x")`、QSS 的 `#x`、
+    `getattr(self, "x")` 引用，而且引用常常跨文件。改不干净的结果是控件还在、
+    样式没了——静默失效比直接报错难查得多，所以认定权交给用户。
+
+    扫描范围刻意保守，只认语义明确的两类：
+      · .py 里的字符串字面量 `"old"` / `'old'`（findChild / getattr / 内联 QSS 都在这）
+      · .qss / .css 里的 `#old` 选择器（后面不能再跟标识符字符，避免 #btn 命中 #btn2）
+
+    定义处那一行（skip_path + skip_line）不算引用——补丁落盘后它就变成新名字了。
+
+    返回 [{"file": 绝对路径, "line": 行号, "text": 该行原文（截断）}]。
+    """
+    hits: list[dict] = []
+    if not root or not old_name or not os.path.isdir(root):
+        return hits
+
+    quoted = re.compile(r"""(['"])%s\1""" % re.escape(old_name))
+    selector = re.compile(r"#%s(?![\w-])" % re.escape(old_name))
+    skip_abs = os.path.normcase(os.path.abspath(skip_path)) if skip_path else ""
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d.lower() not in _REF_SKIP_DIRS]
+        for filename in filenames:
+            lower = filename.lower()
+            if lower.endswith(".py"):
+                matcher = quoted
+            elif lower.endswith((".qss", ".css")):
+                matcher = selector
+            else:
+                continue
+            path = os.path.abspath(os.path.join(dirpath, filename))
+            is_def_file = bool(skip_abs) and os.path.normcase(path) == skip_abs
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+                text, _enc = _decode_source(raw)
+            except (OSError, ValueError):
+                continue
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if is_def_file and skip_line and lineno == skip_line:
+                    continue
+                if not matcher.search(line):
+                    continue
+                hits.append({"file": path, "line": lineno, "text": line.strip()[:160]})
+                if len(hits) >= limit:
+                    return hits
+    return hits
 
 
 def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -> dict[str, Any]:
@@ -309,6 +375,60 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
             p for p in uc if p in ("text", "plainText") or str(p).startswith("richSegment:")
             or (p in ("fg", "fontSize", "bold", "italic", "underline", "strikeout", "fontFamily")
                 and rich_style_changed))
+
+    # 2b) objectName（改名）：只改创建作用域里 setObjectName 的字符串字面量。
+    #     找不到这个调用就不写——不凭空插一行 setObjectName，那会让「名字从哪来」
+    #     变成两处定义，比不改更糟。引用一律不碰（见 find_name_refs 的说明）。
+    #     这个变量要在分支外初始化：返回值无条件带它，写进分支里会让
+    #     「没改名」的每一次回写都在 return 处抛 NameError（踩过一次）。
+    rename_def_line: int | None = None
+    if "objectName" in uc:
+        new_name = str(uc["objectName"])
+        rename_done = False
+        if widget_path:
+            for node in scoped_nodes():
+                if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+                    continue
+                c = node.value
+                if not (isinstance(c.func, ast.Attribute)
+                        and c.func.attr == "setObjectName" and c.args):
+                    continue
+                try:
+                    if ast.unparse(c.func.value) != widget_path:
+                        continue
+                    lit = c.args[0]
+                    if not isinstance(lit, ast.Constant) or not isinstance(lit.value, str):
+                        continue
+                    rename_done = True
+                    # 定义行号要带出去：引用扫描得跳过这一行，否则会把马上要被
+                    # 改掉的旧名字当成"别处还在引用"报给用户。
+                    rename_def_line = lit.lineno
+                    if lit.value == new_name:
+                        break      # 源码里已经是新名字，不需要改动
+                    # 保留原有的引号风格：repr() 一律单引号，会把
+                    # setObjectName("x") 变成 ('x')，diff 里整行都变了，
+                    # 用户看不出其实只改了名字。
+                    quote = '"'
+                    try:
+                        raw_line = lines[lit.lineno - 1].encode("utf-8")
+                        head = raw_line[lit.col_offset:lit.col_offset + 1].decode("utf-8")
+                        if head in ("'", '"'):
+                            quote = head
+                    except Exception:
+                        pass
+                    repl = f"{quote}{new_name}{quote}"
+                    if getattr(lit, "end_lineno", lit.lineno) != lit.lineno:
+                        ml_spans.append((lit.lineno, lit.col_offset, lit.end_lineno,
+                                         lit.end_col_offset, repl, "objectName"))
+                    else:
+                        spans.append((lit.lineno, lit.col_offset, lit.end_col_offset,
+                                      repl, "objectName"))
+                    break
+                except Exception:
+                    continue
+        if not rename_done:
+            skipped.append("objectName：源码里没有可定位的 setObjectName(...) 调用，未回写")
+            uncommitted_changes.add("objectName")
 
     # 3) 几何（只回写 userChanges 中明确修改的分量）
     geo_props = {p for p in ("x", "y", "w", "h") if p in uc}
@@ -1180,6 +1300,7 @@ def build_patch(widget, src_file: str, src_line: int, current: dict[str, Any]) -
         "_lines": lines,
         "_encoding": encoding,
         "_committed_changes": [p for p in uc if p not in uncommitted_changes],
+        "_rename_def_line": rename_def_line,
     }
 
 
