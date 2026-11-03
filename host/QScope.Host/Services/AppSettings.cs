@@ -54,6 +54,16 @@ public class AppSettings
     /// <summary>留空 = 用 PATH 里的 git；指定时可填 git.exe 完整路径。</summary>
     public string? GitExe { get; set; }
 
+    // ---- Android 模式 ----
+    /// <summary>
+    /// 上次选的 Android 工程根目录。回写源码要它，而它藏在几层目录里，
+    /// 每次重新选一遍很烦——所以记住。目录后来被删了就当作没设（回填时校验存在性）。
+    /// </summary>
+    public string? AndroidProject { get; set; }
+
+    /// <summary>上次无线连接的 IP（不含端口）：重连时预填，端口每次都会变所以不存。</summary>
+    public string? AndroidLastHost { get; set; }
+
     private static string SettingsPath
     {
         get

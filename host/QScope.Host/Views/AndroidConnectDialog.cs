@@ -36,6 +36,7 @@ public static class AndroidConnectDialog
         var accent = ModalShell.Res("AccentLightBrush", "#FF7A9A");
 
         string? adb = AndroidBridge.LocateAdb();
+        var settings = AppSettings.Load();
         // 输入框 / 列表 / 树的底色一律用 PanelBrush(#26262C)：
         // 主题里并没有 InputBrush 这个资源，随手写的深色兜底会比窗口背景(#1B1B1F)还暗，
         // 控件在深色窗口里直接"消失"——离屏截图检查时才看出来。
@@ -55,9 +56,9 @@ public static class AndroidConnectDialog
             TextWrapping = TextWrapping.Wrap,
         });
 
-        // ---- adb ----
-        body.Children.Add(ModalShell.Section("adb"));
-        body.Children.Add(new TextBlock
+        // ---- adb 路径（默认收起；找不到 adb 时自动展开，那时候它才是关键信息）----
+        var foldAdb = Fold(body, "adb 路径", expanded: adb == null);
+        foldAdb.Children.Add(new TextBlock
         {
             Text = adb ?? "⚠ 没找到 adb.exe。装了 Android SDK 或 Android Studio 后，"
                         + "把 platform-tools 所在目录加入 PATH，或设置 ANDROID_HOME。",
@@ -66,17 +67,21 @@ public static class AndroidConnectDialog
             TextWrapping = TextWrapping.Wrap,
         });
 
-        // ---- 工程（回写源码用） ----
-        body.Children.Add(ModalShell.Section("工程目录（回写源码用）"));
+        // ---- 工程目录（收起：只有要回写源码时才需要）----
+        var foldProject = Fold(body, "工程目录（回写源码用）", expanded: false);
         var projectBox = InputBox("Android 工程根目录（含 settings.gradle）");
         projectBox.Width = 300;
+        // 回填上次的工程目录：目录已经不在了就不填，省得用户对着一条失效路径发懵
+        if (!string.IsNullOrWhiteSpace(settings.AndroidProject)
+            && System.IO.Directory.Exists(settings.AndroidProject))
+            projectBox.Text = settings.AndroidProject;
         var projectRow = new StackPanel { Orientation = Orientation.Horizontal };
         var btnPickProject = SmallButton("浏览…");
         var btnIndex = SmallButton("建索引");
         projectRow.Children.Add(projectBox);
         projectRow.Children.Add(btnPickProject);
         projectRow.Children.Add(btnIndex);
-        body.Children.Add(projectRow);
+        foldProject.Children.Add(projectRow);
         var indexStatus = new TextBlock
         {
             Text = "选中工程后建一次索引，才能把控件 id 映射回布局 XML。",
@@ -85,14 +90,16 @@ public static class AndroidConnectDialog
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 0),
         };
-        body.Children.Add(indexStatus);
+        foldProject.Children.Add(indexStatus);
         AndroidLayoutIndex? layoutIndex = null;
 
         // ---- 设备列表 ----
         body.Children.Add(ModalShell.Section("发现的设备"));
         var list = new ListBox
         {
-            Height = 120,
+            // 列表高度收到 96：设备通常就一两台，留 120 是给"看一眼"用的空间，
+            // 而整个窗口在 1080p 上已经很紧张了
+            Height = 96,
             Background = ModalShell.Res("PanelBrush", "#26262C"),
             Foreground = text,
             BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
@@ -121,6 +128,8 @@ public static class AndroidConnectDialog
         });
 
         var hostBox = InputBox("192.168.0.x");
+        // 只预填 IP：无线调试的端口每次重开都会变，填进去反而误导
+        hostBox.Text = settings.AndroidLastHost ?? "";
         var pairPortBox = InputBox("配对端口");
         var codeBox = InputBox("6 位配对码");
         var manualRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -176,7 +185,7 @@ public static class AndroidConnectDialog
 
         var tree = new TreeView
         {
-            Height = 180,
+            Height = 150,
             Background = ModalShell.Res("PanelBrush", "#26262C"),
             Foreground = text,
             BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
@@ -222,15 +231,15 @@ public static class AndroidConnectDialog
         actRow.Children.Add(btnProps);
         body.Children.Add(actRow);
 
-        // ---- 驱动设备 ----
-        body.Children.Add(ModalShell.Section("驱动设备（真实触摸 / 按键分发）"));
+        // ---- 驱动设备（收起：不常用，但展开就能直接操作手机）----
+        var foldDrive = Fold(body, "驱动设备（真实触摸 / 按键分发）", expanded: false);
         var textBox = InputBox("要输入的文本（仅 ASCII）");
         textBox.Width = 300;
         var inputRow = new StackPanel { Orientation = Orientation.Horizontal };
         var btnType = SmallButton("发送文本");
         inputRow.Children.Add(textBox);
         inputRow.Children.Add(btnType);
-        body.Children.Add(inputRow);
+        foldDrive.Children.Add(inputRow);
 
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         var btnBack = SmallButton("返回");
@@ -240,7 +249,7 @@ public static class AndroidConnectDialog
         var btnDelete = SmallButton("退格");
         foreach (var b in new[] { btnBack, btnHome, btnRecents, btnEnter, btnDelete })
             keyRow.Children.Add(b);
-        body.Children.Add(keyRow);
+        foldDrive.Children.Add(keyRow);
 
         var swipeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         var btnScrollUp = SmallButton("上滑");
@@ -249,10 +258,10 @@ public static class AndroidConnectDialog
         var btnLight = SmallButton("浅色");
         foreach (var b in new[] { btnScrollUp, btnScrollDown, btnNight, btnLight })
             swipeRow.Children.Add(b);
-        body.Children.Add(swipeRow);
+        foldDrive.Children.Add(swipeRow);
 
-        // ---- 日志 ----
-        body.Children.Add(ModalShell.Section("日志"));
+        // ---- 日志（收起：出问题才展开看）----
+        var foldLog = Fold(body, "日志", expanded: false);
         var log = new TextBox
         {
             Height = 84,
@@ -266,12 +275,29 @@ public static class AndroidConnectDialog
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
         };
-        body.Children.Add(log);
+        foldLog.Children.Add(log);
+
+        // 状态行：日志收起时用户看不到任何反馈，会以为按钮没反应。
+        // 这里永远显示最后一条消息，完整历史留在折叠的日志里。
+        var statusLine = new TextBlock
+        {
+            Text = "就绪。",
+            Foreground = dim,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxHeight = 34,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        body.Children.Add(statusLine);
 
         void Say(string message)
         {
             log.AppendText((log.Text.Length > 0 ? "\n" : "") + message);
             log.ScrollToEnd();
+            // 只取最后一行进状态栏：多行消息（adb 原始输出）塞一行会把窗口撑高
+            string last = message.Split('\n').LastOrDefault(l => l.Trim().Length > 0) ?? message;
+            statusLine.Text = last.Trim();
         }
 
         string? SelectedSerial() => (list.SelectedItem as ListBoxItem)?.Tag as string;
@@ -486,32 +512,48 @@ public static class AndroidConnectDialog
         }
 
         // ---------------- 刷新设备 ----------------
+        // 刷新分两段：先出"已连接的设备"（毫秒级），再补 mDNS 发现的无线设备（可能几秒）。
+        // 一次全做完再刷新的话，USB 用户也要陪着等 mDNS 扫描，白等。
+        void RenderDevices(IReadOnlyList<AndroidDevice> found, IReadOnlyList<AndroidMdnsService> mdns)
+        {
+            devices.Clear();
+            devices.AddRange(found);
+            list.Items.Clear();
+            foreach (var d in devices)
+            {
+                string suffix = d.IsUnauthorized ? "  ← 手机上点「允许调试」才可用" : "";
+                list.Items.Add(new ListBoxItem { Content = d.Label + suffix, Tag = d.Serial });
+            }
+            foreach (var s in mdns.Where(s => s.IsConnect && s.Address.Length > 0))
+            {
+                if (found.Any(d => d.Serial == s.Address)) continue;
+                list.Items.Add(new ListBoxItem { Content = $"无线（已配对）· {s.Address}", Tag = s.Address });
+            }
+        }
+
         btnRefresh.Click += (_, _) =>
         {
             if (adb == null) return;
-            RunAsync(btnRefresh, "正在刷新设备（mDNS 发现可能几秒）", () =>
+            RunAsync(btnRefresh, "正在刷新设备", () =>
             {
                 AndroidBridge.EnsureServer(adb);
-                var found = AndroidBridge.ListDevices(adb);
-                var mdns = AndroidBridge.DiscoverMdns(adb);
 
+                var found = AndroidBridge.ListDevices(adb);
                 OnUi(() =>
                 {
-                    devices.Clear();
-                    devices.AddRange(found);
-                    list.Items.Clear();
-                    foreach (var d in devices)
-                    {
-                        string suffix = d.IsUnauthorized ? "  ← 手机上点「允许调试」才可用" : "";
-                        list.Items.Add(new ListBoxItem { Content = d.Label + suffix, Tag = d.Serial });
-                    }
-                    foreach (var s in mdns.Where(s => s.IsConnect && s.Address.Length > 0))
-                    {
-                        if (devices.Any(d => d.Serial == s.Address)) continue;
-                        list.Items.Add(new ListBoxItem { Content = $"无线（已配对）· {s.Address}", Tag = s.Address });
-                    }
+                    RenderDevices(found, Array.Empty<AndroidMdnsService>());
+                    Say(found.Count == 0
+                        ? "没有已连接的设备，正在扫描局域网里的无线调试…"
+                        : $"已连接 {found.Count} 台，正在扫描无线设备…");
+                });
+
+                var mdns = AndroidBridge.DiscoverMdns(adb);
+                OnUi(() =>
+                {
+                    RenderDevices(found, mdns);
                     Say(list.Items.Count == 0
-                        ? "没有发现设备。检查：① USB 线插好且手机点了「允许调试」；或 ② 同 Wi-Fi 且「无线调试」已开。"
+                        ? "没有发现设备。检查：① USB 线插好且手机点了「允许调试」；"
+                          + "或 ② 手机和电脑同一 Wi-Fi 且「无线调试」已开。"
                         : $"发现 {list.Items.Count} 个目标。");
                 });
             });
@@ -566,6 +608,10 @@ public static class AndroidConnectDialog
             {
                 var (ok, msg) = AndroidBridge.Pair(adb, pairAddress, code);
                 if (!ok) { OnUi(() => Say(msg)); return; }
+
+                // 配对成功就把 IP 记住（端口每次都会变，不存）
+                settings.AndroidLastHost = host.Split(':')[0];
+                settings.Save();
 
                 // 配对只建立信任关系，还要 connect 才能用。
                 // 连接端口优先从 mDNS 找（配对成功后手机就开始广播），其次用用户填的。
@@ -707,7 +753,12 @@ public static class AndroidConnectDialog
             string guess = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ceshiAndroid");
             if (System.IO.Directory.Exists(guess)) dlg.InitialDirectory = guess;
-            if (dlg.ShowDialog(owner) == true) projectBox.Text = dlg.FolderName;
+            if (dlg.ShowDialog(owner) == true)
+            {
+                projectBox.Text = dlg.FolderName;
+                settings.AndroidProject = dlg.FolderName;
+                settings.Save();
+            }
         };
 
         btnIndex.Click += (_, _) =>
@@ -717,6 +768,12 @@ public static class AndroidConnectDialog
             RunAsync(btnIndex, "正在建布局索引", () =>
             {
                 var built = AndroidLayoutIndex.Build(root, out string message);
+                if (built != null)
+                {
+                    // 索引成功说明这个目录是可用的，记下来下次直接回填
+                    settings.AndroidProject = root;
+                    settings.Save();
+                }
                 OnUi(() =>
                 {
                     layoutIndex = built;
@@ -880,5 +937,42 @@ public static class AndroidConnectDialog
         });
         panel.Children.Add(box);
         return panel;
+    }
+
+    /// <summary>
+    /// 可折叠分区：标题行点一下展开/收起，返回内容面板，往里加子元素即可。
+    ///
+    /// 为什么不用 WPF 自带的 Expander：默认模板是浅色 chrome，套在深色主题里
+    /// 会露出一块白，还得去改 ControlTemplate。这个窗口本来就有 1200+ px 高，
+    /// 折叠是为了让它短一点，不该为此再引入一个样式坑。
+    /// 用 TextBlock 而不是 Button 做标题：没有按钮 chrome、不吃焦点、颜色直接可控。
+    /// </summary>
+    private static StackPanel Fold(StackPanel parent, string title, bool expanded)
+    {
+        var dim = ModalShell.Res("TextDimBrush", "#C9C9D4");
+        var content = new StackPanel
+        {
+            Visibility = expanded ? Visibility.Visible : Visibility.Collapsed,
+            Margin = new Thickness(0, 0, 0, 2),
+        };
+        var head = new TextBlock
+        {
+            Text = (expanded ? "▾  " : "▸  ") + title,
+            Foreground = dim,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Background = Brushes.Transparent,
+            Margin = new Thickness(0, 12, 0, 4),
+        };
+        head.MouseLeftButtonUp += (_, _) =>
+        {
+            bool open = content.Visibility != Visibility.Visible;
+            content.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            head.Text = (open ? "▾  " : "▸  ") + title;
+        };
+        parent.Children.Add(head);
+        parent.Children.Add(content);
+        return content;
     }
 }

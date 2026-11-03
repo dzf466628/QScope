@@ -325,6 +325,15 @@ internal static class ScenesWeb
         Ctx.Check("Android 窗口：设备列表 + IP/配对端口/配对码三项输入齐备",
             Ctx.All<ListBox>((DependencyObject)android.Content).Any()
             && Ctx.All<TextBox>((DependencyObject)android.Content).Count() >= 4);
+        // 分区折叠：默认收起 adb/工程/驱动/日志，把窗口从 1228px 压到 900 出头，
+        // 1080p 上才不用一直滚。折叠内容仍在视觉树里，所以上面的断言不受影响。
+        Ctx.Check("Android 窗口：可折叠分区存在（adb 路径 / 工程目录 / 驱动设备 / 日志）",
+            Ctx.HasText((DependencyObject)android.Content, "adb 路径")
+            && Ctx.HasText((DependencyObject)android.Content, "工程目录")
+            && Ctx.HasText((DependencyObject)android.Content, "驱动设备")
+            && Ctx.HasText((DependencyObject)android.Content, "日志"));
+        Ctx.Check("Android 窗口：日志收起时仍有状态行兜底反馈",
+            Ctx.HasText((DependencyObject)android.Content, "就绪"));
 
         // 改属性窗口：临时造一个布局索引，验证属性表真的带出了 XML 里的当前值。
         // 只构造不显示——它一旦能构造出来，就说明下拉、属性行、按钮接线都没问题。
