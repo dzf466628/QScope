@@ -178,6 +178,7 @@ bool cleanupOk = RunProbeCleanupChecks(py);
 bool profileOk = RunElementProfileChecks();
 bool filterOk = RunUiTreeFilterChecks();
 bool dialogOk = RunDialogChecks();
+bool androidOk = RunAndroidBridgeChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -190,9 +191,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1130,5 +1131,57 @@ static bool RunDialogChecks()
         Check("崩溃日志可写", false, e.Message);
     }
 
+    return ok;
+}
+
+// Android 连接层：只把字符串喂给解析函数，不碰真机。
+// 为什么值得钉住：`adb devices -l` 的输出在不同 adb 版本间有细微差别
+// （有的行没有 model、有的状态后面还跟着一段说明），解析错一个字段
+// 就会让设备列表显示成空白，或者把状态当成型号显示给用户。
+static bool RunAndroidBridgeChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 设备解析 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    const string devices =
+        "List of devices attached\n" +
+        "* daemon not running; starting now at tcp:5037\n" +
+        "R58M12ABCDE            device usb:1-1 product:beyond1lte model:SM_G973F device:beyond1 transport_id:1\n" +
+        "192.168.0.5:41234      device product:redfin model:Pixel_5 device:redfin transport_id:2\n" +
+        "emulator-5554          offline\n" +
+        "ABCDEF                 unauthorized usb:2-1\n";
+    var list = AndroidBridge.ParseDevices(devices);
+    Check("devices：跳过表头与守护进程提示，解析出 4 台", list.Count == 4, list.Count.ToString());
+    var wireless = list.FirstOrDefault(d => d.Serial == "192.168.0.5:41234");
+    Check("devices：带冒号的序列号识别为无线设备", wireless != null && wireless.IsWireless);
+    Check("devices：model 的下划线还原成空格", wireless?.Model == "Pixel 5", wireless?.Model ?? "null");
+    Check("devices：USB 设备不误判为无线", list.Count > 0 && !list[0].IsWireless);
+    var unauth = list.FirstOrDefault(d => d.Serial == "ABCDEF");
+    Check("devices：unauthorized 单独标记（最常见的「连上但用不了」）",
+        unauth != null && unauth.IsUnauthorized && !unauth.IsOnline);
+    Check("devices：offline 不算在线", list.Any(d => d.State == "offline" && !d.IsOnline));
+
+    const string mdns =
+        "List of discovered mdns services\n" +
+        "adb-R58M-abc123\t_adb-tls-connect._tcp\t192.168.0.5:41234\n" +
+        "adb-R58M-abc123\t_adb-tls-pairing._tcp\t192.168.0.5:37123\n";
+    var svcs = AndroidBridge.ParseMdns(mdns);
+    Check("mdns：解析出 2 条服务", svcs.Count == 2, svcs.Count.ToString());
+    Check("mdns：区分 pairing 与 connect（两个端口不同，最容易填错）",
+        svcs.Count(s => s.IsPairing) == 1 && svcs.Count(s => s.IsConnect) == 1);
+    Check("mdns：地址原样保留", svcs.Count > 0 && svcs[0].Address == "192.168.0.5:41234",
+        svcs.Count > 0 ? svcs[0].Address : "空");
+
+    Check("host:port 拼接", AndroidBridge.ComposeHostPort("192.168.0.5", "41234") == "192.168.0.5:41234");
+    Check("整串粘进 IP 框也能用（端口留空时不重复加冒号）",
+        AndroidBridge.ComposeHostPort("192.168.0.5:41234", "") == "192.168.0.5:41234");
+    Check("空输出不炸",
+        AndroidBridge.ParseDevices("").Count == 0 && AndroidBridge.ParseMdns("").Count == 0);
     return ok;
 }

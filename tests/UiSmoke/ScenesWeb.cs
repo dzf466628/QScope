@@ -315,6 +315,17 @@ internal static class ScenesWeb
             && Ctx.HasText((DependencyObject)sc.Content, "F5")
             && Ctx.HasText((DependencyObject)sc.Content, "Ctrl + P"));
 
+        // Android 连接窗：不需要真机也要能构造出来——这里最容易犯的错是
+        // 「按钮的回调拿不到窗口实例」导致关闭按钮点了没反应，构造阶段就该暴露。
+        var android = QScope.Host.Views.AndroidConnectDialog.Build(Ctx.Win);
+        Ctx.Element("dlg-13-Android", (FrameworkElement)android.Content, 620);
+        Ctx.Check("Android 窗口：点明配对端口与连接端口不是同一个（最容易填错的地方）",
+            Ctx.HasText((DependencyObject)android.Content, "配对端口")
+            && Ctx.HasText((DependencyObject)android.Content, "连接端口"));
+        Ctx.Check("Android 窗口：设备列表 + IP/配对端口/配对码三项输入齐备",
+            Ctx.All<ListBox>((DependencyObject)android.Content).Any()
+            && Ctx.All<TextBox>((DependencyObject)android.Content).Count() >= 4);
+
         // ---------- 真实视口按钮（OPT-054 回归：用户报"按钮不起作用"） ----------
         // 起真实 WebView2 + demo-web，程序化点"375"按钮，量 window.innerWidth。
         // 没有窗口消息循环，异步延续必须靠 DispatcherFrame 泵，否则死锁。

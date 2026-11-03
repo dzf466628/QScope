@@ -29,6 +29,9 @@
     <Compile Include="..\..\host\QScope.Host\Services\AppLog.cs" Link="AppLog.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\Telemetry.cs" Link="Telemetry.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\GitIntegration.cs" Link="GitIntegration.cs" />
+    <!-- Android 连接层：`adb devices -l` / `adb mdns services` 的输出格式随 adb 版本有差别，
+         解析错一个字段设备列表就空白，所以用字符串夹具钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidBridge.cs" Link="AndroidBridge.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

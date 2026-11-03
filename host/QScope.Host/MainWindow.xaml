@@ -280,6 +280,7 @@
 
                 <MenuItem Header="工具" SubmenuOpened="ToolsMenu_Opened">
                     <MenuItem Header="MCP 接入…" Click="MenuMcp_Click"/>
+                    <MenuItem Header="连接 Android 设备…" Click="MenuAndroidConnect_Click"/>
                     <Separator Style="{StaticResource MenuSeparatorStyle}"/>
                     <MenuItem x:Name="MenuGitAutoCommit" Header="保存后自动提交到 git" IsCheckable="True"
                               Click="MenuGitAutoCommit_Click"
