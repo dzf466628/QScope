@@ -186,6 +186,7 @@ bool androidIndexOk = RunAndroidLayoutIndexChecks();
 bool androidInputOk = RunAndroidInputChecks();
 bool androidBuildOk = RunAndroidBuildIntegration();
 bool androidFileOk = RunAndroidFileAndUndoChecks();
+bool androidInstallOk = RunAndroidInstallChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -198,7 +199,7 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk;
 Console.WriteLine(pass
     ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok）"
     : "HOSTSMOKE FAIL");
@@ -1190,6 +1191,24 @@ static bool RunAndroidBridgeChecks()
         AndroidBridge.ComposeHostPort("192.168.0.5:41234", "") == "192.168.0.5:41234");
     Check("空输出不炸",
         AndroidBridge.ParseDevices("").Count == 0 && AndroidBridge.ParseMdns("").Count == 0);
+
+    // 真实 adb 输出（本机 adb 37.0.1 实测）：首次启动会在同一路输出里带 daemon 横幅。
+    // 不排掉就会多解析出一条"服务"，列表里凭空出现一台假设备（地址是 "not"）。
+    const string withBanner =
+        "* daemon not running; starting now at tcp:5037\n" +
+        "* daemon started successfully\n" +
+        "List of discovered mdns services\n" +
+        "adb-R58M-abc123\t_adb-tls-connect._tcp\t192.168.0.5:41234\n";
+    var bannerList = AndroidBridge.ParseMdns(withBanner);
+    Check("真实输出：daemon 横幅不会被当成服务", bannerList.Count == 1, bannerList.Count.ToString());
+    Check("真实输出：地址解析正确",
+        bannerList.Count == 1 && bannerList[0].Address == "192.168.0.5:41234",
+        bannerList.Count == 1 ? bannerList[0].Address : "空");
+
+    const string badAddress =
+        "List of discovered mdns services\n" +
+        "adb-X\t_adb-tls-connect._tcp\tnot-an-address\n";
+    Check("第三列不是 host:port 时丢弃（防脏行）", AndroidBridge.ParseMdns(badAddress).Count == 0);
     return ok;
 }
 
@@ -1822,6 +1841,92 @@ static bool RunAndroidFileAndUndoChecks()
     finally
     {
         try { Directory.Delete(dir, true); } catch { /* 临时目录删不掉不影响结论 */ }
+    }
+    return ok;
+}
+
+// 中文路径安装：用一个"假 adb"跑通真实代码路径。
+// 真机上能不能装验证不了（这台机器没有 adb/设备），但**我们这侧的行为**可以完整验证：
+// 是否复制、传给 adb 的是不是 ASCII 路径、装完有没有删副本。
+// 这几点才是我们能负责的部分；adb 对中文路径的处理属于它自己的行为。
+static bool RunAndroidInstallChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 安装（假 adb 走真实路径）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string dir = Path.Combine(Path.GetTempPath(), "qscope_install_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(dir);
+    try
+    {
+        // 假 adb：把收到的参数写进文件，然后回一句 Success
+        string fakeAdb = Path.Combine(dir, "adb.bat");
+        File.WriteAllText(fakeAdb,
+            "@echo off\r\n" +
+            "echo %* > \"%~dp0args.txt\"\r\n" +
+            "echo Success\r\n" +
+            "exit /b 0\r\n");
+        string argsFile = Path.Combine(dir, "args.txt");
+
+        // 场景 1：中文目录里的 APK
+        string cnDir = Path.Combine(dir, "工程源文件");
+        Directory.CreateDirectory(cnDir);
+        string cnApk = Path.Combine(cnDir, "app-debug.apk");
+        File.WriteAllBytes(cnApk, new byte[1024]);
+
+        var (ok1, msg1) = AndroidUiDump.Install(fakeAdb, null, cnApk, 15000);
+        Check("中文路径：安装流程整体成功", ok1, msg1);
+        string args1 = File.Exists(argsFile) ? File.ReadAllText(argsFile) : "";
+        Check("中文路径：确实传给了 adb 一个 .apk 路径", args1.Contains(".apk"), args1);
+        Check("中文路径：传给 adb 的是 ASCII 路径（复制生效）", !AndroidUiDump.NeedsAsciiCopy(args1), args1);
+        Check("中文路径：原路径没有出现在命令行里", !args1.Contains("工程源文件"), args1);
+        Check("中文路径：消息里说明了走临时目录", msg1.Contains("非 ASCII"), msg1);
+        Check("中文路径：临时副本已清理",
+            Directory.GetFiles(Path.GetTempPath(), "qscope_install_*.apk").Length == 0,
+            string.Join("|", Directory.GetFiles(Path.GetTempPath(), "qscope_install_*.apk")));
+
+        // 场景 2：纯 ASCII 路径，不该复制
+        File.Delete(argsFile);
+        string asciiApk = Path.Combine(dir, "ascii.apk");
+        File.WriteAllBytes(asciiApk, new byte[512]);
+        var (ok2, msg2) = AndroidUiDump.Install(fakeAdb, null, asciiApk, 15000);
+        string args2 = File.Exists(argsFile) ? File.ReadAllText(argsFile) : "";
+        Check("ASCII 路径：安装成功", ok2, msg2);
+        Check("ASCII 路径：直接用原路径，不做无谓复制", args2.Contains("ascii.apk"), args2);
+        Check("ASCII 路径：消息里没有出现复制说明", !msg2.Contains("非 ASCII"), msg2);
+
+        // 场景 3：APK 不存在 → 明确的失败信息，不抛
+        var (ok3, msg3) = AndroidUiDump.Install(fakeAdb, null, Path.Combine(dir, "missing.apk"), 5000);
+        Check("APK 不存在：返回失败且不抛", !ok3 && msg3.Contains("不存在"), msg3);
+
+        // 场景 4：用**真实 adb** 跑一次 dump 的错误路径。
+        // 本机没有设备时 adb 会报 "no devices/emulators found"——
+        // 要确认这个错被如实传出来，而不是被吞成"0 个节点"让人以为手机是空屏。
+        string? realAdb = AndroidBridge.LocateAdb();
+        if (realAdb != null)
+        {
+            var (xml, dumpMsg) = AndroidUiDump.Dump(realAdb, null, 5000);
+            Check("真实 adb：dump 不会两者皆空（要么有树、要么有错误信息）",
+                xml != null || dumpMsg.Length > 0, "两者都空");
+            if (xml == null)
+                Check("真实 adb：错误信息里带上了 adb 的原始原因",
+                    dumpMsg.Contains("device", StringComparison.OrdinalIgnoreCase), dumpMsg);
+            else
+                Console.WriteLine("  [SKIP] 本机接着设备，dump 成功了，跳过错误路径断言");
+        }
+        else
+        {
+            Console.WriteLine("  [SKIP] 本机没有 adb，跳过真实 adb 的错误路径断言");
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(dir, true); } catch { /* 删不掉不影响结论 */ }
     }
     return ok;
 }

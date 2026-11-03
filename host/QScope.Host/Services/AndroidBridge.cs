@@ -168,6 +168,9 @@ public static class AndroidBridge
             string line = raw.TrimEnd('\r').Trim();
             if (line.Length == 0) continue;
             if (line.StartsWith("List of discovered", StringComparison.OrdinalIgnoreCase)) continue;
+            // adb 首次启动会在同一路输出里打印 "* daemon not running; starting now at tcp:5037"，
+            // 不排掉的话会被当成一条服务（地址变成 "not"），列表里凭空多出一台假设备。
+            if (line.StartsWith("*")) continue;
 
             // 正常是三列，用制表符分隔；有些版本会用空格补齐，两种都认
             string[] parts = line.Split('\t', StringSplitOptions.RemoveEmptyEntries);
@@ -175,11 +178,15 @@ public static class AndroidBridge
                 parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 3) continue;
 
+            // 第三列必须是 host:port；不符合说明这行不是服务记录
+            string address = parts[2].Trim();
+            if (!address.Contains(':')) continue;
+
             list.Add(new AndroidMdnsService
             {
                 Name = parts[0].Trim(),
                 Type = parts[1].Trim(),
-                Address = parts[2].Trim(),
+                Address = address,
             });
         }
         return list;
