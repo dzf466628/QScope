@@ -1772,6 +1772,21 @@ static bool RunAndroidFileAndUndoChecks()
         Check("确认后恢复到旧值", c2 && !need2 && File.ReadAllText(layout).Contains("旧值"), c2Msg);
         Check("撤销消息带文件名（历史可能跨文件）", c2Msg.Contains("activity_main.xml"), c2Msg);
 
+        // 反过来：如果用户已经手动改回旧值，不该再问"要不要覆盖"——那是空操作
+        AndroidHistory.ResetForTests();
+        File.WriteAllText(layout,
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
+            "    <TextView android:id=\"@+id/tv\" android:text=\"旧值\" />\n</LinearLayout>\n",
+            new System.Text.UTF8Encoding(false));
+        AndroidHistory.Record(new AndroidChange
+        {
+            File = layout, ElementId = "tv", Attr = "android:text", Old = "旧值", New = "新值",
+        });
+        var (d1, d1Msg, d1Need) = AndroidHistory.UndoLast();
+        Check("已经是旧值时不再要求确认（不做空操作）", !d1Need, d1Msg);
+        Check("并直接把该条从历史移除", !AndroidHistory.CanUndo, "历史没清");
+
         // ---- 合法性闸门不能误伤 ----
         // `xmlns:android` 声明在父布局里的片段（<merge> 被 include 的写法），
         // 单独解析必然报 undeclared prefix。这是原文件本来的状态，

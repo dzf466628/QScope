@@ -60,7 +60,10 @@ public static class AndroidHistory
         if (!read.Ok) return (false, read.Message, false);
 
         string? current = AndroidXmlEditor.ReadAttribute(read.Text, last.ElementId, last.Attr);
-        if (!confirm && current != last.New)
+        // current == last.Old 说明文件已经回到旧值（用户手动改回去了）：
+        // 这时不该再问"要不要覆盖"——那是个空操作，白让用户多点一次。
+        // 交给下面"已经是旧值"的分支把列表项清掉即可。
+        if (!confirm && current != last.New && current != last.Old)
         {
             return (false,
                 $"注意：{Path.GetFileName(last.File)} 里的 {last.Attr} 现在是「{current ?? "（无）"}」，"
