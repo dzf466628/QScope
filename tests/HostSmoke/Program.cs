@@ -1256,6 +1256,32 @@ static bool RunAndroidUiDumpChecks()
     var order = roots[0].Walk().Select(n => n.Text).ToList();
     Check("深度优先遍历：父在子前", order.Count == 3 && order[0] == "" && order[1].StartsWith("QScope"),
         string.Join("|", order));
+
+    // 安装路径：adb 在 Windows 上把路径按 ANSI 转，中文目录会装不上，
+    // 所以非 ASCII 路径要先复制到临时目录。这个判据必须准——多复制几十 MB 是小事，
+    // 该复制时没复制就是"点了安装没反应"。
+    Check("纯 ASCII 路径不需要复制", !AndroidUiDump.NeedsAsciiCopy(@"C:\build\app-debug.apk"));
+    Check("带空格但纯 ASCII 不需要复制（引号能处理）",
+        !AndroidUiDump.NeedsAsciiCopy(@"C:\Program Files\a\app-debug.apk"));
+    Check("中文路径需要复制",
+        AndroidUiDump.NeedsAsciiCopy(@"E:\工程源文件\QScope\app\build\outputs\apk\debug\app-debug.apk"));
+    Check("全角字符也算非 ASCII", AndroidUiDump.NeedsAsciiCopy(@"C:\ａｐｋ\app.apk"));
+    Check("空路径不复制（交给存在性检查去报错）",
+        !AndroidUiDump.NeedsAsciiCopy(null) && !AndroidUiDump.NeedsAsciiCopy(""));
+
+    // 复制目标必须自己也是纯 ASCII 且可写，否则"复制了还是装不上"
+    string tmpDir = AndroidUiDump.AsciiTempDir();
+    Check("临时目录本身不含非 ASCII", !AndroidUiDump.NeedsAsciiCopy(tmpDir), tmpDir);
+    bool writable = false;
+    try
+    {
+        string probe = Path.Combine(tmpDir, "qscope_probe_" + Guid.NewGuid().ToString("N")[..6] + ".tmp");
+        File.WriteAllText(probe, "x");
+        File.Delete(probe);
+        writable = true;
+    }
+    catch { /* 留 false */ }
+    Check("临时目录可写", writable, tmpDir);
     return ok;
 }
 

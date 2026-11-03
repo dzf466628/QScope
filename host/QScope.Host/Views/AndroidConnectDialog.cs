@@ -45,6 +45,9 @@ public static class AndroidConnectDialog
         // 已抓取的完整树与当前显示的树（过滤只影响后者，清空关键字能立刻恢复）
         var cachedRoots = new List<AndroidUiNode>();
         var shownRoots = new List<AndroidUiNode>();
+        // 节点总数只在抓取时算一次：CountNodes 内部是递归迭代器，上千节点时
+        // 每次调用都会产生上千个迭代器对象，绝不能放在"每敲一个键"的路径上。
+        int cachedNodeCount = 0;
 
         // ---- 说明 ----
         body.Children.Add(new TextBlock
@@ -313,7 +316,7 @@ public static class AndroidConnectDialog
             tree.Items.Clear();
             shownRoots = AndroidUiTree.Filter(cachedRoots, searchBox.Text);
             foreach (var node in shownRoots) tree.Items.Add(BuildItem(node, 0));
-            int total = AndroidUiDump.CountNodes(cachedRoots);
+            int total = cachedNodeCount;
             int shown = AndroidUiDump.CountNodes(shownRoots);
             uiStatus.Text = cachedRoots.Count == 0
                 ? "点「抓取界面」读取手机当前屏幕的控件树（不含字号/颜色）。"
@@ -445,8 +448,31 @@ public static class AndroidConnectDialog
             Say($"点 ({dx}, {dy}) → {node.Label}");
         };
 
-        // 搜索：本地过滤已抓取的树，不重新 dump——用户打字时不该反复触发 adb
-        searchBox.TextChanged += (_, _) => RebuildTree();
+        // 搜索：本地过滤已抓取的树（不重新 dump）。加 220ms 防抖——
+        // 每敲一个字符就克隆整棵树 + 重建全部 TreeViewItem，页面上千节点时会明显卡顿。
+        // 220ms 是"停顿一下"和"不觉得迟钝"之间的常用折中；连续输入只在最后一次停顿后重建。
+        var searchDebounce = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(220),
+        };
+        searchDebounce.Tick += (_, _) =>
+        {
+            searchDebounce.Stop();
+            RebuildTree();
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            // 小树（<200 节点）重建是毫秒级，直接做——否则用户要为 220ms 的等待买单，
+            // 打字时会觉得"输入框有点滞"。只有大页面才值得防抖。
+            if (cachedNodeCount < 200)
+            {
+                searchDebounce.Stop();
+                RebuildTree();
+                return;
+            }
+            searchDebounce.Stop();   // 重置计时
+            searchDebounce.Start();
+        };
 
         // ---------------- 异步执行外壳 ----------------
         // 禁用按钮 → 后台跑 → 恢复按钮。async void 必须自带 try/catch，否则异常崩进程。
@@ -482,11 +508,13 @@ public static class AndroidConnectDialog
             var (xml, message) = AndroidUiDump.Dump(adb!, serial);
             if (xml == null) { OnUi(() => Say(message)); return; }
             var roots = AndroidUiDump.Parse(xml);
+            int count = AndroidUiDump.CountNodes(roots);
             OnUi(() =>
             {
                 cachedRoots = roots;
+                cachedNodeCount = count;
                 RebuildTree();
-                Say($"抓取成功：{AndroidUiDump.CountNodes(roots)} 个节点。");
+                Say($"抓取成功：{count} 个节点。");
             });
         }
 
@@ -867,6 +895,9 @@ public static class AndroidConnectDialog
         Window? shell = null;
         body.Children.Add(ModalShell.Buttons(("关闭", false, () => shell?.Close())));
         shell = ModalShell.Create(owner, "连接 Android 设备", 620, body);
+        // 窗口关了还留着定时器，会在关闭后再触发一次重建（对象还活着，不至于崩，
+        // 但白白做一次上千节点的重建）
+        shell.Closed += (_, _) => searchDebounce.Stop();
         ShowProps(null);   // 构建完就给占位提示：不然属性区是一条空边线
         shell.Loaded += (_, _) =>
         {

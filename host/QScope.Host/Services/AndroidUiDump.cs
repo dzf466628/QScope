@@ -266,10 +266,78 @@ public static class AndroidUiDump
     public static (bool Ok, string Message) Install(string adbPath, string? serial, string apkPath, int timeoutMs = 120000)
     {
         if (!File.Exists(apkPath)) return (false, "APK 不存在：" + apkPath);
-        var (code, output) = AndroidBridge.Run(
-            adbPath, $"{SerialArg(serial)}install -r -d \"{apkPath}\"", timeoutMs);
-        bool ok = code == 0 && output.Contains("Success", StringComparison.OrdinalIgnoreCase);
-        return (ok, output);
+
+        // 中文/日文路径下 adb install 会失败（Windows 版把路径按 ANSI 转，
+        // 报 "Failed to stat" 或 "cannot open file"）。用户的工程十有八九在中文目录里
+        // （比如 E:\工程源文件\...\build\outputs\apk\debug\app-debug.apk），
+        // 所以路径不是纯 ASCII 时先复制到临时目录再装。APK 通常几十 MB，复制远比装不上便宜。
+        string installPath = apkPath;
+        string? tempCopy = null;
+        if (NeedsAsciiCopy(apkPath))
+        {
+            tempCopy = Path.Combine(AsciiTempDir(), $"qscope_install_{Guid.NewGuid():N}.apk");
+            try
+            {
+                File.Copy(apkPath, tempCopy, overwrite: true);
+                installPath = tempCopy;
+            }
+            catch (Exception ex)
+            {
+                return (false, "APK 路径含非 ASCII 字符，需要先复制到临时目录，但复制失败：" + ex.Message);
+            }
+        }
+
+        try
+        {
+            var (code, output) = AndroidBridge.Run(
+                adbPath, $"{SerialArg(serial)}install -r -d \"{installPath}\"", timeoutMs);
+            bool ok = code == 0 && output.Contains("Success", StringComparison.OrdinalIgnoreCase);
+            if (tempCopy != null)
+                output += "\n（APK 路径含非 ASCII 字符，已先复制到临时目录再安装；装完成即删除副本）";
+            return (ok, output);
+        }
+        finally
+        {
+            // 不管装成没成都要删：这个副本可能有几十 MB，留着会堆在 %TEMP%
+            if (tempCopy != null)
+            {
+                try { File.Delete(tempCopy); } catch { /* 被占用就留给系统清理 */ }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 这个路径要不要先复制到 ASCII 临时路径。
+    /// 只判非 ASCII：空格由命令行引号处理，真出问题的是编码转换。
+    /// 纯函数，可测。
+    /// </summary>
+    public static bool NeedsAsciiCopy(string? path)
+        => !string.IsNullOrEmpty(path) && path!.Any(c => c > 0x7F);
+
+    /// <summary>
+    /// 找一个纯 ASCII 的临时目录。
+    /// 直接用 Path.GetTempPath() 不够：**用户名是中文时临时目录本身也是中文**
+    /// （C:\Users\张三\AppData\Local\Temp），复制过去照样装不上。
+    /// 这时退到 ProgramData 下——那里和用户名无关。
+    /// </summary>
+    public static string AsciiTempDir()
+    {
+        string temp = Path.GetTempPath();
+        if (!NeedsAsciiCopy(temp)) return temp;
+
+        try
+        {
+            string fallback = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "QScope", "tmp");
+            Directory.CreateDirectory(fallback);
+            return NeedsAsciiCopy(fallback) ? temp : fallback;
+        }
+        catch
+        {
+            // 建不出来（没权限）就还是用原临时目录：至少比完全不复制强
+            return temp;
+        }
     }
 
     /// <summary>
