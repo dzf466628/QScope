@@ -179,6 +179,7 @@ bool profileOk = RunElementProfileChecks();
 bool filterOk = RunUiTreeFilterChecks();
 bool dialogOk = RunDialogChecks();
 bool androidOk = RunAndroidBridgeChecks();
+bool androidUiOk = RunAndroidUiDumpChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -191,9 +192,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1183,5 +1184,72 @@ static bool RunAndroidBridgeChecks()
         AndroidBridge.ComposeHostPort("192.168.0.5:41234", "") == "192.168.0.5:41234");
     Check("空输出不炸",
         AndroidBridge.ParseDevices("").Count == 0 && AndroidBridge.ParseMdns("").Count == 0);
+    return ok;
+}
+
+// uiautomator 层级 XML 的解析：喂真实结构的 XML，不碰设备。
+// 最容易写错的是「弹窗也是顶层 node」——它不是主窗口的子节点，
+// 而是 <hierarchy> 下的另一个同级 node；当成子节点的话，树里就分不清窗口了。
+static bool RunAndroidUiDumpChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 界面树解析 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    const string xml =
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n" +
+        "<hierarchy rotation=\"0\">\n" +
+        "  <node index=\"0\" text=\"\" class=\"android.widget.FrameLayout\" package=\"cc.duadu.ceshiandroid\" " +
+        "clickable=\"false\" enabled=\"true\" bounds=\"[0,0][1080,2340]\">\n" +
+        "    <node index=\"0\" text=\"QScope Android 验收\" resource-id=\"cc.duadu.ceshiandroid:id/tv_title\" " +
+        "class=\"android.widget.TextView\" package=\"cc.duadu.ceshiandroid\" clickable=\"false\" enabled=\"true\" " +
+        "bounds=\"[48,120][640,196]\" />\n" +
+        "    <node index=\"1\" text=\"主按钮\" resource-id=\"cc.duadu.ceshiandroid:id/btn_primary\" " +
+        "class=\"android.widget.Button\" package=\"cc.duadu.ceshiandroid\" clickable=\"true\" enabled=\"true\" " +
+        "bounds=\"[48,400][540,544]\" />\n" +
+        "  </node>\n" +
+        "  <node index=\"1\" text=\"\" class=\"android.widget.FrameLayout\" package=\"cc.duadu.ceshiandroid\" " +
+        "bounds=\"[0,0][1080,2340]\">\n" +
+        "    <node index=\"0\" text=\"对话框验收\" class=\"android.widget.TextView\" " +
+        "package=\"cc.duadu.ceshiandroid\" bounds=\"[72,900][1008,996]\" />\n" +
+        "  </node>\n" +
+        "</hierarchy>\n";
+
+    var roots = AndroidUiDump.Parse(xml);
+    Check("弹窗是同级独立窗口：解析出 2 个顶层节点", roots.Count == 2, roots.Count.ToString());
+    Check("整棵树 5 个节点", AndroidUiDump.CountNodes(roots) == 5,
+        AndroidUiDump.CountNodes(roots).ToString());
+
+    var title = roots[0].Children[0];
+    Check("文本与 resource-id 都读对了",
+        title.Text == "QScope Android 验收" && title.ShortId == "tv_title",
+        $"{title.Text} / {title.ShortId}");
+    Check("bounds 解析成矩形", title.Left == 48 && title.Top == 120
+        && title.Right == 640 && title.Bottom == 196, title.BoundsRaw);
+    Check("尺寸由 bounds 算出（592×76）", title.Width == 592 && title.Height == 76,
+        $"{title.Width}×{title.Height}");
+    Check("类名去掉包前缀", title.ShortClass == "TextView", title.ShortClass);
+
+    var button = roots[0].Children[1];
+    Check("clickable 单独解析（后面做「可点元素」过滤要用）", button.Clickable && !title.Clickable);
+    Check("树里的一行字含类名 + #id + 尺寸",
+        button.Label.Contains("Button") && button.Label.Contains("#btn_primary") && button.Label.Contains("×"),
+        button.Label);
+
+    Check("bounds 格式异常时给全 0，不抛", AndroidUiDump.ParseBounds("坏掉的字符串") == (0, 0, 0, 0));
+    Check("空 bounds 不抛", AndroidUiDump.ParseBounds("") == (0, 0, 0, 0));
+    Check("半截 XML 返回空表而不是抛异常", AndroidUiDump.Parse("<hierarchy><node").Count == 0);
+    Check("非 hierarchy 根返回空表", AndroidUiDump.Parse("<foo/>").Count == 0);
+    Check("空输入返回空表", AndroidUiDump.Parse(null).Count == 0 && AndroidUiDump.Parse("").Count == 0);
+
+    // 遍历顺序必须稳定（深度优先、父在子前）：树控件按这个顺序建节点
+    var order = roots[0].Walk().Select(n => n.Text).ToList();
+    Check("深度优先遍历：父在子前", order.Count == 3 && order[0] == "" && order[1].StartsWith("QScope"),
+        string.Join("|", order));
     return ok;
 }
