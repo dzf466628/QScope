@@ -47,7 +47,7 @@ public sealed class ProjectRecord
 {
     public string Path { get; set; } = "";
     public string Name { get; set; } = "";
-    /// <summary>pyqt | web</summary>
+    /// <summary>pyqt | web | android（android 没有入口文件，Entry 为空）</summary>
     public string Kind { get; set; } = "pyqt";
     public string? Entry { get; set; }
     /// <summary>本工程自己的解释器（手动指定过也记在这里，换回来不会丢）。</summary>

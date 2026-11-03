@@ -1107,8 +1107,39 @@ public static class Program
                 && hoverCss.Contains("background-color:#ff0000"),
                 $"{setHov} / {hoverCss}");
             var enumHov = await cv.ExecuteScriptAsync("__qscope.enum()");
-            Check("悬浮态：树快照带回 hv（面板回显用）",
-                enumHov.Contains("\"hv\":") && enumHov.Contains("background-color"), enumHov.Length > 160 ? enumHov[..160] : enumHov);
+            // 必须走**宿主的反序列化路径**，不能只查 JSON 文本里有没有 "hv"。
+            // 曾经 hv 被写进 s（计算样式快照）里：文本断言照样通过，
+            // 但 WebNode.Hover 是顶层 [JsonPropertyName("hv")]，接不到值，
+            // 面板上「悬浮文字 / 悬浮背景」永远是空的——而效果和回写都正常，
+            // 所以只有这条断言能发现它。
+            bool hoverBound = false;
+            string hoverDetail = "enum 里没找到该节点";
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(enumHov);
+                if (doc.RootElement.TryGetProperty("tree", out var treeEl))
+                {
+                    var rootNode = System.Text.Json.JsonSerializer.Deserialize<WN>(treeEl.GetRawText());
+                    var stack = new Stack<WN>();
+                    if (rootNode != null) stack.Push(rootNode);
+                    while (stack.Count > 0)
+                    {
+                        var cur = stack.Pop();
+                        if (cur.Path == realPathStr)
+                        {
+                            hoverBound = cur.Hover != null
+                                && cur.Hover.TryGetValue("background-color", out var hv) && hv == "#ff0000";
+                            hoverDetail = cur.Hover == null
+                                ? "Hover=null（hv 没有落在节点顶层）"
+                                : string.Join(",", cur.Hover.Select(kv => kv.Key + "=" + kv.Value));
+                            break;
+                        }
+                        foreach (var kid in cur.Children) stack.Push(kid);
+                    }
+                }
+            }
+            catch (Exception ex) { hoverDetail = "解析失败：" + ex.Message; }
+            Check("悬浮态：hv 反序列化进 WebNode.Hover（面板回显真实路径）", hoverBound, hoverDetail);
             var unsetHov = await cv.ExecuteScriptAsync(
                 $"__qscope.unset({JsonEncode(realPathStr)}, 'hover:background-color')");
             var hoverCss2 = await cv.ExecuteScriptAsync(

@@ -13,7 +13,13 @@ using QScope.Host;
 
 internal static class Ctx
 {
-    public const string OutDir = @"C:/Users/Administrator/AppData/Local/Temp/qscope-uismoke-shots";
+    // 输出目录以前写死成 C:/Users/Administrator/...，换一台机器（或换个账户跑）
+    // 直接 UnauthorizedAccessException，整个离屏检查还没开始就退出。
+    // 现在按当前用户的临时目录拼，另留环境变量给 CI / 沙箱指路。
+    public static readonly string OutDir =
+        Environment.GetEnvironmentVariable("QSCOPE_UISMOKE_OUT") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Path.GetTempPath(), "qscope-uismoke-shots");
     public static MainWindow Win;
     public static Panel Props;
     public static MethodInfo RenderQt;

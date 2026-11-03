@@ -135,6 +135,16 @@ public class UiNode : INotifyPropertyChanged
     public ObservableCollection<UiNode> Kids { get; set; } = new();
     public UiNode? Parent { get; set; }
 
+    // ---- 安卓真机节点 ----
+    // 安卓和 PyQt/网页共用同一棵控件树、同一个属性面板（用户明确要求"不要另走一条"），
+    // 所以复用 UiNode 而不另建模型：类名 → Cls，resource-id → ObjectName，
+    // 文字 → Name，bounds → X/Y/W/H，原始 uiautomator 节点挂在 AndroidSource 上。
+    /// <summary>这一节点来自安卓真机（uiautomator 无障碍树），不是 Qt 控件。</summary>
+    [JsonIgnore] public bool IsAndroidNode { get; set; }
+    /// <summary>原始 uiautomator 节点：package / content-desc / clickable / scrollable 等
+    /// 只在安卓有意义的字段放这里，不往 UiNode 上堆一批 Qt 用不到的属性。</summary>
+    [JsonIgnore] public Services.AndroidUiNode? AndroidSource { get; set; }
+
     [JsonIgnore] public Visibility UIVisible { get; set; } = Visibility.Visible;
     [JsonIgnore] public bool IsExpanded { get; set; }
     [JsonIgnore] public double Dimmed => Visible ? 1.0 : 0.45;
@@ -156,6 +166,21 @@ public class UiNode : INotifyPropertyChanged
     {
         get
         {
+            // 安卓节点：类名 + #resource-id + “文字”。和旧对话框里那行标签同一套信息，
+            // 只是搬到了主树上——用户不必再学第二种看法。
+            if (IsAndroidNode)
+            {
+                var parts = new List<string> { string.IsNullOrEmpty(Cls) ? "?" : Cls };
+                if (!string.IsNullOrEmpty(ObjectName)) parts.Add("#" + ObjectName);
+                if (!string.IsNullOrEmpty(Name))
+                    parts.Add("“" + (Name.Length > 16 ? Name[..16] + "…”" : Name + "”"));
+                else if (!string.IsNullOrEmpty(AndroidSource?.ContentDesc))
+                    parts.Add("[" + AndroidSource!.ContentDesc + "]");
+                if (W > 0 && H > 0) parts.Add($"{W}×{H}");
+                string label = string.Join("  ", parts);
+                if (label.Length > 64) label = label[..64] + "…";
+                return label;
+            }
             if (IsWindow)
             {
                 string title = string.IsNullOrEmpty(WindowTitle) ? Cls : WindowTitle!;

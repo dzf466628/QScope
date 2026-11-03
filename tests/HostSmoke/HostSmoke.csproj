@@ -47,6 +47,9 @@
     <Compile Include="..\..\host\QScope.Host\Services\AndroidHistory.cs" Link="AndroidHistory.cs" />
     <!-- MCP 快照：扁平节点 + parent 指针的结构，以及包名回退。 -->
     <Compile Include="..\..\host\QScope.Host\Services\AndroidMcpBridge.cs" Link="AndroidMcpBridge.cs" />
+    <!-- 真机点击拾取的解析：getevent 的 -pl 与 -lt 输出格式随内核版本有出入，
+         正则错一位就整块功能失效，必须用真机抓到的样例行钉住。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidTouchPick.cs" Link="AndroidTouchPick.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

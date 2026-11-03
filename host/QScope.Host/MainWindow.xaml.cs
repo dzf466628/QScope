@@ -53,8 +53,16 @@ public partial class MainWindow : Window
     private long _sessionProjectGeneration = -1;
     private string? _pendingPickId;  // 拾取后待树刷新完成再选中
     // 当前模式："pyqt"（桌面工程注入）| "web"（网页工程，同一棵树/属性面板 + 最右内嵌浏览器）
+    //
+    // 注意：合法值只有这两个，**没有 "qt"**。曾有一批判断写成 _mode == "qt"，
+    // 那几处永远为假，导致复制/粘贴样式与两个 MCP 写工具整段失效且不报错。
+    // 新增判断请照抄 "pyqt"，别简写成 "qt"。
     private string _mode = "pyqt";
     private readonly Web.WebModeController _web;
+    /// <summary>程序改动拾取开关时置位：避免 Unchecked 里误发 PICK_OFF 到目标进程。</summary>
+    private bool _suppressPickToggle;
+    /// <summary>安卓工作区：真机树/截图/点击都走这里，但树与属性面板用的是主窗口这一套。</summary>
+    private readonly Services.AndroidWorkspace _android = new();
     // WebView2 打开无法取消；用完成序号确保旧打开在新打开之后返回时，会重新确认当前工程。
     private long _webOpenOperation;
     private long _webSettledOperation;
@@ -475,7 +483,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void AddProjectInteractive()
     {
-        var dlg = new OpenFolderDialog { Title = "添加工程（选一个已有的 PyQt 或网页工程文件夹）" };
+        var dlg = new OpenFolderDialog { Title = "添加工程（PyQt / 网页 / Android 工程文件夹）" };
         var last = _settings.LastProject;
         if (!string.IsNullOrEmpty(last) && Directory.Exists(last)) dlg.InitialDirectory = last;
         if (dlg.ShowDialog(this) != true) return;
@@ -486,14 +494,15 @@ public partial class MainWindow : Window
             Views.ThemedDialog.Warn(this,
                 "QScope · 添加工程",
                 "这个文件夹既没有 PyQt 入口 main.py，也没有网页入口"
-                + "（index.html / default.html / home.html / main.html）。\n\n"
+                + "（index.html / default.html / home.html / main.html），"
+                + "也不是 Android 工程（Gradle 工程 + src/main/res）。\n\n"
                 + "QScope 只探测已存在的工程，不会替你创建工程。");
             return;
         }
         AddAndOpenProject(dlg.FolderName, kind, entry);
     }
 
-    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口（统一走 EntryProbe）。</summary>
+    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口，最后认 Android（统一走 EntryProbe）。</summary>
     private static string? DetectKind(string folder, out string? entry)
         => EntryProbe.Detect(folder, out entry);
 
@@ -522,7 +531,8 @@ public partial class MainWindow : Window
         if (kind == null)
         {
             Views.ThemedDialog.Info(this, "QScope",
-                "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html）。\n" +
+                "未找到 PyQt 工程入口 main.py，也没有网页入口（index.html / default.html / home.html / main.html），\n" +
+                "也不是 Android 工程（Gradle 工程 + src/main/res）。\n" +
                 "请确认选择了正确的工程文件夹。");
             return;
         }
@@ -725,6 +735,21 @@ public partial class MainWindow : Window
                 + "可能已被移动或删除。可以在卡片上右键「从库中移除（不删文件）」。");
             return;
         }
+        // Android 工程没有"工作区模式"这回事：它不需要启动注入、没有控件树面板，
+        // 全部操作都在「连接 Android 设备」窗口里。所以这里不切 _mode、不离开首页，
+        // 只把目录记下来（连接窗口会回填到「工程目录」）再把窗口打开。
+        if (rec.Kind == "android")
+        {
+            rec.LastOpened = DateTime.Now;
+            rec.OpenCount++;
+            ProjectStore.Save(rec);
+            _settings.AndroidProject = rec.Path;
+            _settings.Save();
+            RefreshLibrary();          // 卡片上的"刚刚"要立刻更新
+            OpenAndroidWorkspace(rec);
+            return;
+        }
+
         // 已经打开着的就是它，不重复处理
         if (!_inLibrary && _current != null && _current.SameAs(rec.Path)) return;
         // 卡片入口通常只在工程库可见，但这里仍做统一保护：任何工程切换都不能静默丢网页/PyQt 改动。
@@ -1073,7 +1098,7 @@ public partial class MainWindow : Window
     private List<KeyValuePair<string, string>>? CollectStyleClip()
     {
         var items = new List<KeyValuePair<string, string>>();
-        if (_mode == "qt")
+        if (_mode == "pyqt")
         {
             var n = _selected;
             if (n == null) return null;
@@ -1141,7 +1166,7 @@ public partial class MainWindow : Window
             AppendLog("这个节点没有可复制的外观属性");
             return;
         }
-        string source = _mode == "qt"
+        string source = _mode == "pyqt"
             ? (string.IsNullOrWhiteSpace(_selected?.Name) ? _selected?.Role ?? "控件" : _selected!.Name)
             : $"{_web.SelectedNode?.Tag}#{_web.SelectedNode?.IdAttr}";
         _styleClip = new StyleClip(source, items);
@@ -1156,7 +1181,7 @@ public partial class MainWindow : Window
             return;
         }
         var items = _styleClip.Items;
-        if (_mode == "qt")
+        if (_mode == "pyqt")
         {
             var n = _selected;
             if (n == null)
@@ -1348,12 +1373,29 @@ public partial class MainWindow : Window
         // force：从首页进工程时要强制重跑一次。回首页会把浏览器摘出可视树、
         // 清空树与选中，此时 _mode 可能仍是上次的值，不能因为"模式没变"就跳过。
         if (_mode == mode && !force) return;
+        bool wasAndroid = _mode == "android";
         _mode = mode;
         bool web = mode == "web";
+        bool android = mode == "android";
+
+        // 离开安卓模式：先停掉真机触摸监听，再把「拾取」开关归位。
+        // 归位会触发 Unchecked，此刻 _mode 已经变了，会走到 PyQt 分支去发 PICK_OFF，
+        // 所以用一个抑制标志跳过那次副作用。
+        if (wasAndroid && !android)
+        {
+            StopAndroidTouchPick();
+            if (BtnPick.IsChecked == true)
+            {
+                _suppressPickToggle = true;
+                try { BtnPick.IsChecked = false; } finally { _suppressPickToggle = false; }
+            }
+            PanelWeb_SetPickVisual(false);
+        }
 
         // ---- 浏览器列：动态挂载/移除（先于树切换，避免布局竞态） ----
         if (web)
         {
+            AndroidScreenBorder.Visibility = Visibility.Collapsed;   // 安卓画面与网页互斥，同一列
             if (!BrowserHost.Children.Contains(_browser))
                 BrowserHost.Children.Add(_browser);
             _browser.Visibility = Visibility.Visible;
@@ -1377,8 +1419,21 @@ public partial class MainWindow : Window
             SplitterColDef.Width = new GridLength(0);
             BrowserSplitter.Visibility = Visibility.Collapsed;
             BrowserBorder.Visibility = Visibility.Collapsed;
-            // 属性面板收回全部剩余宽度（浏览器的比例不再占用它）
-            PropsColDef.Width = new GridLength(1, GridUnitType.Star);
+            if (android)
+            {
+                // 安卓复用网页模式那一列来放真机画面：1080×2400 的截图塞进属性面板顶部
+                // 180px 的预览框里根本看不清，整列铺开才是能用的尺寸。
+                AndroidScreenBorder.Visibility = Visibility.Visible;
+                BrowserColDef.MinWidth = 320;
+                SplitterColDef.Width = new GridLength(6);
+                BrowserSplitter.Visibility = Visibility.Visible;
+                ApplyBrowserRatio();
+            }
+            else
+            {
+                AndroidScreenBorder.Visibility = Visibility.Collapsed;
+                PropsColDef.Width = new GridLength(1, GridUnitType.Star);
+            }
         }
 
         // 按当前模式的内容算最小宽度，并且只在装不下时放大。
@@ -1405,17 +1460,21 @@ public partial class MainWindow : Window
         // 里跟随会话状态赋值，导致「跑过 PyQt 会话 → 停止 → 打开网页工程」后
         // 顶部拾取/重抓仍停在禁用态。
         // ---- 过滤勾选框的按模式显隐 ----
-        // 「内部」只对 PyQt 有意义（Qt 内部窗口）；DOM 没有这个概念，
-        // 网页模式下隐藏该勾选框，别再留一个点了没反应的死控件。
-        ChkInternal.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
+        // 「内部」只对 PyQt 有意义（Qt 内部窗口）；DOM 和真机都没有这个概念，
+        // 网页/安卓模式下隐藏该勾选框，别再留一个点了没反应的死控件。
+        ChkInternal.Visibility = (web || android) ? Visibility.Collapsed : Visibility.Visible;
         // 「隐藏」两边都有意义：网页模式过滤 display:none / 0×0 元素（见
         // HiddenFilter_Changed → WebModeController.ApplyFilter）。
         IconDiscard.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
         SyncModeButtons();
-        TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）" : "PyQt 模式";
+        TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）"
+            : android ? "安卓模式（真机 uiautomator）"
+            : "PyQt 模式";
         TxtStats.Text = "";
         TxtTreeHint.Text = web
             ? "网页工程已在右侧内嵌浏览器打开。点树定位、开拾取点选元素，改动实时生效。"
+            : android
+            ? "点树定位控件；点截图任意位置可反查控件。属性与「改属性（写回 XML）」在右侧面板。"
             : "选择工程文件夹后点「启动注入」。探针通过 PYTHONPATH 自动挂载，不改目标工程任何文件。";
 
         if (web)
@@ -1425,6 +1484,32 @@ public partial class MainWindow : Window
             PreviewBorder.Visibility = Visibility.Visible;   // 网页模式启用元素预览区（选中元素后显示截图）
             PreviewImage.Source = null;
             PreviewLabel.Text = "选中元素后此处显示其预览";
+        }
+        else if (android)
+        {
+            // 树的 ItemsSource 是共享的 _rootList：从 PyQt 工程切过来时里面还是 Qt 控件，
+            // 直接显示会让人以为"安卓树长这样"。只在内容不是安卓节点时才清，
+            // 避免重进同一个工程把刚抓好的树抹掉。
+            if (_rootList.Count > 0 && !_rootList[0].IsAndroidNode)
+            {
+                _rootList.Clear();
+                _selected = null;
+            }
+            // 安卓：预览区放的是**真机整屏截图**（不是单个控件），点它可以直接反查控件
+            UpdateAndroidState();
+            PropsPanel.Children.Clear();
+            _editorKeys.Clear();   // 面板清空后旧的输入框引用不再有效
+            PropsPanel.Children.Add(new TextBlock
+            {
+                Text = _android.IsConnected ? "在树里选一个节点" : "还没有连接设备",
+                Margin = new Thickness(6, 8, 0, 0), Foreground = DimBrush,
+            });
+            // 真机画面在右侧整列显示（AndroidScreenBorder），顶部那个 180px 的小预览不再使用
+            PreviewBorder.Visibility = Visibility.Collapsed;
+            PreviewImage.Source = null;
+            AndroidScreenHint.Text = _android.IsConnected
+                ? "点「刷新」抓取真机界面；点画面任意位置反查控件"
+                : "尚未连接设备";
         }
         else
         {
@@ -1477,7 +1562,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void CaptureBrowserRatio()
     {
-        if (_mode != "web") return;
+        // 网页与安卓共用同一列（浏览器 / 真机画面），两种模式都要能拖
+        if (_mode != "web" && _mode != "android") return;
         double props = PropsColDef.ActualWidth;
         double browser = BrowserColDef.ActualWidth;
         double total = props + browser;
@@ -1523,6 +1609,17 @@ public partial class MainWindow : Window
             BtnStop.IsEnabled = false;
             BtnRefresh.IsEnabled = ready;
             BtnPick.IsEnabled = ready;
+        }
+        else if (_mode == "android")
+        {
+            // 安卓没有"启动注入"这回事：设备连着就能抓，没设备就只能先连
+            bool ready = _android.IsConnected;
+            BtnStart.IsEnabled = false;
+            BtnStop.IsEnabled = false;
+            BtnRefresh.IsEnabled = ready;
+            // 拾取走真机触摸监听：手机上点哪儿，树跳到哪个控件
+            BtnPick.IsEnabled = ready;
+            BtnSaveAll.IsEnabled = false;  // 回写在「改属性（写回 XML）」窗口里，顶栏保存不适用
         }
         else
         {
@@ -1812,6 +1909,11 @@ public partial class MainWindow : Window
             _web.ReloadPage(); // 网页模式：刷新页面（导航完成自动重抓树）
             return;
         }
+        if (_mode == "android")
+        {
+            ReloadAndroidTree(_selected?.Id);   // 重抓真机树 + 重截图
+            return;
+        }
         SetBusy(true);
         _session.SendCommand("TREE");
         AppendLog("已请求重抓控件树");
@@ -1824,6 +1926,13 @@ public partial class MainWindow : Window
         if (_mode == "web")
         {
             _web.SaveAll(); // 网页模式：构建 HTML/CSS 补丁 → 预览 → 落盘
+            return;
+        }
+        if (_mode == "android")
+        {
+            // 安卓的"保存"就是写布局 XML，入口在属性面板的「改属性（写回 XML）」里：
+            // 必须先知道改哪个控件、哪条属性，批量补丁在这里没有意义。
+            AppendLog("安卓模式请在右侧属性面板点「改属性（写回布局 XML）…」保存。");
             return;
         }
 
@@ -1897,6 +2006,14 @@ public partial class MainWindow : Window
             _web.SetPick(true);
             return;
         }
+        // 安卓：监听真机触摸，手机上点哪儿树就跳到哪个控件。
+        // 之前这里只能点预览图反查——用户要的是"我点手机"，不是"我点截图"。
+        if (_mode == "android")
+        {
+            PanelWeb_SetPickVisual(true);
+            StartAndroidTouchPick();
+            return;
+        }
         _session.SendCommand("PICK_ON");
         PanelWeb_SetPickVisual(true);
         AppendLog("拾取模式：在目标程序窗口上点击任意控件（点击会被拦截，不触发业务）");
@@ -1904,10 +2021,17 @@ public partial class MainWindow : Window
 
     private void BtnPick_Unchecked(object sender, RoutedEventArgs e)
     {
+        if (_suppressPickToggle) return;   // 切模式时程序改的，不是用户操作
         if (_mode == "web")
         {
             PanelWeb_SetPickVisual(false);
             _web.SetPick(false);
+            return;
+        }
+        if (_mode == "android")
+        {
+            PanelWeb_SetPickVisual(false);
+            StopAndroidTouchPick();
             return;
         }
         _session.SendCommand("PICK_OFF");
@@ -2416,6 +2540,15 @@ public partial class MainWindow : Window
         if (Tree.SelectedItem is not UiNode node)
         {
             PreviewBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+        // 安卓：选中真机节点 → 同一套属性面板（只读 + 回写入口）。
+        // 不发 SELECT：探针根本没在跑，发了只会得到一条"找不到控件"的噪音。
+        if (_mode == "android")
+        {
+            _selected = node;
+            RenderProps(node);
+            ShowAndroidMark(node);
             return;
         }
         _selected = node;

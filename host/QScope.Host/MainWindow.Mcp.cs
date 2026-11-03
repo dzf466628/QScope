@@ -290,7 +290,7 @@ public partial class MainWindow : Window
         var node = string.IsNullOrWhiteSpace(nodeId) ? _selected : FindUiNodeById(nodeId);
         if (node == null)
             return "没找到该节点（nodeId 需来自最新的 get_tree；或先在 QScope 里选中一个控件）";
-        if (_mode != "qt" || !_session.IsRunning)
+        if (_mode != "pyqt" || !_session.IsRunning)
             return "截图仅支持运行中的 PyQt 工程（网页模式请直接看内嵌浏览器）";
 
         var dir = Path.Combine(Path.GetTempPath(), "qscope-mcp", "shots");
@@ -414,7 +414,7 @@ public partial class MainWindow : Window
         var prop = Get("prop");
         var value = Get("value");
         if (nodeId.Length < 2 || prop.Length == 0) return "参数需要 nodeId / prop / value";
-        if (_mode != "qt" || !_session.IsRunning) return "PyQt 工程未运行（set_property 仅支持 PyQt 模式）";
+        if (_mode != "pyqt" || !_session.IsRunning) return "PyQt 工程未运行（set_property 仅支持 PyQt 模式）";
         // 与属性面板同一约定：id 首字符是模式前缀，SET 用余下的 hexid
         _session.SendCommand($"SET:{nodeId[1..]}:{prop}:{value}");
         Services.Telemetry.Track("MCP set_property");

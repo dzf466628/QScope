@@ -12,5 +12,12 @@ public partial class MainWindow : Window
 {
     /// <summary>工具 → 连接 Android 设备…：打开连接窗口（自动发现 + 手动配对）。</summary>
     private void MenuAndroidConnect_Click(object sender, RoutedEventArgs e)
-        => Views.AndroidConnectDialog.Show(this);
+    {
+        // 从菜单进来也要把工作区传进去：安卓模式下重连设备时，
+        // 连上之后要能接着抓树，底部的连接状态也得跟着变。
+        Views.AndroidConnectDialog.Show(this, _android);
+        if (_mode == "android") UpdateAndroidState();
+        if (_mode == "android" && _android.IsConnected && _rootList.Count == 0)
+            ReloadAndroidTree(null);
+    }
 }

@@ -326,9 +326,6 @@
         bc: rgbToHex(cs.borderTopColor),
         // 背景图：渐变最常用（渐变色块、遮罩），url() 给原样字符串
         bi: (cs.backgroundImage || "none"),
-        // 悬浮态当前值（面板回显）：只有被改过的元素才有这个键
-        hv: (hoverMap[qpath] && Object.keys(hoverMap[qpath]).length)
-                ? hoverMap[qpath] : undefined,
         // 盒模型当前值（回显用；回写仍只记录用户实际改动的属性）
         mt: parseFloat(cs.marginTop) || 0,
         mr: parseFloat(cs.marginRight) || 0,
@@ -339,6 +336,14 @@
         pb: parseFloat(cs.paddingBottom) || 0,
         pl: parseFloat(cs.paddingLeft) || 0,
       },
+      // 悬浮态当前值（面板回显）：只有被改过的元素才有这个键。
+      // 必须放在**节点**这一层，不能塞进 s（计算样式快照）里——
+      // 宿主 WebNode.Hover 是顶层 [JsonPropertyName("hv")]，塞进 s 会被
+      // 反序列化静默忽略，面板上「悬浮文字/悬浮背景」永远显示空
+      // （效果和回写都正常，所以这个 bug 只能靠回显发现）。
+      // undefined 会被 JSON.stringify 丢掉，正好对应 C# 的可空字段。
+      hv: (hoverMap[qpath] && Object.keys(hoverMap[qpath]).length)
+              ? hoverMap[qpath] : undefined,
       k: kids,
     };
   }

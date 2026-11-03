@@ -335,6 +335,62 @@ internal static class ScenesWeb
         Ctx.Check("Android 窗口：日志收起时仍有状态行兜底反馈",
             Ctx.HasText((DependencyObject)android.Content, "就绪"));
 
+        // 二维码必须**长在这个窗口里**（用户明确要求别另开一个窗口），
+        // 所以这里断言窗口内容里既有扫码说明、也有一张真正的位图。
+        Ctx.Check("Android 窗口：二维码内嵌在窗口里，不另开窗口",
+            Ctx.HasText((DependencyObject)android.Content, "使用二维码配对设备")
+            && Ctx.All<System.Windows.Controls.Image>((DependencyObject)android.Content)
+                  .Any(i => i.Source is System.Windows.Media.Imaging.BitmapImage));
+        Ctx.Check("Android 窗口：说明连上后去主窗口看树和属性（不再自带一棵树）",
+            Ctx.HasText((DependencyObject)android.Content, "主窗口")
+            && !Ctx.All<TreeView>((DependencyObject)android.Content).Any());
+
+        // 安卓模式（第三种工作区模式）：没有设备也要能切进去——
+        // 树、属性面板、预览区都复用主窗口，切换本身不能空引用。
+        // 切完立刻切回 pyqt，免得影响后面的场景断言。
+        try
+        {
+            var setMode = typeof(MainWindow).GetMethod("SetMode",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                null, new[] { typeof(string), typeof(bool) }, null)!;
+            setMode.Invoke(Ctx.Win, new object[] { "android", true });
+
+            var tree = (TreeView)Ctx.Field(Ctx.Win, "Tree");
+            var modeLabel = (System.Windows.Controls.TextBlock)Ctx.Field(Ctx.Win, "TxtModeLabel");
+            Ctx.Check("安卓模式：模式标签切到安卓",
+                (modeLabel.Text ?? "").Contains("安卓"), modeLabel.Text ?? "");
+            Ctx.Check("安卓模式：复用主树（PyQt 模板 + 同一个 ItemsSource）",
+                tree.ItemTemplate == (DataTemplate)Ctx.Win.Resources["PyQtTreeTemplate"]);
+            // 真机画面必须占右侧整列（和网页模式的浏览器同列），不能塞回属性面板顶部的小预览框
+            var screen = (System.Windows.Controls.Border)Ctx.Field(Ctx.Win, "AndroidScreenBorder");
+            var browser = (System.Windows.Controls.Border)Ctx.Field(Ctx.Win, "BrowserBorder");
+            var smallPreview = (System.Windows.Controls.Border)Ctx.Field(Ctx.Win, "PreviewBorder");
+            Ctx.Check("安卓模式：真机画面在右侧整列显示",
+                screen.Visibility == Visibility.Visible && browser.Visibility != Visibility.Visible);
+            Ctx.Check("安卓模式：属性面板顶部的小预览不再占位", smallPreview.Visibility != Visibility.Visible);
+            // 整窗截图要先把工程库盖掉（正常路径由 OpenAndroidWorkspace 负责隐藏）
+            var library = (System.Windows.Controls.Grid)Ctx.Field(Ctx.Win, "LibraryRoot");
+            var wasVisible = library.Visibility;
+            library.Visibility = Visibility.Collapsed;
+            Ctx.WindowShot("main-03-安卓模式", Ctx.Win, 1500, 980);
+            library.Visibility = wasVisible;
+        }
+        catch (Exception ex)
+        {
+            Ctx.Check("安卓模式：切换进主工作区不抛异常", false, ex.GetType().Name + "：" + ex.Message);
+        }
+        finally
+        {
+            try
+            {
+                typeof(MainWindow).GetMethod("SetMode",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                    null, new[] { typeof(string), typeof(bool) }, null)!
+                    .Invoke(Ctx.Win, new object[] { "pyqt", true });
+            }
+            catch { /* 切不回去也不该影响后面的断言 */ }
+        }
+
         // 改属性窗口：临时造一个布局索引，验证属性表真的带出了 XML 里的当前值。
         // 只构造不显示——它一旦能构造出来，就说明下拉、属性行、按钮接线都没问题。
         string layoutRoot = System.IO.Path.Combine(
@@ -483,8 +539,8 @@ internal static class ScenesWeb
         }
 
         // ---------- 首页工程卡片的类型徽章（用户反馈"背景不同看不出来"） ----------
-        // 用真实 DataTemplate 渲染两张卡片（PyQt / HTML），截图 + 断言徽章底色:
-        // PyQt 深玫红 #C9244D、HTML 深绿 #1F7A5A——色相拉开，白字对比够。
+        // 用真实 DataTemplate 渲染三张卡片（PyQt / HTML / 安卓），截图 + 断言徽章底色:
+        // PyQt 深玫红 #C9244D、HTML 深绿 #1F7A5A、安卓蓝紫 #2F5FA8——色相拉开，白字对比够。
         RenderKindBadges();
     }
 
@@ -500,14 +556,18 @@ internal static class ScenesWeb
         {
             Path = @"C://demo//web_demo", Name = "web_demo", Kind = "web", Entry = "index.html",
         });
+        var android = new ProjectCard(new ProjectRecord
+        {
+            Path = @"C://demo//ceshiAndroid", Name = "ceshiAndroid", Kind = "android",
+        });
         var host = new System.Windows.Controls.Grid();
-        host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
-        host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 3; i++)
+            host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
+        for (int i = 0; i < 3; i++)
         {
             var cp = new System.Windows.Controls.ContentPresenter
             {
-                Content = i == 0 ? pyqt : web,
+                Content = i == 0 ? pyqt : i == 1 ? web : (object)android,
                 ContentTemplate = tpl,
                 Margin = new Thickness(6),
             };
@@ -520,20 +580,25 @@ internal static class ScenesWeb
             Padding = new Thickness(10),
             Child = host,
         };
-        host.Measure(new Size(760, 260));
-        host.Arrange(new Rect(0, 0, 760, 260));
-        bg.Measure(new Size(780, 280));
-        bg.Arrange(new Rect(0, 0, 780, 280));
+        host.Measure(new Size(1140, 260));
+        host.Arrange(new Rect(0, 0, 1140, 260));
+        bg.Measure(new Size(1160, 280));
+        bg.Arrange(new Rect(0, 0, 1160, 280));
         host.UpdateLayout();
 
         var badgePyqt = FindKindBadge(host, 0);
         var badgeWeb = FindKindBadge(host, 1);
+        var badgeAndroid = FindKindBadge(host, 2);
         Ctx.Check("首页徽章：PyQt 深玫红实色底（#C9244D）",
             badgePyqt == "#FFC9244D", "实际 " + badgePyqt);
         Ctx.Check("首页徽章：HTML 深绿实色底（#1F7A5A）",
             badgeWeb == "#FF1F7A5A", "实际 " + badgeWeb);
+        Ctx.Check("首页徽章：安卓蓝紫实色底（#2F5FA8）",
+            badgeAndroid == "#FF2F5FA8", "实际 " + badgeAndroid);
+        Ctx.Check("首页徽章：安卓卡片显示「安卓」而不是 PyQt",
+            android.KindLabel == "安卓", "实际 " + android.KindLabel);
 
-        Ctx.Element("card-badges", bg, 780);
+        Ctx.Element("card-badges", bg, 1160);
     }
 
     /// <summary>在卡片模板里找类型徽章的 Border，返回其背景色字符串。</summary>

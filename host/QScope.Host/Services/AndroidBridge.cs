@@ -291,8 +291,10 @@ public static class AndroidBridge
         string lowered = output.ToLowerInvariant();
         if (lowered.Contains("connected to")) return (true, output);
         if (lowered.Contains("cannot connect") || lowered.Contains("failed to connect"))
-            return (false, $"连不上 {hostPort}。确认端口是「无线调试」页面上显示的那个，"
-                         + "并且手机没有锁屏/切换网络。\n" + output);
+            return (false, $"连不上 {hostPort}。按可能性排查：\n"
+                         + "① 这台电脑还没和手机配对过——点「二维码配对…」，或用上面的配对码配对；\n"
+                         + "② 端口不是当前「无线调试」页面上的那个（关掉重开无线调试会换端口）；\n"
+                         + "③ 手机锁屏 / 切换了 Wi-Fi / 路由器隔离了设备。\n" + output);
         return (rc == 0, output);
     }
 

@@ -148,6 +148,132 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(n.SrcPath)) AddRow(why, "源码位置", n.SrcPath);
     }
 
+    /// <summary>
+    /// 安卓节点的属性面板：**只读展示 + 写回入口**，用的是和 PyQt 同一套分组/行样式。
+    ///
+    /// 为什么没有输入框：uiautomator 给的是无障碍树，只有 class / resource-id / text /
+    /// content-desc / bounds，**没有字号、颜色、padding**。能改的只有布局 XML 里的属性，
+    /// 而且改完必须重新构建安装——所以这里不摆一堆改不动的框，只留一个明确的
+    /// 「改属性（写回 XML）…」入口，点进去就是那个能改的窗口。
+    /// </summary>
+    private void RenderAndroidProps(UiNode n)
+    {
+        var src = n.AndroidSource;
+        if (src == null) return;
+
+        PreviewLabel.Text = $"{src.ShortClass}  {src.ShortId}";
+
+        var id = NewGroup("标识");
+        AddRow(id, "类名", src.Cls);
+        AddRow(id, "resource-id", string.IsNullOrEmpty(src.ResourceId) ? "（无）" : src.ResourceId);
+        AddRow(id, "包名", string.IsNullOrEmpty(src.Package) ? "（空）" : src.Package);
+
+        var content = NewGroup("内容");
+        AddRow(content, "文字", string.IsNullOrEmpty(src.Text) ? "（空）" : src.Text);
+        AddRow(content, "content-desc", string.IsNullOrEmpty(src.ContentDesc) ? "（空）" : src.ContentDesc);
+        AddRow(content, "状态", AndroidStatusText(src));
+
+        var geo = NewGroup("位置与尺寸");
+        AddRow(geo, "bounds", string.IsNullOrEmpty(src.BoundsRaw) ? "（空）" : src.BoundsRaw);
+        AddRow(geo, "尺寸", $"{src.Width} × {src.Height}");
+        AddRow(geo, "中心点", $"{src.Left + src.Width / 2}, {src.Top + src.Height / 2}");
+
+        // ---- 源码定位：有 resource-id 且建过索引，才能给出文件:行号 ----
+        var loc = NewCollapsibleGroup("源码定位", expanded: true);
+        var matches = string.IsNullOrEmpty(n.ObjectName) || _android.LayoutIndex == null
+            ? new List<LayoutMatch>()
+            : _android.LayoutIndex.Find(n.ObjectName).ToList();
+        if (string.IsNullOrEmpty(n.ObjectName))
+            AddRow(loc, "布局", "这个节点没有 resource-id，映射不到布局里的元素，改不了源码。");
+        else if (_android.LayoutIndex == null)
+            AddRow(loc, "布局", "还没建索引。工具 → 连接 Android 设备 → 工程目录 → 建索引。");
+        else if (matches.Count == 0)
+            AddRow(loc, "布局", $"索引里没有 {n.ObjectName}（可能是代码里 new 出来的控件）。");
+        else
+        {
+            foreach (var m in matches.Take(4)) AddRow(loc, "位置", m.Display);
+            if (matches.Count > 4) AddRow(loc, "", $"…… 还有 {matches.Count - 4} 处");
+        }
+
+        // ---- 操作 ----
+        var act = NewGroup("操作");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+        var btnTap = new Button { Content = "点击", Style = (Style)FindResource("Btn"), Margin = new Thickness(0, 0, 8, 0) };
+        var btnLong = new Button { Content = "长按", Style = (Style)FindResource("Btn"), Margin = new Thickness(0, 0, 8, 0) };
+        var btnCopy = new Button { Content = "复制属性", Style = (Style)FindResource("Btn") };
+        btnTap.Click += (_, _) => RunAndroidAction($"点击 {src.ShortClass}", () => _android.Tap(n));
+        btnLong.Click += (_, _) => RunAndroidAction($"长按 {src.ShortClass}", () => _android.LongPress(n));
+        btnCopy.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(AndroidUiTree.Describe(src));
+                AppendLog("属性已复制到剪贴板。");
+            }
+            catch (Exception ex) { AppendLog("复制失败：" + ex.Message); }
+        };
+        buttons.Children.Add(btnTap);
+        buttons.Children.Add(btnLong);
+        buttons.Children.Add(btnCopy);
+        AddRow(act, "运行", buttons);
+
+        var btnProps = new Button
+        {
+            Content = "改属性（写回布局 XML）…",
+            Style = (Style)FindResource("AccentBtn"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 4, 0, 2),
+        };
+        btnProps.IsEnabled = !string.IsNullOrEmpty(n.ObjectName) && _android.LayoutIndex != null;
+        btnProps.Click += (_, _) =>
+            Views.AndroidPropsDialog.Show(Window.GetWindow(this) ?? this, n.ObjectName,
+                _android.LayoutIndex, _android.Adb, _android.Serial);
+        AddRow(act, "", btnProps);
+        if (!btnProps.IsEnabled)
+            AddRow(act, "说明", string.IsNullOrEmpty(n.ObjectName)
+                ? "没有 resource-id，无法回写。"
+                : "先建布局索引，才知道这个控件定义在哪个 XML 里。");
+
+        var note = NewCollapsibleGroup("说明");
+        AddRow(note, "能改什么",
+            "只能改布局 XML 里声明的属性（text / textSize / textColor…），"
+            + "改完需要「重新构建并安装」才生效。代码里 setText / setTextSize 设的值会覆盖 XML。");
+        AddRow(note, "看不到什么",
+            "无障碍树没有字号、颜色、padding——这是 uiautomator 的信息边界，不是 QScope 没做。");
+    }
+
+    private static string AndroidStatusText(AndroidUiNode n)
+    {
+        var flags = new List<string>();
+        if (n.Clickable) flags.Add("可点");
+        if (!n.Enabled) flags.Add("禁用");
+        if (n.Checked) flags.Add("已勾选");
+        if (n.Selected) flags.Add("已选中");
+        if (n.Scrollable) flags.Add("可滚动");
+        if (n.Password) flags.Add("密码框");
+        return flags.Count > 0 ? string.Join(" · ", flags) : "普通";
+    }
+
+    /// <summary>
+    /// 跑一条安卓设备操作（adb 调用在后台线程），完成后重抓树与截图。
+    /// 重抓是为了让用户立刻看到"点完之后界面变成什么样"，也让属性面板跟上新状态。
+    /// </summary>
+    private void RunAndroidAction(string what, Func<(bool Ok, string Message)> action)
+    {
+        if (!_android.IsConnected) { AppendLog("还没有连接设备。"); return; }
+        string? keepId = _selected?.Id;
+        AppendLog($"{what}…");
+        _ = Task.Run(() =>
+        {
+            var (ok, message) = action();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                AppendLog(message);
+                if (ok) ReloadAndroidTree(keepId);
+            }));
+        });
+    }
+
     private void RenderPropsCore(UiNode n)
     {
         PropsPanel.Children.Clear();
@@ -165,6 +291,12 @@ public partial class MainWindow : Window
         if (n.IsItem)
         {
             RenderItemProps(n);
+            return;
+        }
+        // 安卓真机节点：只读展示 + 「改属性（写回 XML）」入口
+        if (n.IsAndroidNode)
+        {
+            RenderAndroidProps(n);
             return;
         }
 

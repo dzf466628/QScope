@@ -92,6 +92,10 @@
                 <DataTrigger Binding="{Binding KindLabel}" Value="HTML">
                     <Setter TargetName="KindBadge" Property="Background" Value="#1F7A5A"/>
                 </DataTrigger>
+                <!-- Android 工程：蓝紫底，和 PyQt 的玫红、HTML 的绿拉开色相 -->
+                <DataTrigger Binding="{Binding KindLabel}" Value="安卓">
+                    <Setter TargetName="KindBadge" Property="Background" Value="#2F5FA8"/>
+                </DataTrigger>
                 <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
                     <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
                 </Trigger>
@@ -502,9 +506,15 @@
             <Border x:Name="PreviewBorder" Grid.Row="0" Height="180"
                     Background="#121216" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1"
                     Visibility="Collapsed" Margin="0">
-                <Grid Margin="8">
+                <Grid x:Name="PreviewHost" Margin="8" MouseLeftButtonDown="PreviewArea_MouseLeftButtonDown"
+                      SizeChanged="PreviewHost_SizeChanged">
                     <Image x:Name="PreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <!-- 安卓：截图上的选中框（不挡点击，坐标换算在 code-behind） -->
+                    <Canvas x:Name="PreviewOverlay" IsHitTestVisible="False">
+                        <Rectangle x:Name="PreviewMark" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
+                                   Fill="#33FF3296" Visibility="Collapsed"/>
+                    </Canvas>
                     <TextBlock x:Name="PreviewLabel" Foreground="{StaticResource TextDimBrush}" FontSize="11"
                                HorizontalAlignment="Center" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"/>
                 </Grid>
@@ -541,6 +551,36 @@
                 <!-- 浏览器宿主：WebView2 由代码动态挂载/移除（HwndHost 常驻会在
                      模式切换时留下黑色 Win32 子窗口残影，必须彻底移出可视树） -->
                 <Grid x:Name="BrowserHost" Background="#202024"/>
+            </DockPanel>
+        </Border>
+
+        <!-- ==================== 最右：安卓真机画面（安卓模式专用，和网页模式共用同一列） ==================== -->
+        <!-- 之前把截图塞在属性面板顶部那个 180px 的预览框里，1080×2400 的手机图缩成一条，
+             根本看不清。安卓模式改用网页模式那套"右侧整列"，画面按列高铺满。 -->
+        <Border Grid.Row="1" Grid.Column="4" x:Name="AndroidScreenBorder"
+                Background="#121216" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0"
+                Visibility="Collapsed">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,4">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="真机画面" FontSize="11" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextDimBrush}"/>
+                        <TextBlock x:Name="AndroidScreenHint" Text="点画面任意位置反查控件" FontSize="11"
+                                   VerticalAlignment="Center" Margin="10,0,0,0" Opacity="0.7"
+                                   Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+                <Grid x:Name="AndroidScreenHost" Margin="6" Background="#121216"
+                      MouseLeftButtonDown="AndroidScreen_MouseLeftButtonDown"
+                      SizeChanged="AndroidScreenHost_SizeChanged">
+                    <Image x:Name="AndroidScreenImage" Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Canvas IsHitTestVisible="False">
+                        <Rectangle x:Name="AndroidScreenMark" Stroke="{StaticResource AccentBrush}"
+                                   StrokeThickness="2" Fill="#33FF3296" Visibility="Collapsed"/>
+                    </Canvas>
+                </Grid>
             </DockPanel>
         </Border>
 

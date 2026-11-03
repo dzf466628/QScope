@@ -24,8 +24,13 @@ public sealed class ProjectCard
 
     public string Name => Record.DisplayName;
 
-    /// <summary>"PyQt" / "HTML"，用于卡片左上角的类型徽章。</summary>
-    public string KindLabel => Record.Kind == "web" ? "HTML" : "PyQt";
+    /// <summary>"PyQt" / "HTML" / "安卓"，用于卡片左上角的类型徽章。</summary>
+    public string KindLabel => Record.Kind switch
+    {
+        "web" => "HTML",
+        "android" => "安卓",
+        _ => "PyQt",
+    };
 
     public string PathText => Record.Path;
 
@@ -34,6 +39,8 @@ public sealed class ProjectCard
     {
         get
         {
+            // Android 的树来自设备而不是工程快照，工程库没有可显示的规模统计
+            if (Record.Kind == "android") return "";
             if (Record.Kind == "web")
                 return Record.Stats.Nodes > 0 ? $"{Record.Stats.Nodes} 个节点" : "";
             return Record.Stats.Widgets > 0

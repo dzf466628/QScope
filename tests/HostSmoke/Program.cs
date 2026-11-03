@@ -187,6 +187,8 @@ bool androidInputOk = RunAndroidInputChecks();
 bool androidBuildOk = RunAndroidBuildIntegration();
 bool androidFileOk = RunAndroidFileAndUndoChecks();
 bool androidInstallOk = RunAndroidInstallChecks();
+bool entryProbeOk = RunEntryProbeChecks();
+bool touchPickOk = RunAndroidTouchPickChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -199,9 +201,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / touch-pick ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1138,6 +1140,137 @@ static bool RunDialogChecks()
     {
         Check("崩溃日志可写", false, e.Message);
     }
+
+    return ok;
+}
+
+// 工程分型：三类工程都要认得出来。
+// 为什么值得钉住：`Detect` 曾经只认 pyqt/web，Android 工程点「添加工程」得到的
+// 是一句「既没有 PyQt 入口也没有网页入口」——工程本身没问题，是分型少了第三类。
+// 这类"少一个分支"的退化不会报错，只会让用户觉得工具坏了，所以必须有断言。
+static bool RunEntryProbeChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试工程分型（EntryProbe）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string tmp = Path.Combine(Path.GetTempPath(), "qscope_entryprobe_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(tmp);
+    try
+    {
+        // Android：gradle settings + app/src/main/res
+        string a = Path.Combine(tmp, "a");
+        Directory.CreateDirectory(Path.Combine(a, "app", "src", "main", "res", "layout"));
+        File.WriteAllText(Path.Combine(a, "settings.gradle.kts"), "");
+        Check("Gradle 工程 + app/src/main/res → android",
+            EntryProbe.Detect(a, out var ea) == "android" && ea == null);
+
+        // Android：模块名不叫 app 也要认
+        string b = Path.Combine(tmp, "b");
+        Directory.CreateDirectory(Path.Combine(b, "core", "src", "main", "res", "layout"));
+        File.WriteAllText(Path.Combine(b, "settings.gradle"), "");
+        Check("Gradle 工程 + 非 app 模块的 res → android",
+            EntryProbe.Detect(b, out _) == "android");
+
+        // 只有 gradle、没有 res：不是可探测的 Android 工程（没有布局可回写）
+        string c = Path.Combine(tmp, "c");
+        Directory.CreateDirectory(c);
+        File.WriteAllText(Path.Combine(c, "settings.gradle"), "");
+        Check("只有 settings.gradle、没有 res → 不算 android",
+            EntryProbe.Detect(c, out _) == null);
+
+        // 只有 res、没有 gradle：可能是子模块，也可能是随便一个目录，不猜
+        string d = Path.Combine(tmp, "d");
+        Directory.CreateDirectory(Path.Combine(d, "src", "main", "res", "layout"));
+        Check("只有 src/main/res、没有 settings.gradle → 不算 android",
+            EntryProbe.Detect(d, out _) == null);
+
+        // 分型优先级：main.py 仍然压过 Android 结构（保持既有行为）
+        string e = Path.Combine(tmp, "e");
+        Directory.CreateDirectory(Path.Combine(e, "app", "src", "main", "res", "layout"));
+        File.WriteAllText(Path.Combine(e, "main.py"), "");
+        File.WriteAllText(Path.Combine(e, "settings.gradle"), "");
+        Check("main.py 优先于 Android",
+            EntryProbe.Detect(e, out var ee) == "pyqt" && ee == "main.py");
+
+        // 网页入口仍然正常
+        string f = Path.Combine(tmp, "f");
+        Directory.CreateDirectory(f);
+        File.WriteAllText(Path.Combine(f, "index.html"), "");
+        Check("网页入口 → web",
+            EntryProbe.Detect(f, out var ef) == "web" && ef == "index.html");
+
+        // 空目录 / 不存在的目录都不能抛
+        string g = Path.Combine(tmp, "g");
+        Directory.CreateDirectory(g);
+        Check("空目录 → null 且不抛", EntryProbe.Detect(g, out _) == null);
+        Check("不存在的目录 → null 且不抛",
+            EntryProbe.Detect(Path.Combine(tmp, "nope"), out _) == null);
+    }
+    finally
+    {
+        try { Directory.Delete(tmp, recursive: true); } catch { /* 占用就留给系统 */ }
+    }
+
+    return ok;
+}
+
+// 真机点击拾取：只在有设备时才会跑到，但解析逻辑必须离线可验。
+// 为什么值得钉住：`getevent -pl` 里 X/Y 的量程决定了 raw 坐标怎么换算成屏幕像素，
+// 解析错一位，点右上角会选到左下角——而现象看起来像"QScope 认错了控件"。
+static bool RunAndroidTouchPickChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试真机点击拾取（getevent 解析）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // 真机 `getevent -pl` 的典型输出：第一个设备没有坐标轴，第二个才是触摸屏
+    const string probe = """
+        add device 1: /dev/input/event2
+          name:     "gpio-keys"
+          events:
+            KEY (0001): KEY_VOLUMEUP
+        add device 2: /dev/input/event3
+          name:     "himax-touchscreen"
+          events:
+            ABS (0003): ABS_MT_POSITION_X  : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0
+                        ABS_MT_POSITION_Y  : value 0, min 0, max 2399, fuzz 0, flat 0, resolution 0
+                        ABS_MT_TRACKING_ID : value 0, min 0, max 65535, fuzz 0, flat 0, resolution 0
+        """;
+    var parsed = AndroidTouchPick.ParseTouchDevice(probe);
+    Check("跳过没有坐标轴的设备，选中触摸屏",
+        parsed.Device == "/dev/input/event3", parsed.Device ?? "null");
+    Check("量程解析正确（1079×2399）", parsed.MaxX == 1079 && parsed.MaxY == 2399,
+        $"{parsed.MaxX}×{parsed.MaxY}");
+
+    // 没有任何坐标轴：必须给出可执行的原因，而不是静默失败
+    var none = AndroidTouchPick.ParseTouchDevice("add device 1: /dev/input/event1\n  name: \"kbd\"\n");
+    Check("没有触摸屏时返回 null 并说明原因",
+        none.Device == null && none.Message.Contains("ABS_MT_POSITION_X", StringComparison.Ordinal),
+        none.Message);
+
+    // `getevent -lt` 的样例行（带 -l 才有 ABS_MT_POSITION_X 这种标签）
+    var x = AndroidTouchPick.ParseAxis("[  1234.567890] EV_ABS       ABS_MT_POSITION_X    0000043b");
+    var y = AndroidTouchPick.ParseAxisY("[  1234.567890] EV_ABS       ABS_MT_POSITION_Y    0000095f");
+    Check("X 坐标按十六进制解析（0x43b=1083）", x.IsX && x.Value == 1083, x.Value.ToString());
+    Check("Y 坐标按十六进制解析（0x95f=2399）", y.IsY && y.Value == 2399, y.Value.ToString());
+    Check("抬起：TRACKING_ID ffffffff 判定为 up",
+        AndroidTouchPick.IsFingerUp("[  1234.568000] EV_ABS       ABS_MT_TRACKING_ID   ffffffff"));
+    Check("抬起：BTN_TOUCH UP 也判定为 up",
+        AndroidTouchPick.IsFingerUp("[  1234.568000] EV_KEY       BTN_TOUCH            UP"));
+    Check("按下/移动不误判为 up",
+        !AndroidTouchPick.IsFingerUp("[  1234.567900] EV_KEY       BTN_TOUCH            DOWN")
+        && !AndroidTouchPick.IsFingerUp("[  1234.567950] EV_ABS       ABS_MT_TRACKING_ID   0000002a"));
 
     return ok;
 }
