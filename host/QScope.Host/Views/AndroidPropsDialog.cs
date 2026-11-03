@@ -56,6 +56,7 @@ public static class AndroidPropsDialog
         var editors = new Dictionary<string, TextBox>();
         string? currentFile = matches.Count > 0 ? matches[0].File : null;
         string originalText = "";
+        bool hasBom = false;
 
         body.Children.Add(new TextBlock
         {
@@ -139,21 +140,37 @@ public static class AndroidPropsDialog
             }
             body.Children.Add(grid);
 
+            // 撤销按钮要提前声明：LoadFile 里要同步它的可用状态
+            var btnUndo = new Button
+            {
+                Content = "撤销上一次",
+                MinWidth = 104, Height = 28,
+                Style = Application.Current?.TryFindResource("Btn") as Style,
+                IsEnabled = AndroidHistory.CanUndo,
+            };
+
             void LoadFile(string file)
             {
                 currentFile = file;
                 pathText.Text = file;
-                try { originalText = File.ReadAllText(file); }
-                catch (Exception ex)
+                // 用带 BOM 感知的读法：写回时要按原样还原，不能把 BOM 弄丢
+                var read = AndroidXmlEditor.ReadFile(file);
+                hasBom = read.HasBom;
+                if (!read.Ok)
                 {
-                    pathText.Text = file + "（读取失败：" + ex.Message + "）";
+                    pathText.Text = file + "（" + read.Message + "）";
                     originalText = "";
+                }
+                else
+                {
+                    originalText = read.Text;
                 }
                 foreach (var (attr, box) in editors)
                 {
                     box.Text = AndroidXmlEditor.ReadAttribute(originalText, elementId, attr) ?? "";
                     box.ToolTip = box.Text.Length == 0 ? "XML 里没有这条属性；填值后保存会新增" : null;
                 }
+                btnUndo.IsEnabled = AndroidHistory.CanUndo;
             }
 
             picker.SelectionChanged += (_, _) =>
@@ -181,6 +198,14 @@ public static class AndroidPropsDialog
             body.Children.Add(result);
             void Say(string m) { result.AppendText((result.Text.Length > 0 ? "\n" : "") + m); result.ScrollToEnd(); }
 
+            // 打开窗口时把本次运行的改动摘要摆出来：用户改了好几个控件之后，
+            // 需要知道"我到底动过什么"，以及撤销按下去会回退哪一条。
+            if (AndroidHistory.Changes.Count > 0)
+            {
+                Say($"本次运行已改 {AndroidHistory.Changes.Count} 条，可随时「撤销上一次」。最近：");
+                foreach (string line in AndroidHistory.RecentDescriptions(3)) Say("· " + line);
+            }
+
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
             var btnSave = new Button
             {
@@ -191,12 +216,27 @@ public static class AndroidPropsDialog
             var btnBuild = new Button
             {
                 Content = "重新构建并安装",
-                MinWidth = 120, Height = 28,
+                MinWidth = 120, Height = 28, Margin = new Thickness(0, 0, 8, 0),
                 Style = Application.Current?.TryFindResource("Btn") as Style,
             };
+            // 撤销：把最后一条改动改回旧值。注意是改那一条属性，不是整文件回滚——
+            // 同一文件可能先后改过好几个属性，整文件回滚会把后面的也抹掉。
             btnRow.Children.Add(btnSave);
             btnRow.Children.Add(btnBuild);
+            btnRow.Children.Add(btnUndo);
             body.Children.Add(btnRow);
+
+            btnUndo.Click += (_, _) =>
+            {
+                var (uok, umsg) = AndroidHistory.UndoLast();
+                Say(umsg);
+                if (uok && currentFile != null)
+                {
+                    // 撤销后把输入框同步成文件里的真实值，否则界面还显示着"撤销前"的内容
+                    LoadFile(currentFile);
+                }
+                btnUndo.IsEnabled = AndroidHistory.CanUndo;
+            };
 
             btnSave.Click += (_, _) =>
             {
@@ -216,11 +256,12 @@ public static class AndroidPropsDialog
                 foreach (string m in messages) Say(m);
                 if (!ok) { Say("已中止，文件未改动。"); return; }
 
-                // 闸门 1：改完必须仍是合法 XML，否则拒写
-                try { XDocument.Parse(newText); }
-                catch (Exception ex)
+                // 闸门 1：只在"我们把原本合法的文件改坏了"时才拒写。
+                // 用 XDocument.Parse 直接判会误伤：`xmlns:android` 声明在父布局里的
+                // 片段（<merge> 被 include 的写法）单独解析必然报 undeclared prefix。
+                if (!AndroidXmlEditor.SafeToWrite(originalText, newText))
                 {
-                    Say("改完的 XML 不合法，已拒绝写入：" + ex.Message);
+                    Say("改完的 XML 不合法，已拒绝写入（原文件没有被改动）。");
                     return;
                 }
 
@@ -231,10 +272,29 @@ public static class AndroidPropsDialog
                     Directory.CreateDirectory(backupDir);
                     string backup = Path.Combine(backupDir,
                         $"{DateTime.Now:yyyyMMdd_HHmmss}_{Path.GetFileName(currentFile)}");
-                    File.WriteAllText(backup, originalText);
-                    File.WriteAllText(currentFile, newText);
+                    // 备份用 File.Copy 而不是写字符串：要的是**逐字节原样**，
+                    // 顺带把 BOM 和原始换行一起留住
+                    File.Copy(currentFile, backup, overwrite: true);
+
+                    var write = AndroidXmlEditor.WriteFile(currentFile, newText, hasBom);
+                    if (!write.Ok) { Say(write.Message); return; }
                     originalText = newText;
-                    Say($"已写入 {Path.GetFileName(currentFile)}（备份：{backup}）");
+
+                    // 记进会话历史，供「撤销上一次」用
+                    foreach (var change in changes)
+                    {
+                        AndroidHistory.Record(new AndroidChange
+                        {
+                            File = currentFile,
+                            ElementId = elementId,
+                            Attr = change.Name,
+                            Old = change.Old,
+                            New = change.New,
+                        });
+                    }
+                    btnUndo.IsEnabled = AndroidHistory.CanUndo;
+
+                    Say($"已写入 {Path.GetFileName(currentFile)}（{write.Message}；备份：{backup}）");
                     Say("下一步：点「重新构建并安装」，或在 Android Studio 里 Run。");
                 }
                 catch (Exception ex)

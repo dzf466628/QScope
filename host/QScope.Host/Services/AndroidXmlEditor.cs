@@ -1,6 +1,9 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace QScope.Host.Services;
 
@@ -226,4 +229,83 @@ public static class AndroidXmlEditor
         }
         return (true, current, messages);
     }
+
+    // ------------------------------------------------------------------
+    // 文件读写：不是"读一行直接写回去"那么简单
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 读布局文件：**保留 BOM 状态**，并拒绝非 UTF-8 文件。
+    ///
+    /// 用 File.ReadAllText 的问题是它会把 BOM 吃掉，而 File.WriteAllText 默认写的是
+    /// 无 BOM 的 UTF-8——带 BOM 的文件被我们改一次，首字节就变了，
+    /// 违背"只改那一个属性、其余逐字节不动"的承诺。
+    ///
+    /// 另外，安卓布局基本都是 UTF-8；真遇到 GBK 的（老工程/某些编辑器），
+    /// 严格解码会失败——这时**宁可拒绝修改**，也不能把中文注释写成乱码。
+    /// </summary>
+    public static (bool Ok, string Text, bool HasBom, string Message) ReadFile(string path)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            bool hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            int offset = hasBom ? 3 : 0;
+
+            var strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            try
+            {
+                return (true, strict.GetString(bytes, offset, bytes.Length - offset), hasBom, "");
+            }
+            catch (DecoderFallbackException)
+            {
+                return (false, "", false,
+                    "这个文件不是 UTF-8 编码（可能是 GBK/GB2312）。QScope 不改它，"
+                    + "否则中文会变成乱码。请先用编辑器另存为 UTF-8。");
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, "", false, "读取失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>按原来的 BOM 状态写回（有 BOM 就还带 BOM，没有就不加）。</summary>
+    public static (bool Ok, string Message) WriteFile(string path, string text, bool hasBom)
+    {
+        try
+        {
+            File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasBom));
+            return (true, hasBom ? "已写入（保留了原文件的 BOM）" : "已写入");
+        }
+        catch (Exception ex)
+        {
+            return (false, "写盘失败：" + ex.Message);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 写盘前的合法性闸门
+    // ------------------------------------------------------------------
+
+    /// <summary>这段文本能不能被标准 XML 解析器接受（含命名空间解析）。</summary>
+    public static bool IsWellFormed(string? xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return false;
+        try { XDocument.Parse(xml); return true; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 能不能安全写回。
+    ///
+    /// 判据是"**我们有没有把它弄坏**"，而不是"它是否完美"：
+    /// 有些布局的 `xmlns:android` 声明在**父文件**里（`<merge>` 被 include 的写法），
+    /// 单独解析这个片段必然报 "undeclared prefix"——那是原文件本来就有的状态，
+    /// 不能因此拒绝写入，否则合法文件会被判成非法。
+    ///
+    /// 所以：原文能解析 → 要求新文也能解析；原文本来就解析不了 → 放行。
+    /// </summary>
+    public static bool SafeToWrite(string before, string after)
+        => IsWellFormed(after) || !IsWellFormed(before);
 }

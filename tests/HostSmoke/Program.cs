@@ -185,6 +185,7 @@ bool androidXmlOk = RunAndroidXmlEditChecks();
 bool androidIndexOk = RunAndroidLayoutIndexChecks();
 bool androidInputOk = RunAndroidInputChecks();
 bool androidBuildOk = RunAndroidBuildIntegration();
+bool androidFileOk = RunAndroidFileAndUndoChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -197,9 +198,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1610,5 +1611,129 @@ static bool RunAndroidBuildIntegration()
     string? apk = AndroidBuild.FindApk(root);
     Check("能在 build/outputs/apk 下找到 APK", apk != null, "没找到");
     if (apk != null) Console.WriteLine($"        APK: {apk}");
+    return ok;
+}
+
+// 文件读写与撤销：这两块直接改用户的源码文件，出错就是"改坏了还找不回来"。
+// BOM 要原样还原；非 UTF-8 要拒绝而不是写乱码；撤销要能精确回退一条属性。
+static bool RunAndroidFileAndUndoChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 文件读写与撤销 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string dir = Path.Combine(Path.GetTempPath(), "qscope_file_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(dir);
+    try
+    {
+        // ---- BOM ----
+        string noBom = Path.Combine(dir, "no_bom.xml");
+        string withBom = Path.Combine(dir, "with_bom.xml");
+        const string body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<A/>\n";
+        File.WriteAllText(noBom, body, new System.Text.UTF8Encoding(false));
+        File.WriteAllBytes(withBom,
+            new byte[] { 0xEF, 0xBB, 0xBF }.Concat(new System.Text.UTF8Encoding(false).GetBytes(body)).ToArray());
+
+        var r1 = AndroidXmlEditor.ReadFile(noBom);
+        Check("无 BOM 文件读出来 HasBom=false", r1.Ok && !r1.HasBom, r1.Message);
+        var r2 = AndroidXmlEditor.ReadFile(withBom);
+        Check("带 BOM 文件读出来 HasBom=true 且文本里不含 BOM 字符",
+            r2.Ok && r2.HasBom && !r2.Text.StartsWith('\uFEFF'), r2.Message);
+
+        AndroidXmlEditor.WriteFile(withBom, r2.Text, r2.HasBom);
+        byte[] after = File.ReadAllBytes(withBom);
+        Check("写回后 BOM 仍在（不会被悄悄去掉）",
+            after.Length >= 3 && after[0] == 0xEF && after[1] == 0xBB && after[2] == 0xBF);
+
+        AndroidXmlEditor.WriteFile(noBom, r1.Text, r1.HasBom);
+        byte[] after2 = File.ReadAllBytes(noBom);
+        Check("原本没有 BOM 的文件写回后也不会凭空多出 BOM",
+            !(after2.Length >= 3 && after2[0] == 0xEF && after2[1] == 0xBB && after2[2] == 0xBF));
+
+        // ---- 非 UTF-8 拒绝 ----
+        string gbk = Path.Combine(dir, "gbk.xml");
+        File.WriteAllBytes(gbk, new byte[] {
+            0x3C, 0x41, 0x3E,                     // <A>
+            0xD6, 0xD0, 0xCE, 0xC4,               // "中文" 的 GBK 编码
+            0x3C, 0x2F, 0x41, 0x3E });            // </A>
+        var r3 = AndroidXmlEditor.ReadFile(gbk);
+        Check("GBK 文件被拒绝修改（不把中文写成乱码）",
+            !r3.Ok && r3.Message.Contains("UTF-8"), r3.Message);
+
+        // ---- 撤销 ----
+        AndroidHistory.ResetForTests();
+        string layout = Path.Combine(dir, "activity_main.xml");
+        File.WriteAllText(layout,
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
+            "    <TextView android:id=\"@+id/tv\" android:text=\"旧值\" />\n</LinearLayout>\n",
+            new System.Text.UTF8Encoding(false));
+
+        var read = AndroidXmlEditor.ReadFile(layout);
+        var (applied, newText, _) = AndroidXmlEditor.Apply(read.Text, "tv", "android:text", "新值");
+        Check("改动应用成功", applied);
+        AndroidXmlEditor.WriteFile(layout, newText, read.HasBom);
+
+        AndroidHistory.Record(new AndroidChange
+        {
+            File = layout, ElementId = "tv", Attr = "android:text", Old = "旧值", New = "新值",
+        });
+        Check("记录后可以撤销", AndroidHistory.CanUndo);
+        Check("改动描述含属性名与新旧值",
+            AndroidHistory.RecentDescriptions(1).FirstOrDefault()?.Contains("android:text") == true);
+
+        var (undoOk, undoMsg) = AndroidHistory.UndoLast();
+        Check("撤销执行成功", undoOk, undoMsg);
+        Check("文件内容退回旧值",
+            File.ReadAllText(layout).Contains("android:text=\"旧值\""), "文件没退回去");
+        Check("撤销后历史清空", !AndroidHistory.CanUndo);
+        Check("撤销不会动文件其它部分（仍是合法 XML）",
+            File.ReadAllText(layout).StartsWith("<?xml"));
+
+        // 重复撤销到底：没有历史时给明确提示而不是抛
+        var (againOk, againMsg) = AndroidHistory.UndoLast();
+        Check("没有历史时撤销给提示、不抛", !againOk && againMsg.Contains("没有"), againMsg);
+
+        // ---- 合法性闸门不能误伤 ----
+        // `xmlns:android` 声明在父布局里的片段（<merge> 被 include 的写法），
+        // 单独解析必然报 undeclared prefix。这是原文件本来的状态，
+        // 不能因此拒绝写入，否则真实工程里的合法文件会被判成非法。
+        AndroidHistory.ResetForTests();
+        string fragment = Path.Combine(dir, "fragment.xml");
+        File.WriteAllText(fragment,
+            "<merge>\n    <TextView android:id=\"@+id/f\" android:text=\"A\" />\n</merge>\n",
+            new System.Text.UTF8Encoding(false));
+        Check("片段文件本身确实解析不了（前提成立）",
+            !AndroidXmlEditor.IsWellFormed(File.ReadAllText(fragment)));
+
+        var rf = AndroidXmlEditor.ReadFile(fragment);
+        var (fOk, fText, _) = AndroidXmlEditor.Apply(rf.Text, "f", "android:text", "B");
+        Check("片段文件仍允许修改（不被 undeclared prefix 误拒）",
+            fOk && AndroidXmlEditor.SafeToWrite(rf.Text, fText));
+
+        AndroidXmlEditor.WriteFile(fragment, fText, rf.HasBom);
+        AndroidHistory.Record(new AndroidChange
+        {
+            File = fragment, ElementId = "f", Attr = "android:text", Old = "A", New = "B",
+        });
+        var (fUndo, fMsg) = AndroidHistory.UndoLast();
+        Check("片段文件的撤销也成功", fUndo, fMsg);
+        Check("片段撤销后回到旧值", File.ReadAllText(fragment).Contains("android:text=\"A\""));
+
+        // 真正的破坏**必须**被拦住
+        Check("把合法文件改坏会被拒绝",
+            !AndroidXmlEditor.SafeToWrite("<A/>", "<A><未闭合>"));
+        Check("原本就坏的文件不会被重复判坏（不阻断修复）",
+            AndroidXmlEditor.SafeToWrite("<A><未闭合>", "<A/>"));
+    }
+    finally
+    {
+        try { Directory.Delete(dir, true); } catch { /* 临时目录删不掉不影响结论 */ }
+    }
     return ok;
 }

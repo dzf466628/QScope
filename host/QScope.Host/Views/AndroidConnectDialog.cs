@@ -287,9 +287,11 @@ public static class AndroidConnectDialog
             Text = "就绪。",
             Foreground = dim,
             FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
+            // 单行 + 省略号：状态行只说"最后发生了什么"，多行会把刚省下的高度又吃回去。
+            // 注意 TextTrimming 只在 NoWrap 下才生效——Wrap + MaxHeight 只是硬裁，没有省略号。
+            TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 34,
+            MaxHeight = 20,
             Margin = new Thickness(0, 8, 0, 0),
         };
         body.Children.Add(statusLine);
@@ -305,8 +307,17 @@ public static class AndroidConnectDialog
 
         string? SelectedSerial() => (list.SelectedItem as ListBoxItem)?.Tag as string;
 
-        // 没选中时退回到第一台在线设备：临时测试场景下这几乎总是用户想要的
-        string? TargetSerial() => SelectedSerial() ?? devices.FirstOrDefault(d => d.IsOnline)?.Serial;
+        // 没选中时退回第一台在线设备，但要**让用户看见**：多设备场景下默默抓一台，
+        // 结果"点了半天发现操作的是另一台手机"是最难查的问题。
+        string? TargetSerial()
+        {
+            string? selected = SelectedSerial();
+            if (selected != null) return selected;
+            var online = devices.Where(d => d.IsOnline).ToList();
+            if (online.Count == 0) return null;
+            if (list.Items.Count > 0 && list.SelectedIndex < 0) list.SelectedIndex = 0;
+            return online[0].Serial;
+        }
 
         AndroidUiNode? SelectedNode() => (tree.SelectedItem as TreeViewItem)?.Tag as AndroidUiNode;
 

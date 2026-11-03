@@ -43,6 +43,8 @@
     <Compile Include="..\..\host\QScope.Host\Services\AndroidLayoutIndex.cs" Link="AndroidLayoutIndex.cs" />
     <!-- 驱动能力：文本转义（空格要变 %s）、屏幕尺寸解析、按键映射都是纯逻辑。 -->
     <Compile Include="..\..\host\QScope.Host\Services\AndroidInput.cs" Link="AndroidInput.cs" />
+    <!-- 改动历史与撤销：撤销是"把那条属性改回去"，不是整文件回滚。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidHistory.cs" Link="AndroidHistory.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
