@@ -19,6 +19,11 @@ npm-debug.log*
 build/*
 !build/installer.iss
 !build/build_installer.ps1
+# 下面两个不是产物，是「从 clone 到能打包」的必需件：
+# installer.iss 引用这个语言包（缺了 ISCC 直接编译失败）；
+# extract_design_index.py 用来重新生成 agent/design-md/index.json。
+!build/ChineseSimplified.isl
+!build/extract_design_index.py
 
 dist/
 out/
