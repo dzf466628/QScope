@@ -1730,7 +1730,7 @@ static bool RunAndroidFileAndUndoChecks()
         Check("改动描述含属性名与新旧值",
             AndroidHistory.RecentDescriptions(1).FirstOrDefault()?.Contains("android:text") == true);
 
-        var (undoOk, undoMsg) = AndroidHistory.UndoLast();
+        var (undoOk, undoMsg, _) = AndroidHistory.UndoLast();
         Check("撤销执行成功", undoOk, undoMsg);
         Check("文件内容退回旧值",
             File.ReadAllText(layout).Contains("android:text=\"旧值\""), "文件没退回去");
@@ -1739,8 +1739,38 @@ static bool RunAndroidFileAndUndoChecks()
             File.ReadAllText(layout).StartsWith("<?xml"));
 
         // 重复撤销到底：没有历史时给明确提示而不是抛
-        var (againOk, againMsg) = AndroidHistory.UndoLast();
+        var (againOk, againMsg, _) = AndroidHistory.UndoLast();
         Check("没有历史时撤销给提示、不抛", !againOk && againMsg.Contains("没有"), againMsg);
+
+        // ---- 外部修改后的撤销：必须二次确认，不能悄悄覆盖用户后来的修改 ----
+        // 场景：保存 → 用户又在 Android Studio 里把值改了 → 点撤销。
+        // 无脑恢复会把用户后来的修改抹掉，而且用户未必记得自己动过。
+        AndroidHistory.ResetForTests();
+        File.WriteAllText(layout,
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
+            "    <TextView android:id=\"@+id/tv\" android:text=\"旧值\" />\n</LinearLayout>\n",
+            new System.Text.UTF8Encoding(false));
+        var r4 = AndroidXmlEditor.ReadFile(layout);
+        var (a4, t4, _) = AndroidXmlEditor.Apply(r4.Text, "tv", "android:text", "外部值");
+        AndroidXmlEditor.WriteFile(layout, t4, r4.HasBom);
+        AndroidHistory.Record(new AndroidChange
+        {
+            File = layout, ElementId = "tv", Attr = "android:text", Old = "旧值", New = "外部值",
+        });
+        // 模拟外部修改：把值改成"用户又改的"
+        File.WriteAllText(layout,
+            File.ReadAllText(layout).Replace("外部值", "用户又改的"),
+            new System.Text.UTF8Encoding(false));
+
+        var (c1, c1Msg, need1) = AndroidHistory.UndoLast();
+        Check("外部改过：第一次只提示、不执行", !c1 && need1, c1Msg);
+        Check("第一次点击后文件没有被改", File.ReadAllText(layout).Contains("用户又改的"), "被覆盖了");
+        Check("提示里说清当前值与预期值", c1Msg.Contains("用户又改的") && c1Msg.Contains("外部值"), c1Msg);
+
+        var (c2, c2Msg, need2) = AndroidHistory.UndoLast(confirm: true);
+        Check("确认后恢复到旧值", c2 && !need2 && File.ReadAllText(layout).Contains("旧值"), c2Msg);
+        Check("撤销消息带文件名（历史可能跨文件）", c2Msg.Contains("activity_main.xml"), c2Msg);
 
         // ---- 合法性闸门不能误伤 ----
         // `xmlns:android` 声明在父布局里的片段（<merge> 被 include 的写法），
@@ -1764,7 +1794,7 @@ static bool RunAndroidFileAndUndoChecks()
         {
             File = fragment, ElementId = "f", Attr = "android:text", Old = "A", New = "B",
         });
-        var (fUndo, fMsg) = AndroidHistory.UndoLast();
+        var (fUndo, fMsg, _) = AndroidHistory.UndoLast();
         Check("片段文件的撤销也成功", fUndo, fMsg);
         Check("片段撤销后回到旧值", File.ReadAllText(fragment).Contains("android:text=\"A\""));
 

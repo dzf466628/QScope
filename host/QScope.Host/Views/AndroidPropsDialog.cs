@@ -140,7 +140,8 @@ public static class AndroidPropsDialog
             }
             body.Children.Add(grid);
 
-            // 撤销按钮要提前声明：LoadFile 里要同步它的可用状态
+            // 撤销按钮要提前声明：LoadFile 里要同步它的可用状态。
+            // undoArmed：撤销撞上外部修改时的二次确认——第一次只提示，再点一次才执行
             var btnUndo = new Button
             {
                 Content = "撤销上一次",
@@ -148,6 +149,7 @@ public static class AndroidPropsDialog
                 Style = Application.Current?.TryFindResource("Btn") as Style,
                 IsEnabled = AndroidHistory.CanUndo,
             };
+            bool undoArmed = false;
 
             void LoadFile(string file)
             {
@@ -228,12 +230,15 @@ public static class AndroidPropsDialog
 
             btnUndo.Click += (_, _) =>
             {
-                var (uok, umsg) = AndroidHistory.UndoLast();
+                var (uok, umsg, needConfirm) = AndroidHistory.UndoLast(undoArmed);
                 Say(umsg);
-                if (uok && currentFile != null)
+                // 第一次点击若发现文件被外部改过，只提示；再点一次才是确认执行
+                undoArmed = needConfirm;
+                if (uok)
                 {
+                    undoArmed = false;
                     // 撤销后把输入框同步成文件里的真实值，否则界面还显示着"撤销前"的内容
-                    LoadFile(currentFile);
+                    if (currentFile != null) LoadFile(currentFile);
                 }
                 btnUndo.IsEnabled = AndroidHistory.CanUndo;
             };
@@ -241,6 +246,7 @@ public static class AndroidPropsDialog
             btnSave.Click += (_, _) =>
             {
                 if (currentFile == null || originalText.Length == 0) { Say("没有可写的文件。"); return; }
+                undoArmed = false;   // 保存之后，之前挂起的"撤销确认"作废
 
                 var changes = new List<XmlAttrChange>();
                 foreach (var (attr, box) in editors)

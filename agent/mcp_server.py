@@ -386,7 +386,12 @@ def _snapshot_token() -> str:
 
 
 def _send_command(tool: str, args: dict) -> str:
-    """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 12 秒）。"""
+    """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 15 秒）。
+
+    15 秒的来历：android_tree 要跑 uiautomator dump（宿主侧超时 10 秒），
+    加上轮询间隔最多 1 秒，最坏 11 秒——原来只等 12 秒只剩 1 秒余量，
+    慢一点的机器就会"其实成功了但 AI 收到超时"。
+    """
     if not SNAPSHOT.exists() and not ANDROID_SNAPSHOT.exists():
         return "QScope 还没有导出任何快照——先打开工程抓一次元素树，或用安卓模式抓一次界面。"
     token = _snapshot_token()
@@ -400,14 +405,14 @@ def _send_command(tool: str, args: dict) -> str:
         json.dumps({"id": cid, "tool": tool, "token": token, "args": args}, ensure_ascii=False),
         encoding="utf-8")
     result_file = cmd_dir / f"result-{cid}.json"
-    for _ in range(60):
+    for _ in range(75):
         if result_file.exists():
             try:
                 return json.loads(result_file.read_text(encoding="utf-8")).get("result", "")
             finally:
                 result_file.unlink(missing_ok=True)
         time.sleep(0.2)
-    return "超时：主壳 12 秒内没有响应。请确认 QScope 正在运行、MCP 开关已打开、且已打开一个工程。"
+    return "超时：主壳 15 秒内没有响应。请确认 QScope 正在运行、MCP 开关已打开、且已打开一个工程。"
 
 
 def tool_screenshot(args: dict) -> dict | str:
