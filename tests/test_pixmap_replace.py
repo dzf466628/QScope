@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """测试图片替换流程：新图复制到原目录，文件名用新图自己的名字，源码改文件名。"""
 import os, sys, tempfile
-sys.path.insert(0, r"C:\Users\Administrator\Desktop\QScope\agent")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "agent"))
 from qscope_probe.source_patch import build_patch, apply_patch
 
 # 创建临时工程目录

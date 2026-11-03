@@ -46,3 +46,14 @@ Thumbs.db
 *.tmp
 *.bak
 shots-*.png
+
+# 密钥与运行时状态（2026-11-03 补：cecece/ai/keys.json 曾误入仓库）
+keys.json
+secrets.json
+*.pid
+.env
+.env.*
+
+# 本地验收用的真实工程，不进仓库（README「真实工程验收结果」用到的 ai / SpriteSheetTool）
+# 想改成 submodule 的，把这一行删掉再 git submodule add
+cecece/

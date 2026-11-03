@@ -232,9 +232,10 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
 左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
 
-> **MCP 已可用（12 个工具）**：读取（get_tree / get_node / find_nodes / get_meta）、
+> **MCP 已可用（14 个工具）**：读取（get_tree / get_node / find_nodes / get_meta）、
 > 截屏（screenshot，直接返回 PNG）、修改（set_property，仅 PyQt）、回写（save_patch）、
-> 控制（undo / reload / start_app / stop_app / open_in_editor）。
+> 控制（undo / reload / start_app / stop_app / open_in_editor）、
+> 设计参考（list_design_systems / get_design_system）。
 > 数据协议是文件：主壳每次抓树后导出快照到 `%TEMP%\qscope-mcp\tree.json`，服务端只读该文件，
 > 不监听端口。把「工具 → MCP 接入」里的配置加进 Claude Desktop / Cursor 即可。
 
@@ -606,7 +607,7 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 
 ## 已验证结果
 
-- **22 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
+- **24 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
   测试脚本当前以独立进程运行，`pytest` 尚未接管这些顶层脚本。
   > `run_all.py` 现在**同时看退出码和输出里的 `FAIL`**：此前有 4 个脚本只打印
   > `FAIL` 而没有 `raise SystemExit`，断言红了退出码仍是 0，汇总报「全过」。
@@ -679,7 +680,7 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 - **MCP screenshot 工具**（OPT-025：只读 + 写回五个工具已实现——get_tree / get_node / get_meta /
   set_property / save_patch；screenshot 需要探针新增截图命令，见 backlog）。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
-- pytest 测试入口（当前 22 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
+- pytest 测试入口（当前 24 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
 - 网页 Shadow DOM / 同源 iframe 里的内容不进树（见 OPT-016）。
 
 ---

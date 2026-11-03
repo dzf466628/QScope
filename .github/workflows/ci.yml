@@ -43,7 +43,7 @@ jobs:
       - name: 构建（Release，警告即失败）
         run: dotnet build QScope.sln -c Release --nologo -warnaserror
 
-      - name: Python 回归（22 个脚本，含回写对抗性测试）
+      - name: Python 回归（24 个脚本，含回写对抗性测试）
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
