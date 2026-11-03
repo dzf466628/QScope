@@ -23,7 +23,7 @@ public static class McpDialog
 {
     private const string ServerName = "qscope";
 
-    /// <summary>14 个工具，全部已实现（与 agent/mcp_server.py 的 HANDLERS 一一对应）。</summary>
+    /// <summary>16 个工具，全部已实现（与 agent/mcp_server.py 的 HANDLERS 一一对应）。</summary>
     private static readonly (string Name, string Desc)[] Tools =
     {
         ("get_tree ✅", "控件树摘要（可按类名 / 文字过滤；full=true 全量）"),
@@ -40,6 +40,8 @@ public static class McpDialog
         ("open_in_editor ✅", "在 VSCode 中打开节点的源码位置"),
         ("list_design_systems ✅", "列出随包的 83 个设计系统（10 个分类，含风格与主色）"),
         ("get_design_system ✅", "取某个品牌的完整 DESIGN.md（设计规则 + Do's & Don'ts）"),
+        ("android_grab ✅", "抓一次安卓设备当前屏幕（宿主执行 dump，1~2 秒）"),
+        ("get_android_tree ✅", "读安卓界面树（只读；无障碍树没有字号/颜色）"),
     };
 
     /// <summary>解释器展示名：拿不到真实路径时退化成 PATH 里的 python。</summary>
@@ -103,10 +105,11 @@ public static class McpDialog
         string statusText = agentDir == null
             ? "⚠ 未找到 agent 探针目录（应位于 QScope 安装目录下的 agent\\），下面的路径不可用。"
               + "请用 start.bat publish 重新生成发布目录，或确认 exe 附近有 agent\\sitecustomize.py。"
-            : "✅ 14 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
+            : "✅ 16 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
               + "修改（set_property，仅 PyQt）、截屏（screenshot）、回写（save_patch，"
               + "会弹确认窗）、控制（undo / reload / start_app / stop_app / open_in_editor）、"
-              + "设计系统（list_design_systems / get_design_system，把界面改成某种成熟风格）。";
+              + "设计系统（list_design_systems / get_design_system，把界面改成某种成熟风格）、"
+              + "安卓（android_grab / get_android_tree，读真机界面树，只读）。";
         body.Children.Add(new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xB0, 0x20)),

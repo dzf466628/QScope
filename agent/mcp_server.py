@@ -40,6 +40,8 @@ except Exception:  # 单独拷走 mcp_server.py 时也能跑，只是版本号�
     QSCOPE_VERSION = "0.0.0-dev"
 
 SNAPSHOT = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "qscope-mcp" / "tree.json"
+# 安卓界面快照：宿主抓一次 uiautomator dump 后落一份扁平节点表，这里只读。
+ANDROID_SNAPSHOT = SNAPSHOT.parent / "android.json"
 
 INSTRUCTIONS = (
     "这是 QScope（界面探测器）：它能把运行中的 PyQt 程序 / 网页的控件树读出来。"
@@ -178,6 +180,36 @@ TOOLS = [
                          "description": "品牌 slug 或名称，如 linear / linear.app / Stripe"},
             },
             "required": ["name"],
+        },
+    },
+    {
+        "name": "android_grab",
+        "description": "抓一次安卓设备的当前屏幕界面（让 QScope 宿主跑 uiautomator dump 并落快照）。"
+                       "每次要看最新界面时先调它，再用 get_android_tree 读。"
+                       "抓取由宿主执行，一般 1~2 秒；期间 QScope 界面会短暂停顿。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "serial": {"type": "string",
+                           "description": "设备序列号（USB 形如 R58M12ABCDE，无线形如 192.168.0.5:41234）。"
+                                          "只有一台设备时留空即可"},
+                "package": {"type": "string", "description": "被测应用包名，仅用于标注，可留空"},
+            },
+        },
+    },
+    {
+        "name": "get_android_tree",
+        "description": "读安卓界面树（只读）。返回缩进树形文本，每个节点带类名、resource-id、文字、"
+                       "尺寸与可点状态。注意：这是无障碍树，没有字号/颜色/padding——"
+                       "想改样式只能改布局 XML 并重新构建，不能运行时改。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string",
+                           "description": "按类名 / resource-id / 文字 / content-desc 过滤（大小写不敏感）"},
+                "clickable_only": {"type": "boolean", "description": "只看可点控件"},
+                "limit": {"type": "integer", "description": "最多返回多少行，默认 120，上限 400"},
+            },
         },
     },
 
@@ -345,13 +377,18 @@ def _snapshot_token() -> str:
     snap = _load_snapshot()
     if isinstance(snap, dict):
         return str(snap.get("token") or "")
+    # 安卓模式下可能只有 android.json（用户没打开过 PyQt 工程），
+    # 令牌是同一份，从那边取即可——否则安卓工具会被误判成"上一会话的残留"。
+    android = _load_android()
+    if isinstance(android, dict):
+        return str(android.get("token") or "")
     return ""
 
 
 def _send_command(tool: str, args: dict) -> str:
     """写回类工具：命令文件 + 轮询结果文件（主壳 1 秒一轮，最多等 12 秒）。"""
-    if not SNAPSHOT.exists():
-        return "QScope 还没有导出树快照——先让用户打开工程并抓一次元素树。"
+    if not SNAPSHOT.exists() and not ANDROID_SNAPSHOT.exists():
+        return "QScope 还没有导出任何快照——先打开工程抓一次元素树，或用安卓模式抓一次界面。"
     token = _snapshot_token()
     if not token:
         return ("快照里没有会话令牌：这个 QScope 版本太旧或快照已损坏。"
@@ -446,6 +483,92 @@ def tool_get_design_system(args: dict) -> str:
     return head + md.read_text(encoding="utf-8", errors="replace")
 
 
+def _load_android() -> dict | None:
+    """读安卓快照；不存在或坏掉都返回 None（由工具层给出可执行的下一步）。"""
+    try:
+        return json.loads(ANDROID_SNAPSHOT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def tool_get_android_tree(args: dict) -> str:
+    """读安卓界面快照：扁平节点表 + parent 指针，按缩进还原成树形文本。
+
+    为什么扁平存储：AI 按 id 引用节点比在嵌套 JSON 里逐层下钻省 token，
+    也方便过滤后仍保留层级感（缩进由 id 里斜杠数量算出来）。
+    """
+    snap = _load_android()
+    if not isinstance(snap, dict):
+        return ("还没有安卓界面快照。调用 android_grab 让宿主抓一次当前屏幕，"
+                "或让用户在 QScope 的「连接 Android 设备」里点「抓取界面」。")
+
+    nodes = snap.get("nodes") or []
+    if not nodes:
+        return "快照里没有节点：屏幕可能是空的，或这台设备的 ROM 限制了 uiautomator。"
+
+    keyword = str(args.get("filter") or "").strip().lower()
+    clickable_only = bool(args.get("clickable_only"))
+    try:
+        limit = max(1, min(int(args.get("limit") or 120), 400))
+    except (TypeError, ValueError):
+        limit = 120
+
+    def matches(node: dict) -> bool:
+        if clickable_only and not node.get("clickable"):
+            return False
+        if not keyword:
+            return True
+        hay = " ".join(str(node.get(k) or "") for k in ("cls", "text", "resourceId", "desc")).lower()
+        return keyword in hay
+
+    lines: list[str] = []
+    shown = 0
+    for node in nodes:
+        if shown >= limit:
+            break
+        if not matches(node):
+            continue
+        depth = str(node.get("id") or "").count("/")
+        label = str(node.get("cls") or "?")
+        if node.get("resourceId"):
+            label += " #" + str(node["resourceId"])
+        if node.get("text"):
+            label += f" “{node['text']}”"
+        elif node.get("desc"):
+            label += f" [{node['desc']}]"
+        if node.get("size"):
+            label += " " + str(node["size"])
+        flags = []
+        if node.get("clickable"):
+            flags.append("可点")
+        if not node.get("enabled", True):
+            flags.append("禁用")
+        if node.get("scrollable"):
+            flags.append("可滚动")
+        if flags:
+            label += " · " + "/".join(flags)
+        lines.append("  " * depth + "- " + label)
+        shown += 1
+
+    header = (f"设备 {snap.get('serial') or '默认'} · {snap.get('nodeCount')} 个节点 · "
+              f"抓取于 {snap.get('exportedAt')}")
+    if keyword or clickable_only:
+        header += f"（过滤：{keyword or '仅可点'}，命中 {shown} 条）"
+    elif shown < int(snap.get("nodeCount") or shown):
+        header += f"（只显示前 {shown} 条，limit 可调）"
+    return header + "\n" + "\n".join(lines)
+
+
+def tool_android_grab(args: dict) -> str:
+    """让宿主（有 adb 路径和设备上下文的一方）抓一次当前屏幕并落快照。"""
+    payload: dict = {}
+    if args.get("serial"):
+        payload["serial"] = str(args["serial"])
+    if args.get("package"):
+        payload["package"] = str(args["package"])
+    return _send_command("android_tree", payload)
+
+
 HANDLERS = {
     "get_tree": tool_get_tree,
     "get_node": tool_get_node,
@@ -461,6 +584,8 @@ HANDLERS = {
     "open_in_editor": lambda a: _send_command("open_in_editor", a),
     "list_design_systems": tool_list_design_systems,
     "get_design_system": tool_get_design_system,
+    "get_android_tree": tool_get_android_tree,
+    "android_grab": tool_android_grab,
 }
 
 

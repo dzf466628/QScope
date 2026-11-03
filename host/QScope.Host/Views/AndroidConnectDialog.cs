@@ -520,6 +520,9 @@ public static class AndroidConnectDialog
             if (xml == null) { OnUi(() => Say(message)); return; }
             var roots = AndroidUiDump.Parse(xml);
             int count = AndroidUiDump.CountNodes(roots);
+            // 顺手落一份快照给 MCP：用户手动抓一次，AI 那边也能看到同一份界面，
+            // 不用再单独触发一次 android_grab（省一次 1~2 秒的 dump）
+            AndroidMcpBridge.WriteSnapshot(serial, null, roots, Services.McpSession.Token);
             OnUi(() =>
             {
                 cachedRoots = roots;

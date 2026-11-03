@@ -297,8 +297,8 @@ internal static class ScenesWeb
 
         var mcp = QScope.Host.Views.McpDialog.Build(Ctx.Win);
         Ctx.Element("dlg-11-MCP", (FrameworkElement)mcp.Content, 560);
-        Ctx.Check("MCP 窗口：14 个工具已实现，工具清单里含 screenshot 与设计系统",
-            Ctx.HasText((DependencyObject)mcp.Content, "14 个工具已实现")
+        Ctx.Check("MCP 窗口：16 个工具已实现，工具清单里含 screenshot 与设计系统",
+            Ctx.HasText((DependencyObject)mcp.Content, "16 个工具已实现")
             && Ctx.HasText((DependencyObject)mcp.Content, "screenshot")
             && Ctx.HasText((DependencyObject)mcp.Content, "find_nodes"));
         Ctx.Check("MCP 窗口：配置模板指向随包分发的 mcp_server.py",

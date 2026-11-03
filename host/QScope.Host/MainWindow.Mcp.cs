@@ -30,7 +30,9 @@ public partial class MainWindow : Window
     /// 说明白它挡不住什么：本机进程只要读得到 tree.json 就能读到令牌，这是文件协议的
     /// 固有上限；真正的安全边界是 save_patch 的确认弹窗（写源码必须人手点一次）。
     /// </summary>
-    private readonly string _mcpToken = Guid.NewGuid().ToString("N")[..16];
+    // 令牌放在 McpSession 里共用：安卓模式写快照时也要带上同一个，
+    // 否则两个模式各持一套，命令会被对方的令牌判成"上一会话的残留"。
+    private string _mcpToken => Services.McpSession.Token;
 
     // ---- MCP 开关的快照缓存 ----
     private DateTime _mcpFlagStamp = DateTime.MinValue;
@@ -210,6 +212,7 @@ public partial class MainWindow : Window
                             "start_app" => McpStartApp(),
                             "stop_app" => McpStopApp(),
                             "open_in_editor" => McpOpenInEditor(cmd.Args),
+                            "android_tree" => McpAndroidTree(cmd.Args),
                             _ => $"未知工具：{cmd.Tool}",
                         };
                     }
@@ -320,6 +323,37 @@ public partial class MainWindow : Window
         var rows = nodes.Select(n =>
             $"{n.Id}  {n.Cls}  {n.Name}  objectName={n.ObjectName}  {n.SrcPath}");
         return string.Join("\n", rows);
+    }
+
+    /// <summary>
+    /// MCP：抓一次安卓界面树并落快照（`android.json`）。
+    /// args: { serial?, package? }
+    ///
+    /// 注意这是同步执行：轮询跑在 UI 线程上，`uiautomator dump` 一般 1~2 秒，
+    /// 期间界面会短暂停顿。超时压到 10 秒，宁可报失败也不让 AI 调用把界面卡住 20 秒。
+    /// </summary>
+    private string McpAndroidTree(System.Text.Json.JsonElement args)
+    {
+        string? Get(string key)
+            => args.ValueKind == System.Text.Json.JsonValueKind.Object
+               && args.TryGetProperty(key, out var el)
+               && el.ValueKind == System.Text.Json.JsonValueKind.String
+                ? el.GetString()
+                : null;
+
+        string? adb = AndroidBridge.LocateAdb();
+        if (adb == null)
+            return "执行失败：没找到 adb.exe。请安装 Android SDK，或把 platform-tools 所在目录加进 PATH。";
+
+        string? serial = Get("serial");
+        var (xml, message) = AndroidUiDump.Dump(adb, serial, 10000);
+        if (xml == null) return "执行失败：" + message;
+
+        var roots = AndroidUiDump.Parse(xml);
+        int count = AndroidMcpBridge.WriteSnapshot(serial, Get("package"), roots, _mcpToken);
+        return count == 0
+            ? "抓到了 XML 但解析出 0 个节点：屏幕可能是空的，或这台设备的 ROM 限制了 uiautomator。"
+            : $"ok：{count} 个节点（{(string.IsNullOrWhiteSpace(serial) ? "默认设备" : serial)}）。用 get_android_tree 读取。";
     }
 
     private string McpUndo()

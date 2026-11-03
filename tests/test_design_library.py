@@ -49,7 +49,10 @@ spec = importlib.util.spec_from_file_location("mcp_server", ROOT / "agent" / "mc
 mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mcp)  # type: ignore[union-attr]
 
-checks["MCP 工具数 14"] = len(mcp.TOOLS) == 14
+# 断言"清单与注册表一致"，而不是写死一个数字：写死 14 的话，每加一个工具都要改测试，
+# 而真正会出事的是"声明了工具却没有处理函数"（客户端调用得到 -32601）。
+checks["MCP 工具清单与注册表一致"] = {t["name"] for t in mcp.TOOLS} == set(mcp.HANDLERS)
+checks["MCP 工具没被误删（≥14）"] = len(mcp.TOOLS) >= 14
 checks["MCP 工具已注册"] = {"list_design_systems", "get_design_system"} <= set(mcp.HANDLERS)
 
 listing = mcp.tool_list_design_systems({"category": "Developer Tools & IDEs"})
