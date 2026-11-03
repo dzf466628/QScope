@@ -326,6 +326,33 @@ internal static class ScenesWeb
             Ctx.All<ListBox>((DependencyObject)android.Content).Any()
             && Ctx.All<TextBox>((DependencyObject)android.Content).Count() >= 4);
 
+        // 改属性窗口：临时造一个布局索引，验证属性表真的带出了 XML 里的当前值。
+        // 只构造不显示——它一旦能构造出来，就说明下拉、属性行、按钮接线都没问题。
+        string layoutRoot = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "qscope_ui_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            string layoutDir = System.IO.Path.Combine(layoutRoot, "app", "src", "main", "res", "layout");
+            System.IO.Directory.CreateDirectory(layoutDir);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(layoutDir, "activity_main.xml"),
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<LinearLayout>\n" +
+                "    <Button android:id=\"@+id/btn_primary\" android:text=\"主按钮\" android:textSize=\"15sp\" />\n" +
+                "</LinearLayout>\n");
+            var layoutIndex = AndroidLayoutIndex.Build(layoutRoot, out _);
+            var propsDlg = QScope.Host.Views.AndroidPropsDialog.Build(Ctx.Win, "btn_primary", layoutIndex, null, null);
+            Ctx.Element("dlg-14-改属性", (FrameworkElement)propsDlg.Content, 600);
+            Ctx.Check("改属性窗口：属性表带出 XML 当前值（text=主按钮 / textSize=15sp）",
+                Ctx.All<TextBox>((DependencyObject)propsDlg.Content).Any(t => (t.Text ?? "") == "主按钮")
+                && Ctx.All<TextBox>((DependencyObject)propsDlg.Content).Any(t => (t.Text ?? "") == "15sp"));
+            Ctx.Check("改属性窗口：说明里点明「代码里设置的不在此列」",
+                Ctx.HasText((DependencyObject)propsDlg.Content, "代码里")
+                && Ctx.HasText((DependencyObject)propsDlg.Content, "重新构建"));
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(layoutRoot, true); } catch { /* 临时目录删不掉不影响结论 */ }
+        }
+
         // ---------- 真实视口按钮（OPT-054 回归：用户报"按钮不起作用"） ----------
         // 起真实 WebView2 + demo-web，程序化点"375"按钮，量 window.innerWidth。
         // 没有窗口消息循环，异步延续必须靠 DispatcherFrame 泵，否则死锁。

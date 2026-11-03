@@ -181,6 +181,8 @@ bool dialogOk = RunDialogChecks();
 bool androidOk = RunAndroidBridgeChecks();
 bool androidUiOk = RunAndroidUiDumpChecks();
 bool androidTreeOk = RunAndroidUiTreeChecks();
+bool androidXmlOk = RunAndroidXmlEditChecks();
+bool androidIndexOk = RunAndroidLayoutIndexChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -193,9 +195,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1321,5 +1323,161 @@ static bool RunAndroidUiTreeChecks()
     Check("Describe 输出可复制的多行文本",
         AndroidUiTree.Describe(button).Contains("类名: android.widget.Button")
         && AndroidUiTree.Describe(button).Contains(Environment.NewLine));
+    return ok;
+}
+
+// 布局 XML 的"外科式"编辑：这是回写源码的核心，改错一个字就把用户的布局弄坏了。
+// 每一条都断言"改完仍能 parse"，并且断言文件其余部分逐字节不变。
+static bool RunAndroidXmlEditChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 布局 XML 编辑 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+    static bool Parses(string xml)
+    {
+        try { System.Xml.Linq.XDocument.Parse(xml); return true; } catch { return false; }
+    }
+
+    const string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+        "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+        "    android:layout_width=\"match_parent\"\n" +
+        "    android:layout_height=\"match_parent\">\n" +
+        "\n" +
+        "    <!-- <Button android:id=\"@+id/btn_primary\" android:text=\"注释里的\" /> -->\n" +
+        "\n" +
+        "    <Button\n" +
+        "        android:id=\"@+id/btn_primary\"\n" +
+        "        android:layout_width=\"0dp\"\n" +
+        "        android:layout_height=\"48dp\"\n" +
+        "        android:text=\"@string/btn_primary\"\n" +
+        "        android:textSize='15sp' />\n" +
+        "\n" +
+        "    <TextView android:id=\"@+id/tv_title\" android:text=\"标题\" />\n" +
+        "</LinearLayout>\n";
+
+    // 1) 改已有属性：值变了，其余逐字节不变
+    var (ok1, text1, msg1) = AndroidXmlEditor.Apply(xml, "btn_primary", "android:textSize", "16sp");
+    Check("改 textSize 成功", ok1 && msg1.Contains("15sp"), msg1);
+    Check("改完仍是合法 XML", Parses(text1));
+    Check("只改了那一个值（其余部分逐字节相同）",
+        text1 == xml.Replace("android:textSize='15sp'", "android:textSize='16sp'"), "文本有额外变化");
+    Check("保留原来的单引号风格（不翻成双引号）", text1.Contains("android:textSize='16sp'"));
+
+    // 2) 新增属性：插到自闭合标签的 "/>" 之前
+    var (ok2, text2, _) = AndroidXmlEditor.Apply(xml, "tv_title", "android:textColor", "#FF0000");
+    Check("新增属性成功", ok2);
+    Check("新属性出现在 /> 之前，不是 / 之后",
+        text2.Contains("android:textColor=\"#FF0000\" />"), text2.Split('\n')[^2]);
+    Check("新增后仍是合法 XML", Parses(text2));
+
+    // 3) 删除属性：连同前面的空白一起删，不留双空格
+    var (ok3, text3, _) = AndroidXmlEditor.Apply(xml, "btn_primary", "android:layout_height", null);
+    Check("删除属性成功", ok3);
+    Check("删除后该属性整行消失，不留尾随空格",
+        !text3.Contains("android:layout_height=\"48dp\"")
+        && text3.Replace("\r", "").Split('\n').All(l => l == l.TrimEnd()),
+        "出现了尾随空格");
+    Check("删除后仍是合法 XML", Parses(text3));
+
+    // 4) 值没变时不动文件
+    var (ok4, text4, _) = AndroidXmlEditor.Apply(xml, "btn_primary", "android:textSize", "15sp");
+    Check("值没变则原样返回", ok4 && ReferenceEquals(text4, xml));
+
+    // 5) 注释里的同名 id 不能被改到
+    var tag = AndroidXmlEditor.FindElementTag(xml, "btn_primary");
+    Check("跳过注释，定位到真正的标签", tag != null
+        && xml[tag.Value.Start..tag.Value.End].Contains("layout_height=\"48dp\""),
+        tag == null ? "没找到" : xml[tag.Value.Start..tag.Value.End][..40]);
+
+    // 6) id 前缀不能误命中：btn 不应匹配 btn_primary
+    Check("id 按整词匹配（btn 不命中 btn_primary）",
+        AndroidXmlEditor.FindElementTag(xml, "btn") == null);
+
+    // 7) 读属性
+    Check("读已有属性", AndroidXmlEditor.ReadAttribute(xml, "btn_primary", "android:text") == "@string/btn_primary");
+    Check("读不存在的属性返回 null",
+        AndroidXmlEditor.ReadAttribute(xml, "btn_primary", "android:alpha") == null);
+
+    // 8) 找不到元素时明确失败，且不改内容
+    var (ok8, text8, msg8) = AndroidXmlEditor.Apply(xml, "not_exist", "android:text", "x");
+    Check("找不到元素时失败且不改内容", !ok8 && ReferenceEquals(text8, xml), msg8);
+
+    // 9) 批量：全部成功才返回新文本；一条失败则整体回滚
+    var changes = new List<XmlAttrChange>
+    {
+        new() { Name = "android:text", New = "新文字" },
+        new() { Name = "android:alpha", New = "0.5" },
+    };
+    var (ok9, text9, messages) = AndroidXmlEditor.ApplyAll(xml, "tv_title", changes);
+    Check("批量改两条都落地", ok9 && text9.Contains("android:text=\"新文字\"") && text9.Contains("android:alpha=\"0.5\""),
+        string.Join("|", messages));
+    Check("批量结果仍是合法 XML", Parses(text9));
+
+    var badBatch = new List<XmlAttrChange> { new() { Name = "android:text", New = "x" } };
+    var (ok10, text10, _) = AndroidXmlEditor.ApplyAll(xml, "missing_id", badBatch);
+    Check("批量里有一条失败就整体不写", !ok10 && ReferenceEquals(text10, xml));
+
+    // 10) 值里的引号要转义，不能让文件坏掉
+    var (ok11, text11, _) = AndroidXmlEditor.Apply(xml, "tv_title", "android:text", "他说\"你好\"");
+    Check("值里的双引号被转义", ok11 && text11.Contains("&quot;") && Parses(text11), text11.Split('\n')[^2]);
+    return ok;
+}
+
+// 布局索引：ui 树只给 `包名:id/xxx`，要回写源码就得先映射回 layout 文件。
+static bool RunAndroidLayoutIndexChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 布局索引 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string root = Path.Combine(Path.GetTempPath(), "qscope_layout_" + Guid.NewGuid().ToString("N")[..8]);
+    try
+    {
+        string portrait = Path.Combine(root, "app", "src", "main", "res", "layout");
+        string land = Path.Combine(root, "app", "src", "main", "res", "layout-land");
+        Directory.CreateDirectory(portrait);
+        Directory.CreateDirectory(land);
+        File.WriteAllText(Path.Combine(portrait, "activity_main.xml"),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<LinearLayout>\n" +
+            "    <Button android:id=\"@+id/btn_primary\" android:text=\"主按钮\" />\n" +
+            "    <TextView android:id=\"@+id/tv_title\" />\n" +
+            "</LinearLayout>\n");
+        File.WriteAllText(Path.Combine(land, "activity_main.xml"),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<LinearLayout>\n" +
+            "    <Button android:id=\"@+id/btn_primary\" />\n" +
+            "</LinearLayout>\n");
+
+        var index = AndroidLayoutIndex.Build(root, out string message);
+        Check("索引建成", index != null, message);
+        Check("统计到 2 个布局文件", index?.FileCount == 2, index?.FileCount.ToString() ?? "null");
+
+        var hits = index!.Find("btn_primary");
+        Check("同一 id 在两个布局里都被找到（多屏要用户选）", hits.Count == 2, hits.Count.ToString());
+        Check("识别出标签名", hits.All(h => h.Tag == "Button"), string.Join(",", hits.Select(h => h.Tag)));
+        Check("行号正确（两个文件里都在第 3 行）", hits.All(h => h.Line == 3),
+            string.Join(",", hits.Select(h => h.Line)));
+        Check("只找到 1 处 tv_title", index.Find("tv_title").Count == 1);
+        Check("不存在的 id 返回空", index.Find("nope").Count == 0);
+
+        var none = AndroidLayoutIndex.Build(Path.Combine(root, "not_exist"), out string msg2);
+        Check("工程目录不存在时返回 null 并说明原因", none == null && msg2.Contains("不存在"), msg2);
+    }
+    finally
+    {
+        try { Directory.Delete(root, true); } catch { /* 临时目录删不掉不影响结论 */ }
+    }
     return ok;
 }

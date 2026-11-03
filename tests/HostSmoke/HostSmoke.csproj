@@ -37,6 +37,10 @@
     <Compile Include="..\..\host\QScope.Host\Services\AndroidUiDump.cs" Link="AndroidUiDump.cs" />
     <!-- 树的搜索过滤与属性表：过滤必须保留祖先链，否则树失去层级。 -->
     <Compile Include="..\..\host\QScope.Host\Services\AndroidUiTree.cs" Link="AndroidUiTree.cs" />
+    <!-- 布局 XML 的外科式编辑：回写源码的核心，改错一个字就把用户布局弄坏，
+         所以逐字节断言"只改了那一个值"。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidXmlEditor.cs" Link="AndroidXmlEditor.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidLayoutIndex.cs" Link="AndroidLayoutIndex.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

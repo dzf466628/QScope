@@ -66,6 +66,28 @@ public static class AndroidConnectDialog
             TextWrapping = TextWrapping.Wrap,
         });
 
+        // ---- 工程（回写源码用） ----
+        body.Children.Add(ModalShell.Section("工程目录（回写源码用）"));
+        var projectBox = InputBox("Android 工程根目录（含 settings.gradle）");
+        projectBox.Width = 300;
+        var projectRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var btnPickProject = SmallButton("浏览…");
+        var btnIndex = SmallButton("建索引");
+        projectRow.Children.Add(projectBox);
+        projectRow.Children.Add(btnPickProject);
+        projectRow.Children.Add(btnIndex);
+        body.Children.Add(projectRow);
+        var indexStatus = new TextBlock
+        {
+            Text = "选中工程后建一次索引，才能把控件 id 映射回布局 XML。",
+            Foreground = dim,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        body.Children.Add(indexStatus);
+        AndroidLayoutIndex? layoutIndex = null;
+
         // ---- 设备列表 ----
         body.Children.Add(ModalShell.Section("发现的设备"));
         var list = new ListBox
@@ -193,9 +215,11 @@ public static class AndroidConnectDialog
         var btnTap = SmallButton("点击控件");
         var btnLongPress = SmallButton("长按控件");
         var btnCopy = SmallButton("复制属性");
+        var btnProps = SmallButton("改属性…");
         actRow.Children.Add(btnTap);
         actRow.Children.Add(btnLongPress);
         actRow.Children.Add(btnCopy);
+        actRow.Children.Add(btnProps);
         body.Children.Add(actRow);
 
         // ---- 日志 ----
@@ -325,6 +349,7 @@ public static class AndroidConnectDialog
             {
                 btnRefresh, btnConnect, btnDisconnect, btnPair, btnConnectManual,
                 btnGrab, btnShot, btnInstall, btnTap, btnLongPress, btnCopy,
+                btnPickProject, btnIndex, btnProps,
             };
             foreach (var b in buttons) b.IsEnabled = false;
             Say($"{what}…");
@@ -586,6 +611,53 @@ public static class AndroidConnectDialog
             {
                 Say("复制失败：" + ex.Message);
             }
+        };
+
+        // ---------------- 工程目录 / 布局索引 / 改属性 ----------------
+        btnPickProject.Click += (_, _) =>
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = "选择 Android 工程根目录（含 settings.gradle 的那一层）",
+            };
+            // 默认指向桌面上的验收工程，省得每次翻目录
+            string guess = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ceshiAndroid");
+            if (System.IO.Directory.Exists(guess)) dlg.InitialDirectory = guess;
+            if (dlg.ShowDialog(owner) == true) projectBox.Text = dlg.FolderName;
+        };
+
+        btnIndex.Click += (_, _) =>
+        {
+            string root = projectBox.Text.Trim();
+            if (root.Length == 0) { Say("先选工程目录。"); return; }
+            RunAsync(btnIndex, "正在建布局索引", () =>
+            {
+                var built = AndroidLayoutIndex.Build(root, out string message);
+                OnUi(() =>
+                {
+                    layoutIndex = built;
+                    indexStatus.Text = message;
+                    Say(message);
+                });
+            });
+        };
+
+        btnProps.Click += (_, _) =>
+        {
+            var node = SelectedNode();
+            if (node == null) { Say("先在树里选一个节点。"); return; }
+            if (string.IsNullOrEmpty(node.ShortId))
+            {
+                Say("这个节点没有 resource-id，映射不到布局里的元素，改不了源码。");
+                return;
+            }
+            if (layoutIndex == null)
+            {
+                Say("先选工程目录并点「建索引」——不然不知道这个控件定义在哪个布局里。");
+                return;
+            }
+            AndroidPropsDialog.Show(owner, node.ShortId, layoutIndex, adb, TargetSerial());
         };
 
         // 关闭按钮：先声明变量再赋值，回调才能拿到窗口实例
