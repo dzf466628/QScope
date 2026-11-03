@@ -222,6 +222,35 @@ public static class AndroidConnectDialog
         actRow.Children.Add(btnProps);
         body.Children.Add(actRow);
 
+        // ---- 驱动设备 ----
+        body.Children.Add(ModalShell.Section("驱动设备（真实触摸 / 按键分发）"));
+        var textBox = InputBox("要输入的文本（仅 ASCII）");
+        textBox.Width = 300;
+        var inputRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var btnType = SmallButton("发送文本");
+        inputRow.Children.Add(textBox);
+        inputRow.Children.Add(btnType);
+        body.Children.Add(inputRow);
+
+        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var btnBack = SmallButton("返回");
+        var btnHome = SmallButton("主页");
+        var btnRecents = SmallButton("最近");
+        var btnEnter = SmallButton("回车");
+        var btnDelete = SmallButton("退格");
+        foreach (var b in new[] { btnBack, btnHome, btnRecents, btnEnter, btnDelete })
+            keyRow.Children.Add(b);
+        body.Children.Add(keyRow);
+
+        var swipeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var btnScrollUp = SmallButton("上滑");
+        var btnScrollDown = SmallButton("下滑");
+        var btnNight = SmallButton("深色");
+        var btnLight = SmallButton("浅色");
+        foreach (var b in new[] { btnScrollUp, btnScrollDown, btnNight, btnLight })
+            swipeRow.Children.Add(b);
+        body.Children.Add(swipeRow);
+
         // ---- 日志 ----
         body.Children.Add(ModalShell.Section("日志"));
         var log = new TextBox
@@ -338,6 +367,58 @@ public static class AndroidConnectDialog
 
         preview.SizeChanged += (_, _) => ShowMark(SelectedNode());
 
+        // ---------------- 点截图反查控件 ----------------
+        // 把截图坐标换算回设备坐标（要减掉 Uniform 留的黑边），再用 bounds 命中测试。
+        // 这样"看见哪儿点哪儿"，比在树里按层级找快得多。
+        TreeViewItem? FindItem(ItemsControl parent, AndroidUiNode target)
+        {
+            foreach (object obj in parent.Items)
+            {
+                if (obj is not TreeViewItem item) continue;
+                if (ReferenceEquals(item.Tag, target)) return item;
+                var hit = FindItem(item, target);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        void SelectNode(AndroidUiNode node)
+        {
+            var item = FindItem(tree, node);
+            if (item == null) return;
+            // 展开所有祖先，否则选中的节点会被折叠着看不见
+            var parent = ItemsControl.ItemsControlFromItemContainer(item) as TreeViewItem;
+            while (parent != null)
+            {
+                parent.IsExpanded = true;
+                parent = ItemsControl.ItemsControlFromItemContainer(parent) as TreeViewItem;
+            }
+            item.IsSelected = true;
+            item.BringIntoView();
+        }
+
+        previewGrid.MouseLeftButtonDown += (_, e) =>
+        {
+            if (preview.Source is not BitmapImage bmp
+                || preview.ActualWidth <= 1 || preview.ActualHeight <= 1) return;
+
+            double scale = Math.Min(preview.ActualWidth / bmp.PixelWidth,
+                                    preview.ActualHeight / bmp.PixelHeight);
+            if (scale <= 0) return;
+            double offsetX = (preview.ActualWidth - bmp.PixelWidth * scale) / 2;
+            double offsetY = (preview.ActualHeight - bmp.PixelHeight * scale) / 2;
+
+            var pt = e.GetPosition(preview);
+            int dx = (int)((pt.X - offsetX) / scale);
+            int dy = (int)((pt.Y - offsetY) / scale);
+            if (dx < 0 || dy < 0 || dx >= bmp.PixelWidth || dy >= bmp.PixelHeight) return;
+
+            var node = AndroidUiTree.HitTest(shownRoots, dx, dy);
+            if (node == null) { Say($"点 ({dx}, {dy}) 没命中任何控件。"); return; }
+            SelectNode(node);
+            Say($"点 ({dx}, {dy}) → {node.Label}");
+        };
+
         // 搜索：本地过滤已抓取的树，不重新 dump——用户打字时不该反复触发 adb
         searchBox.TextChanged += (_, _) => RebuildTree();
 
@@ -350,6 +431,8 @@ public static class AndroidConnectDialog
                 btnRefresh, btnConnect, btnDisconnect, btnPair, btnConnectManual,
                 btnGrab, btnShot, btnInstall, btnTap, btnLongPress, btnCopy,
                 btnPickProject, btnIndex, btnProps,
+                btnType, btnBack, btnHome, btnRecents, btnEnter, btnDelete,
+                btnScrollUp, btnScrollDown, btnNight, btnLight,
             };
             foreach (var b in buttons) b.IsEnabled = false;
             Say($"{what}…");
@@ -659,6 +742,69 @@ public static class AndroidConnectDialog
             }
             AndroidPropsDialog.Show(owner, node.ShortId, layoutIndex, adb, TargetSerial());
         };
+
+        // ---------------- 驱动设备 ----------------
+        // 统一：取目标设备 → 后台执行 → 回写日志 →（可选）自动重抓+重截。
+        // 不自动刷新的话，用户点完"返回"看到画面还是旧的，会以为没生效。
+        void RunDevice(Button trigger, string what, Func<string, (bool Ok, string Message)> action,
+                       bool refresh = false)
+        {
+            if (adb == null) return;
+            string? serial = TargetSerial();
+            if (serial == null) { Say("没有可用设备，先点「刷新」。"); return; }
+            RunAsync(trigger, what, () =>
+            {
+                var (ok, msg) = action(serial);
+                OnUi(() => Say(msg));
+                if (!ok || !refresh) return;
+                Thread.Sleep(300);          // 等界面动画落定，否则抓到的是旧画面
+                GrabUiInline(serial);
+                ShotInline(serial);
+            });
+        }
+
+        btnType.Click += (_, _) =>
+        {
+            if (adb == null) return;
+            string payload = textBox.Text;
+            if (payload.Length == 0) { Say("先输入要发送的文本。"); return; }
+            // 先点一下选中的控件让它获得焦点，否则文本会发到别处、或者哪儿都不发
+            var focusTarget = SelectedNode();
+            RunDevice(btnType, "发送文本", serial =>
+            {
+                if (focusTarget != null)
+                {
+                    AndroidUiDump.Tap(adb, serial,
+                        focusTarget.Left + focusTarget.Width / 2,
+                        focusTarget.Top + focusTarget.Height / 2);
+                    Thread.Sleep(300);
+                }
+                return AndroidInput.Text(adb, serial, payload);
+            }, refresh: true);
+        };
+
+        btnBack.Click += (_, _) => RunDevice(btnBack, "返回键",
+            s => AndroidInput.Key(adb!, s, AndroidKey.Back), true);
+        btnHome.Click += (_, _) => RunDevice(btnHome, "主页键",
+            s => AndroidInput.Key(adb!, s, AndroidKey.Home), true);
+        btnRecents.Click += (_, _) => RunDevice(btnRecents, "最近任务",
+            s => AndroidInput.Key(adb!, s, AndroidKey.Recents), true);
+        btnEnter.Click += (_, _) => RunDevice(btnEnter, "回车键",
+            s => AndroidInput.Key(adb!, s, AndroidKey.Enter), true);
+        btnDelete.Click += (_, _) => RunDevice(btnDelete, "退格键",
+            s => AndroidInput.Key(adb!, s, AndroidKey.Delete), true);
+
+        btnScrollUp.Click += (_, _) => RunDevice(btnScrollUp, "上滑",
+            s => AndroidInput.Scroll(adb!, s, "up"), true);
+        btnScrollDown.Click += (_, _) => RunDevice(btnScrollDown, "下滑",
+            s => AndroidInput.Scroll(adb!, s, "down"), true);
+
+        // 夜间模式是少数几个"运行时真能改"的外观项——不需要重新编译，
+        // 正好补上"改属性要重建"这个限制下的即时反馈缺口。
+        btnNight.Click += (_, _) => RunDevice(btnNight, "切深色",
+            s => AndroidSystem.NightMode(adb!, s, true), true);
+        btnLight.Click += (_, _) => RunDevice(btnLight, "切浅色",
+            s => AndroidSystem.NightMode(adb!, s, false), true);
 
         // 关闭按钮：先声明变量再赋值，回调才能拿到窗口实例
         Window? shell = null;

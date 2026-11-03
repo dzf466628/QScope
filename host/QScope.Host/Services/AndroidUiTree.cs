@@ -96,4 +96,57 @@ public static class AndroidUiTree
         var lines = Properties(node).Select(p => $"{p.Key}: {p.Value}");
         return string.Join(Environment.NewLine, lines);
     }
+
+    /// <summary>
+    /// 反查：点截图上的 (x, y) 落在哪个控件上。
+    ///
+    /// 两条顺序规则，和真实绘制保持一致：
+    ///   · 顶层窗口按**逆序**找——后加入的窗口盖在前面的上面（弹窗永远压着主界面）；
+    ///   · 同一棵树里**深度优先**——子控件画在父控件上面。
+    /// 不含右/下边界（`x < Right`），避免相邻两个控件的边界点被同时命中。
+    /// </summary>
+    public static AndroidUiNode? HitTest(List<AndroidUiNode> roots, int x, int y)
+    {
+        if (roots == null || roots.Count == 0) return null;
+        for (int i = roots.Count - 1; i >= 0; i--)
+        {
+            var hit = HitIn(roots[i], x, y);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private static AndroidUiNode? HitIn(AndroidUiNode node, int x, int y)
+    {
+        bool inside = x >= node.Left && x < node.Right && y >= node.Top && y < node.Bottom;
+        if (!inside) return null;
+        for (int i = node.Children.Count - 1; i >= 0; i--)
+        {
+            var hit = HitIn(node.Children[i], x, y);
+            if (hit != null) return hit;
+        }
+        return node;   // 没有子节点接住，就是它自己
+    }
+
+    /// <summary>从根到该节点的路径（按 index 链），用于在树里重新定位同一个节点。</summary>
+    public static string PathOf(List<AndroidUiNode> roots, AndroidUiNode target)
+    {
+        for (int i = 0; i < roots.Count; i++)
+        {
+            var path = PathIn(roots[i], target, i.ToString());
+            if (path != null) return path;
+        }
+        return "";
+    }
+
+    private static string? PathIn(AndroidUiNode node, AndroidUiNode target, string prefix)
+    {
+        if (ReferenceEquals(node, target)) return prefix;
+        for (int i = 0; i < node.Children.Count; i++)
+        {
+            var found = PathIn(node.Children[i], target, prefix + "/" + i);
+            if (found != null) return found;
+        }
+        return null;
+    }
 }

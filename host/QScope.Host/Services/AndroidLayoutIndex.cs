@@ -1,5 +1,6 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
 
@@ -154,6 +155,80 @@ public sealed class AndroidLayoutIndex
 /// </summary>
 public static class AndroidBuild
 {
+    /// <summary>
+    /// 找 JDK。gradlew 必须有 JAVA_HOME，但**用 Android Studio 的人通常没设这个环境变量**
+    /// （Studio 自带 JBR，只在 IDE 内部用）。所以这里主动去找，而不是让用户去配环境变量。
+    /// 顺序：已有的 JAVA_HOME → Android Studio 自带 JBR → 本机装的 JDK → PATH 里的 java。
+    /// </summary>
+    public static string? LocateJavaHome()
+    {
+        string? current = Environment.GetEnvironmentVariable("JAVA_HOME");
+        if (IsJdk(current)) return current;
+
+        var candidates = new List<string?>
+        {
+            // Android Studio 自带运行时：装了 Studio 的人不用再单独装 JDK
+            @"C:\Program Files\Android\Android Studio\jbr",
+            @"C:\Program Files\Android\Android Studio1\jbr",
+            @"C:\Program Files\Android\jbr",
+            @"C:\Android\jdk-17.0.13+11",
+        };
+
+        // 从 PATH 里的 java.exe 反推：<jdk>\bin\java.exe → <jdk>
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "where.exe",
+                Arguments = "java.exe",
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = Process.Start(psi);
+            if (p != null)
+            {
+                string output = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(3000);
+                foreach (string raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string exe = raw.Trim();
+                    string? bin = Path.GetDirectoryName(exe);
+                    string? home = bin == null ? null : Path.GetDirectoryName(bin);
+                    if (home != null) candidates.Add(home);
+                }
+            }
+        }
+        catch { /* 没有 where.exe 就算了 */ }
+
+        // 本机可能装了多个 JDK 版本，扫一遍目录
+        try
+        {
+            foreach (string root in new[] { @"C:\Program Files\Java", @"C:\Program Files\Eclipse Adoptium",
+                                            @"C:\Program Files\Microsoft", @"C:\Android" })
+            {
+                if (!Directory.Exists(root)) continue;
+                foreach (string dir in Directory.GetDirectories(root))
+                    candidates.Add(dir);
+            }
+        }
+        catch { /* 没权限就跳过 */ }
+
+        return candidates.FirstOrDefault(IsJdk);
+    }
+
+    private static bool IsJdk(string? home)
+    {
+        if (string.IsNullOrWhiteSpace(home)) return false;
+        try
+        {
+            // 要 javac 而不是只有 java：JRE 不能编译
+            return File.Exists(Path.Combine(home, "bin", "javac.exe"))
+                || File.Exists(Path.Combine(home, "bin", "javac"));
+        }
+        catch { return false; }
+    }
+
     /// <summary>优先用工程自带的 gradlew（版本和其它人一致）；没有就报错而不是乱猜 Gradle 路径。</summary>
     public static string? LocateGradle(string projectRoot)
     {
@@ -173,13 +248,18 @@ public static class AndroidBuild
             return (false, "工程里没有 gradlew（Gradle Wrapper）。用 Android Studio 打开一次工程即可生成，"
                          + "或手动执行 `gradle wrapper`。不猜全局 Gradle 路径是为了保证版本和工程一致。");
 
-        string args = gradle.EndsWith("gradlew.bat", StringComparison.OrdinalIgnoreCase)
-            ? "assembleDebug --console=plain"
-            : "assembleDebug --console=plain";
-        var (code, output) = AndroidBridge.Run(gradle, args, timeoutMs, projectRoot);
+        string? javaHome = LocateJavaHome();
+        if (javaHome == null)
+            return (false, "没找到可用的 JDK（需要 javac）。装一个 JDK 17，或装 Android Studio（它自带 JBR）。");
+
+        // gradlew 是 .bat，AndroidBridge.Run 内部会套命令行解释器执行；
+        // JAVA_HOME 只注入子进程，不动当前进程
+        const string args = "assembleDebug --console=plain";
+        var env = new Dictionary<string, string> { ["JAVA_HOME"] = javaHome };
+        var (code, output) = AndroidBridge.Run(gradle, args, timeoutMs, projectRoot, env);
         string tail = output.Length > 4000 ? output[^4000..] : output;
         return (code == 0 && output.Contains("BUILD SUCCESSFUL", StringComparison.OrdinalIgnoreCase),
-                $"exit={code}\n{tail}");
+                $"JAVA_HOME={javaHome}\nexit={code}\n{tail}");
     }
 
     /// <summary>在常见输出目录里找最近生成的 APK。</summary>

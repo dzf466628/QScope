@@ -183,6 +183,8 @@ bool androidUiOk = RunAndroidUiDumpChecks();
 bool androidTreeOk = RunAndroidUiTreeChecks();
 bool androidXmlOk = RunAndroidXmlEditChecks();
 bool androidIndexOk = RunAndroidLayoutIndexChecks();
+bool androidInputOk = RunAndroidInputChecks();
+bool androidBuildOk = RunAndroidBuildIntegration();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -195,9 +197,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1479,5 +1481,108 @@ static bool RunAndroidLayoutIndexChecks()
     {
         try { Directory.Delete(root, true); } catch { /* 临时目录删不掉不影响结论 */ }
     }
+    return ok;
+}
+
+// 驱动能力与命中反查：都是纯逻辑，喂构造数据即可。
+// 命中测试的顺序规则最容易错（后画的盖住先画的、子盖住父、右/下边界不算），
+// 一旦错了，点截图就会选中旁边那个控件，用户会觉得工具"乱跳"。
+static bool RunAndroidInputChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 驱动与命中反查 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // 页根 0,0–500,500；子 A 0,0–200,200；孙 B 10,10–50,50
+    var b = new AndroidUiNode { Cls = "Button", Left = 10, Top = 10, Right = 50, Bottom = 50 };
+    var a = new AndroidUiNode { Cls = "LinearLayout", Left = 0, Top = 0, Right = 200, Bottom = 200 };
+    a.Children.Add(b);
+    var page = new AndroidUiNode { Cls = "FrameLayout", Left = 0, Top = 0, Right = 500, Bottom = 500 };
+    page.Children.Add(a);
+    var roots = new List<AndroidUiNode> { page };
+
+    Check("点在子控件上 → 命中子控件（子盖住父）",
+        ReferenceEquals(AndroidUiTree.HitTest(roots, 20, 20), b));
+    Check("点在父控件空白处 → 命中父控件",
+        ReferenceEquals(AndroidUiTree.HitTest(roots, 150, 150), a));
+    Check("点在根上、没有子控件覆盖 → 命中根",
+        ReferenceEquals(AndroidUiTree.HitTest(roots, 400, 400), page));
+    Check("右/下边界不算命中（避免相邻控件抢点）",
+        ReferenceEquals(AndroidUiTree.HitTest(roots, 50, 50), a),
+        "50,50 应是 B 的右下边界，应落到 A");
+    Check("完全在外部 → null", AndroidUiTree.HitTest(roots, 900, 900) == null);
+    Check("空树 → null", AndroidUiTree.HitTest(new List<AndroidUiNode>(), 1, 1) == null);
+
+    // 两个顶层窗口重叠：后加入的（弹窗）在上面
+    var dialog = new AndroidUiNode { Cls = "Dialog", Left = 0, Top = 0, Right = 300, Bottom = 300 };
+    var stack = new List<AndroidUiNode> { page, dialog };
+    Check("弹窗盖住主界面：重叠区域命中弹窗",
+        ReferenceEquals(AndroidUiTree.HitTest(stack, 100, 100), dialog));
+    Check("弹窗之外的区域仍命中主界面",
+        ReferenceEquals(AndroidUiTree.HitTest(stack, 400, 400), page));
+
+    Check("路径：根是 0，子 0/0，孙 0/0/0",
+        AndroidUiTree.PathOf(roots, b) == "0/0/0", AndroidUiTree.PathOf(roots, b));
+
+    // 文本转义
+    Check("空格转成 %s", AndroidInput.EscapeText("hello world") == "hello%sworld",
+        AndroidInput.EscapeText("hello world"));
+    Check("shell 元字符被转义", AndroidInput.EscapeText("a&b") == "a\\&b", AndroidInput.EscapeText("a&b"));
+    Check("普通 ASCII 原样", AndroidInput.EscapeText("abc123") == "abc123");
+    Check("中文被识别为不支持", AndroidInput.HasNonAscii("中文") && !AndroidInput.HasNonAscii("abc"));
+    var (nonAsciiOk, nonAsciiMsg) = AndroidInput.Text("nonexistent-adb", null, "中文");
+    Check("输入中文时直接拒绝并说明原因（不去调用 adb）",
+        !nonAsciiOk && nonAsciiMsg.Contains("ADBKeyboard"), nonAsciiMsg);
+
+    // 屏幕尺寸
+    Check("解析 wm size",
+        AndroidInput.ParseSize("Physical size: 1080x2340\n") == (1080, 2340));
+    Check("Override 优先于 Physical",
+        AndroidInput.ParseSize("Physical size: 1080x2340\nOverride size: 720x1560\n") == (720, 1560));
+    Check("解析失败给 0，不抛", AndroidInput.ParseSize("garbage") == (0, 0));
+
+    // 按键映射（写死错数字是最容易犯的错，钉住）
+    Check("返回=4 / 主页=3 / 回车=66 / 退格=67",
+        AndroidInput.KeyCode(AndroidKey.Back) == 4
+        && AndroidInput.KeyCode(AndroidKey.Home) == 3
+        && AndroidInput.KeyCode(AndroidKey.Enter) == 66
+        && AndroidInput.KeyCode(AndroidKey.Delete) == 67);
+    return ok;
+}
+
+// 集成检查（可选）：真跑一次 gradlew。
+// 为什么需要：`AndroidBridge.Run` 对 .bat 要套一层命令行解释器，引号写错就是
+// "文件名、目录名或卷标语法不正确"，而这条路用假数据根本验不出来。
+// 设 QSCOPE_ANDROID_PROJECT 指向工程目录才执行，默认跳过。
+static bool RunAndroidBuildIntegration()
+{
+    string root = Environment.GetEnvironmentVariable("QSCOPE_ANDROID_PROJECT") ?? "";
+    Console.WriteLine();
+    Console.WriteLine("---- 集成：Android 工程构建 ----");
+    if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+    {
+        Console.WriteLine("  [SKIP] 未设置 QSCOPE_ANDROID_PROJECT（或目录不存在）");
+        return true;
+    }
+
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    var (built, output) = AndroidBuild.Build(root);
+    Check("gradlew assembleDebug 成功（验证 .bat 套壳的引号正确）", built,
+        output.Length > 600 ? output[^600..] : output);
+
+    string? apk = AndroidBuild.FindApk(root);
+    Check("能在 build/outputs/apk 下找到 APK", apk != null, "没找到");
+    if (apk != null) Console.WriteLine($"        APK: {apk}");
     return ok;
 }

@@ -187,7 +187,8 @@ public static class AndroidBridge
 
     /// <summary>跑一条外部命令，合并 stdout/stderr。超时返回 -1，不抛。</summary>
     public static (int Code, string Output) Run(string adbPath, string args, int timeoutMs = 15000,
-                                                string? workingDir = null)
+                                                string? workingDir = null,
+                                                IReadOnlyDictionary<string, string>? env = null)
     {
         try
         {
@@ -202,8 +203,20 @@ public static class AndroidBridge
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            // .bat/.cmd 不能直接 CreateProcess：会报"不是有效的 Win32 应用程序"。
+            // gradlew 就是 .bat，所以这里必须套一层 cmd.exe。
+            if (adbPath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)
+                || adbPath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                psi.FileName = "cmd.exe";
+                psi.Arguments = $"/c \"\"{adbPath}\" {args}\"";
+            }
             // gradlew 这类脚本必须在工程目录里跑，否则 Gradle 找不到 settings.gradle
             if (!string.IsNullOrEmpty(workingDir)) psi.WorkingDirectory = workingDir;
+            // 子进程需要额外环境变量时（比如 gradlew 要 JAVA_HOME）在这里注入，
+            // 不去改当前进程的全局环境——那会影响用户其它正在跑的任务。
+            if (env != null)
+                foreach (var (key, value) in env) psi.Environment[key] = value;
             using Process? p = Process.Start(psi);
             if (p == null) return (-1, "无法启动 adb 进程");
 
