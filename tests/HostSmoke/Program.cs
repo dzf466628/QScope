@@ -180,6 +180,7 @@ bool filterOk = RunUiTreeFilterChecks();
 bool dialogOk = RunDialogChecks();
 bool androidOk = RunAndroidBridgeChecks();
 bool androidUiOk = RunAndroidUiDumpChecks();
+bool androidTreeOk = RunAndroidUiTreeChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -192,9 +193,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -1251,5 +1252,74 @@ static bool RunAndroidUiDumpChecks()
     var order = roots[0].Walk().Select(n => n.Text).ToList();
     Check("深度优先遍历：父在子前", order.Count == 3 && order[0] == "" && order[1].StartsWith("QScope"),
         string.Join("|", order));
+    return ok;
+}
+
+// 界面树的搜索过滤与属性表：纯逻辑，喂构造的树即可。
+// 过滤的核心语义是「保留命中节点的祖先链」——只留命中节点会让树失去层级，
+// 用户看到孤零零一个 Button 挂在根上，反而不知道它在哪个卡片里。
+static bool RunAndroidUiTreeChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 测试 Android 界面树过滤与属性 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // 页根 → 卡片 → 按钮；另一个页根 → 标题
+    var card = new AndroidUiNode { Cls = "android.widget.LinearLayout", ResourceId = "p:id/card_form" };
+    var button = new AndroidUiNode
+    {
+        Cls = "android.widget.Button", Text = "主按钮", ResourceId = "p:id/btn_primary",
+        Left = 48, Top = 400, Right = 540, Bottom = 544, Clickable = true,
+    };
+    card.Children.Add(button);
+    var page = new AndroidUiNode { Cls = "android.widget.FrameLayout" };
+    page.Children.Add(card);
+    var other = new AndroidUiNode { Cls = "android.widget.FrameLayout" };
+    other.Children.Add(new AndroidUiNode { Cls = "android.widget.TextView", Text = "标题" });
+    var roots = new List<AndroidUiNode> { page, other };
+
+    Check("关键字为空时原样返回（不复制）", ReferenceEquals(AndroidUiTree.Filter(roots, ""), roots));
+    Check("空白关键字也算空", ReferenceEquals(AndroidUiTree.Filter(roots, "   "), roots));
+
+    var hit = AndroidUiTree.Filter(roots, "主按钮");
+    Check("命中按钮时保留它的祖先链（根 → 卡片 → 按钮）",
+        hit.Count == 1 && hit[0].Children.Count == 1
+        && hit[0].Children[0].Children.Count == 1
+        && hit[0].Children[0].Children[0].Text == "主按钮",
+        $"roots={hit.Count}");
+    Check("没命中的那个窗口整棵被剪掉", hit.Count == 1);
+
+    var byId = AndroidUiTree.Filter(roots, "btn_primary");
+    Check("按 resource-id 也能命中", byId.Count == 1
+        && byId[0].Children[0].Children[0].Text == "主按钮");
+
+    var byClass = AndroidUiTree.Filter(roots, "TextView");
+    Check("按类名命中标题，且只留那一条链", byClass.Count == 1
+        && byClass[0].Children.Count == 1
+        && byClass[0].Children[0].Text == "标题", $"roots={byClass.Count}");
+
+    Check("大小写不敏感", AndroidUiTree.Filter(roots, "button").Count == 1);
+    Check("没有命中时返回空表", AndroidUiTree.Filter(roots, "不存在的词").Count == 0);
+
+    Check("过滤不污染原树（原树的卡片仍有子节点）", card.Children.Count == 1 && page.Children.Count == 1);
+
+    var props = AndroidUiTree.Properties(button);
+    Check("属性表含类名/资源 id/尺寸/中心点",
+        props.Any(p => p.Key == "类名" && p.Value == "android.widget.Button")
+        && props.Any(p => p.Key == "尺寸" && p.Value == "492 × 144")
+        && props.Any(p => p.Key == "中心点" && p.Value == "294, 472"),
+        string.Join(";", props.Select(p => p.Key + "=" + p.Value)));
+    Check("状态里标出可点", props.Any(p => p.Key == "状态" && p.Value.Contains("可点")));
+    Check("空值也保留条目（避免属性跳动）",
+        props.Any(p => p.Key == "resource-id") && props.Any(p => p.Key == "content-desc"));
+    Check("没选节点时属性表为空", AndroidUiTree.Properties(null).Count == 0);
+    Check("Describe 输出可复制的多行文本",
+        AndroidUiTree.Describe(button).Contains("类名: android.widget.Button")
+        && AndroidUiTree.Describe(button).Contains(Environment.NewLine));
     return ok;
 }

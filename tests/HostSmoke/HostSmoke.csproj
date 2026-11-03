@@ -35,6 +35,8 @@
     <!-- uiautomator 层级 XML 的解析：弹窗是「同级独立窗口」这个语义最容易写错，
          一旦当成子节点，树里就再也分不清哪个窗口是哪个。 -->
     <Compile Include="..\..\host\QScope.Host\Services\AndroidUiDump.cs" Link="AndroidUiDump.cs" />
+    <!-- 树的搜索过滤与属性表：过滤必须保留祖先链，否则树失去层级。 -->
+    <Compile Include="..\..\host\QScope.Host\Services\AndroidUiTree.cs" Link="AndroidUiTree.cs" />
     <Compile Include="..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
     <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
     <Compile Include="..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />

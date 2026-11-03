@@ -84,6 +84,31 @@ public sealed class AndroidUiNode
             foreach (var d in child.Walk())
                 yield return d;
     }
+
+    /// <summary>
+    /// 浅拷贝：复制自身属性但**不带子节点**。
+    /// 搜索过滤要重建一棵剪枝后的树，直接改原树会把缓存的那份也剪掉——
+    /// 用户清空关键字后就再也回不来了。
+    /// </summary>
+    public AndroidUiNode CloneShallow() => new()
+    {
+        Cls = Cls,
+        Text = Text,
+        ResourceId = ResourceId,
+        ContentDesc = ContentDesc,
+        Package = Package,
+        Left = Left,
+        Top = Top,
+        Right = Right,
+        Bottom = Bottom,
+        BoundsRaw = BoundsRaw,
+        Clickable = Clickable,
+        Enabled = Enabled,
+        Checked = Checked,
+        Scrollable = Scrollable,
+        Selected = Selected,
+        Password = Password,
+    };
 }
 
 /// <summary>
@@ -245,5 +270,27 @@ public static class AndroidUiDump
             adbPath, $"{SerialArg(serial)}install -r -d \"{apkPath}\"", timeoutMs);
         bool ok = code == 0 && output.Contains("Success", StringComparison.OrdinalIgnoreCase);
         return (ok, output);
+    }
+
+    /// <summary>
+    /// 点一下某个坐标（控件中心）。用 `input tap`，
+    /// 相当于用户手指点下去——它走的是真实的触摸分发，不是"调用控件的点击回调"，
+    /// 所以能验证到「这个控件到底有没有接住点击」。
+    /// </summary>
+    public static (bool Ok, string Message) Tap(string adbPath, string? serial, int x, int y)
+    {
+        var (code, output) = AndroidBridge.Run(adbPath, $"{SerialArg(serial)}shell input tap {x} {y}", 8000);
+        return (code == 0, code == 0 ? $"已点击 ({x}, {y})" : output);
+    }
+
+    /// <summary>
+    /// 长按：`input swipe` 用相同起止点 + 时长就是长按（adb 没有单独的 longpress）。
+    /// 时长取 600ms，比系统默认的长按阈值长一点，保证触发。
+    /// </summary>
+    public static (bool Ok, string Message) LongPress(string adbPath, string? serial, int x, int y, int ms = 600)
+    {
+        var (code, output) = AndroidBridge.Run(
+            adbPath, $"{SerialArg(serial)}shell input swipe {x} {y} {x} {y} {ms}", 10000);
+        return (code == 0, code == 0 ? $"已长按 ({x}, {y})" : output);
     }
 }

@@ -4,22 +4,23 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using QScope.Host.Services;
 
 namespace QScope.Host.Views;
 
 /// <summary>
-/// 「连接 Android 设备」窗口：局域网发现 + 手动配对 + 只读界面树。
+/// 「连接 Android 设备」窗口：发现 / 配对 / 只读界面树 / 截图高亮 / 远程点击。
 ///
-/// 三条设计约束：
-///   1. **所有 adb 调用都不许跑在 UI 线程上**。`adb mdns services` 最长 20 秒、
-///      pair 30 秒、装 APK 可以几分钟——同步执行会把窗口冻住，用户以为卡死然后强杀。
-///      全部走 Task.Run + 按钮禁用 + 日志里写"正在…"。
-///   2. **配对端口 ≠ 连接端口**。手机「无线调试」页面顶部显示的是连接端口；
-///      点进「使用配对码配对设备」弹窗里的才是配对端口，且弹窗关了即失效。
-///      这个坑写在界面上，不指望用户翻文档。
-///   3. 界面树这一版是 **uiautomator 无障碍树**：只有 text / resource-id / class / bounds，
-///      没有字号颜色。定位是"先看见结构"，样式与实时改属于第二阶段。
+/// 四条设计约束：
+///   1. **所有 adb 调用都不许跑在 UI 线程上**。`mdns` 最长 20 秒、`pair` 30 秒、
+///      装包可以几分钟——同步执行会把窗口冻住，用户以为卡死然后强杀。
+///   2. **配对端口 ≠ 连接端口**。手机页面顶部是连接端口；「使用配对码配对设备」
+///      弹窗里的才是配对端口，弹窗关掉即失效。这条写在界面上，不指望用户翻文档。
+///   3. 界面树是 **uiautomator 无障碍树**：只有 text / resource-id / class / bounds，
+///      没有字号颜色，也不能改。定位是"先看见结构"，改与回写是第二阶段。
+///   4. 搜索过滤**保留命中节点的祖先链**（见 AndroidUiTree.Filter 的注释）——
+///      只留命中节点会让树失去层级，用户反而不知道它在哪个卡片里。
 /// </summary>
 public static class AndroidConnectDialog
 {
@@ -32,9 +33,17 @@ public static class AndroidConnectDialog
         var dim = ModalShell.Res("TextDimBrush", "#C9C9D4");
         var text = ModalShell.Res("TextBrush", "#FFFFFF");
         var warn = ModalShell.Res("WarnBrush", "#FFB020");
+        var accent = ModalShell.Res("AccentLightBrush", "#FF7A9A");
 
         string? adb = AndroidBridge.LocateAdb();
+        // 输入框 / 列表 / 树的底色一律用 PanelBrush(#26262C)：
+        // 主题里并没有 InputBrush 这个资源，随手写的深色兜底会比窗口背景(#1B1B1F)还暗，
+        // 控件在深色窗口里直接"消失"——离屏截图检查时才看出来。
         var devices = new List<AndroidDevice>();
+
+        // 已抓取的完整树与当前显示的树（过滤只影响后者，清空关键字能立刻恢复）
+        var cachedRoots = new List<AndroidUiNode>();
+        var shownRoots = new List<AndroidUiNode>();
 
         // ---- 说明 ----
         body.Children.Add(new TextBlock
@@ -61,8 +70,8 @@ public static class AndroidConnectDialog
         body.Children.Add(ModalShell.Section("发现的设备"));
         var list = new ListBox
         {
-            Height = 132,
-            Background = ModalShell.Res("InputBrush", "#18181C"),
+            Height = 120,
+            Background = ModalShell.Res("PanelBrush", "#26262C"),
             Foreground = text,
             BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
         };
@@ -111,6 +120,28 @@ public static class AndroidConnectDialog
 
         // ---- 界面（只读） ----
         body.Children.Add(ModalShell.Section("界面（只读 · uiautomator 无障碍树）"));
+
+        var searchBox = InputBox("按文字 / id / 类名过滤");
+        searchBox.Width = 200;
+        var uiRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        var searchLabel = new TextBlock
+        {
+            Text = "搜索",
+            Foreground = dim,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        var btnGrab = SmallButton("抓取界面");
+        var btnShot = SmallButton("截图");
+        var btnInstall = SmallButton("安装 APK…");
+        uiRow.Children.Add(searchLabel);
+        uiRow.Children.Add(searchBox);
+        uiRow.Children.Add(btnGrab);
+        uiRow.Children.Add(btnShot);
+        uiRow.Children.Add(btnInstall);
+        body.Children.Add(uiRow);
+
         var uiStatus = new TextBlock
         {
             Text = "点「抓取界面」读取手机当前屏幕的控件树（不含字号/颜色）。",
@@ -123,39 +154,59 @@ public static class AndroidConnectDialog
 
         var tree = new TreeView
         {
-            Height = 200,
-            Background = ModalShell.Res("InputBrush", "#18181C"),
+            Height = 180,
+            Background = ModalShell.Res("PanelBrush", "#26262C"),
             Foreground = text,
             BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
         };
         body.Children.Add(tree);
 
-        var preview = new Image
+        // 截图 + 选中高亮框：Grid 里叠一层 Canvas，框的位置按 bounds × 缩放算
+        var previewGrid = new Grid { Height = 0, Margin = new Thickness(0, 6, 0, 0) };
+        var preview = new Image { Stretch = Stretch.Uniform };
+        var overlay = new Canvas();
+        var mark = new Rectangle
         {
-            Height = 0,
-            Stretch = Stretch.Uniform,
-            Margin = new Thickness(0, 6, 0, 0),
+            Stroke = accent,
+            StrokeThickness = 2,
+            Fill = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0x32, 0x96)),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
         };
-        body.Children.Add(preview);
+        overlay.Children.Add(mark);
+        previewGrid.Children.Add(preview);
+        previewGrid.Children.Add(overlay);
+        body.Children.Add(previewGrid);
 
-        var uiRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-        var btnGrab = SmallButton("抓取界面");
-        var btnShot = SmallButton("截图");
-        var btnInstall = SmallButton("安装 APK…");
-        uiRow.Children.Add(btnGrab);
-        uiRow.Children.Add(btnShot);
-        uiRow.Children.Add(btnInstall);
-        body.Children.Add(uiRow);
+        var propsHost = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        body.Children.Add(new Border
+        {
+            Background = ModalShell.Res("PanelBrush", "#26262C"),
+            BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 6, 8, 6),
+            Child = propsHost,
+        });
+
+        var actRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var btnTap = SmallButton("点击控件");
+        var btnLongPress = SmallButton("长按控件");
+        var btnCopy = SmallButton("复制属性");
+        actRow.Children.Add(btnTap);
+        actRow.Children.Add(btnLongPress);
+        actRow.Children.Add(btnCopy);
+        body.Children.Add(actRow);
 
         // ---- 日志 ----
         body.Children.Add(ModalShell.Section("日志"));
         var log = new TextBox
         {
-            Height = 92,
+            Height = 84,
             IsReadOnly = true,
             AcceptsReturn = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Background = ModalShell.Res("InputBrush", "#18181C"),
+            Background = ModalShell.Res("PanelBrush", "#26262C"),
             Foreground = dim,
             BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
             FontFamily = new FontFamily("Cascadia Mono,Consolas"),
@@ -175,12 +226,106 @@ public static class AndroidConnectDialog
         // 没选中时退回到第一台在线设备：临时测试场景下这几乎总是用户想要的
         string? TargetSerial() => SelectedSerial() ?? devices.FirstOrDefault(d => d.IsOnline)?.Serial;
 
+        AndroidUiNode? SelectedNode() => (tree.SelectedItem as TreeViewItem)?.Tag as AndroidUiNode;
+
+        // ---------------- 树与属性 ----------------
+        void RebuildTree()
+        {
+            tree.Items.Clear();
+            shownRoots = AndroidUiTree.Filter(cachedRoots, searchBox.Text);
+            foreach (var node in shownRoots) tree.Items.Add(BuildItem(node, 0));
+            int total = AndroidUiDump.CountNodes(cachedRoots);
+            int shown = AndroidUiDump.CountNodes(shownRoots);
+            uiStatus.Text = cachedRoots.Count == 0
+                ? "点「抓取界面」读取手机当前屏幕的控件树（不含字号/颜色）。"
+                : (shown == total
+                    ? $"共 {cachedRoots.Count} 个顶层窗口 / {total} 个节点。"
+                    : $"过滤后 {shown} / {total} 个节点（已保留命中节点的上级层级）。");
+        }
+
+        void ShowProps(AndroidUiNode? node)
+        {
+            propsHost.Children.Clear();
+            var rows = AndroidUiTree.Properties(node);
+            if (rows.Count == 0)
+            {
+                propsHost.Children.Add(new TextBlock
+                {
+                    Text = "在树里选一个节点，这里显示它的属性。",
+                    Foreground = dim,
+                    FontSize = 11.5,
+                });
+                return;
+            }
+            foreach (var (key, value) in rows)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+                var k = new TextBlock
+                {
+                    Text = key,
+                    Width = 96,
+                    Foreground = dim,
+                    FontSize = 11.5,
+                };
+                DockPanel.SetDock(k, Dock.Left);
+                var v = new TextBlock
+                {
+                    Text = value,
+                    Foreground = text,
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                row.Children.Add(k);
+                row.Children.Add(v);
+                propsHost.Children.Add(row);
+            }
+        }
+
+        // 高亮框：截图按 Uniform 缩放后会居中留黑边，位置要按"实际绘制区域"换算，
+        // 直接用控件宽高会把框画偏。
+        void ShowMark(AndroidUiNode? node)
+        {
+            if (node == null || preview.Source is not BitmapImage bmp
+                || preview.ActualWidth <= 1 || preview.ActualHeight <= 1)
+            {
+                mark.Visibility = Visibility.Collapsed;
+                return;
+            }
+            double scale = Math.Min(preview.ActualWidth / bmp.PixelWidth,
+                                    preview.ActualHeight / bmp.PixelHeight);
+            double contentW = bmp.PixelWidth * scale;
+            double contentH = bmp.PixelHeight * scale;
+            double offsetX = (preview.ActualWidth - contentW) / 2;
+            double offsetY = (preview.ActualHeight - contentH) / 2;
+
+            Canvas.SetLeft(mark, offsetX + node.Left * scale);
+            Canvas.SetTop(mark, offsetY + node.Top * scale);
+            mark.Width = Math.Max(2, node.Width * scale);
+            mark.Height = Math.Max(2, node.Height * scale);
+            mark.Visibility = Visibility.Visible;
+        }
+
+        tree.SelectedItemChanged += (_, e) =>
+        {
+            var node = (e.NewValue as TreeViewItem)?.Tag as AndroidUiNode;
+            ShowProps(node);
+            ShowMark(node);
+        };
+
+        preview.SizeChanged += (_, _) => ShowMark(SelectedNode());
+
+        // 搜索：本地过滤已抓取的树，不重新 dump——用户打字时不该反复触发 adb
+        searchBox.TextChanged += (_, _) => RebuildTree();
+
         // ---------------- 异步执行外壳 ----------------
-        // 禁用按钮 → 后台跑 → 回填日志 → 恢复按钮。
-        // async void 必须自带 try/catch，否则异常直接崩进程。
+        // 禁用按钮 → 后台跑 → 恢复按钮。async void 必须自带 try/catch，否则异常崩进程。
         async void RunAsync(Button trigger, string what, Action work)
         {
-            var buttons = new[] { btnRefresh, btnConnect, btnDisconnect, btnPair, btnConnectManual, btnGrab, btnShot, btnInstall };
+            var buttons = new[]
+            {
+                btnRefresh, btnConnect, btnDisconnect, btnPair, btnConnectManual,
+                btnGrab, btnShot, btnInstall, btnTap, btnLongPress, btnCopy,
+            };
             foreach (var b in buttons) b.IsEnabled = false;
             Say($"{what}…");
             try
@@ -197,17 +342,51 @@ public static class AndroidConnectDialog
             }
         }
 
+        // 抓取与截图各抽一份，供"点击之后自动刷新"复用
+        void GrabUiInline(string serial)
+        {
+            var (xml, message) = AndroidUiDump.Dump(adb!, serial);
+            if (xml == null) { OnUi(() => Say(message)); return; }
+            var roots = AndroidUiDump.Parse(xml);
+            OnUi(() =>
+            {
+                cachedRoots = roots;
+                RebuildTree();
+                Say($"抓取成功：{AndroidUiDump.CountNodes(roots)} 个节点。");
+            });
+        }
+
+        void ShotInline(string serial)
+        {
+            byte[]? png = AndroidUiDump.Screenshot(adb!, serial);
+            if (png == null) { OnUi(() => Say("截图失败（设备可能掉线或锁屏）。")); return; }
+            OnUi(() =>
+            {
+                var bmp = new BitmapImage();
+                using (var ms = new System.IO.MemoryStream(png))
+                {
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;   // 立刻读进内存，流关掉也不影响
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                }
+                preview.Source = bmp;
+                previewGrid.Height = 200;
+                ShowMark(SelectedNode());
+                Say($"截图 {bmp.PixelWidth}×{bmp.PixelHeight}（{png.Length / 1024} KB）。");
+            });
+        }
+
         // ---------------- 刷新设备 ----------------
         btnRefresh.Click += (_, _) =>
         {
             if (adb == null) return;
-            RunAsync(btnRefresh, "正在刷新设备（mDNS 发现可能要几秒）", () =>
+            RunAsync(btnRefresh, "正在刷新设备（mDNS 发现可能几秒）", () =>
             {
                 AndroidBridge.EnsureServer(adb);
                 var found = AndroidBridge.ListDevices(adb);
                 var mdns = AndroidBridge.DiscoverMdns(adb);
 
-                // 后台线程里不能碰 UI：把结果带回 UI 线程再填
                 OnUi(() =>
                 {
                     devices.Clear();
@@ -321,23 +500,7 @@ public static class AndroidConnectDialog
             if (adb == null) return;
             string? serial = TargetSerial();
             if (serial == null) { Say("没有可用设备，先点「刷新」。"); return; }
-            RunAsync(btnGrab, "正在抓取界面", () =>
-            {
-                var (xml, message) = AndroidUiDump.Dump(adb, serial);
-                if (xml == null) { OnUi(() => Say(message)); return; }
-
-                var roots = AndroidUiDump.Parse(xml);
-                int count = AndroidUiDump.CountNodes(roots);
-                OnUi(() =>
-                {
-                    tree.Items.Clear();
-                    foreach (var node in roots) tree.Items.Add(BuildItem(node, 0));
-                    uiStatus.Text = $"已抓取：{roots.Count} 个顶层窗口 / {count} 个节点（{serial}）";
-                    Say(roots.Count == 0
-                        ? "抓到的 XML 解析出 0 个节点——屏幕可能是空的，或 dump 被截断。"
-                        : $"抓取成功：{count} 个节点。");
-                });
-            });
+            RunAsync(btnGrab, "正在抓取界面", () => GrabUiInline(serial));
         };
 
         btnShot.Click += (_, _) =>
@@ -345,25 +508,7 @@ public static class AndroidConnectDialog
             if (adb == null) return;
             string? serial = TargetSerial();
             if (serial == null) { Say("没有可用设备，先点「刷新」。"); return; }
-            RunAsync(btnShot, "正在截图", () =>
-            {
-                byte[]? png = AndroidUiDump.Screenshot(adb, serial);
-                if (png == null) { OnUi(() => Say("截图失败（设备可能掉线或锁屏）。")); return; }
-                OnUi(() =>
-                {
-                    var bmp = new BitmapImage();
-                    using (var ms = new System.IO.MemoryStream(png))
-                    {
-                        bmp.BeginInit();
-                        bmp.CacheOption = BitmapCacheOption.OnLoad;   // 立刻读进内存，流关掉也不影响
-                        bmp.StreamSource = ms;
-                        bmp.EndInit();
-                    }
-                    preview.Source = bmp;
-                    preview.Height = 200;
-                    Say($"截图 {bmp.PixelWidth}×{bmp.PixelHeight}（{png.Length / 1024} KB）。");
-                });
-            });
+            RunAsync(btnShot, "正在截图", () => ShotInline(serial));
         };
 
         btnInstall.Click += (_, _) =>
@@ -389,12 +534,68 @@ public static class AndroidConnectDialog
             });
         };
 
+        // ---------------- 远程操作 ----------------
+        // 点完自动重抓 + 重截图：不然用户"点了一下没反应"，还得自己再点两次刷新
+        btnTap.Click += (_, _) =>
+        {
+            if (adb == null) return;
+            var node = SelectedNode();
+            string? serial = TargetSerial();
+            if (node == null || serial == null) { Say("先在树里选一个节点。"); return; }
+            int cx = node.Left + node.Width / 2, cy = node.Top + node.Height / 2;
+            RunAsync(btnTap, $"正在点击 ({cx}, {cy})", () =>
+            {
+                var (ok, msg) = AndroidUiDump.Tap(adb, serial, cx, cy);
+                OnUi(() => Say(msg));
+                if (!ok) return;
+                Thread.Sleep(400);          // 等界面响应再抓，否则拿到的还是旧画面
+                GrabUiInline(serial);
+                ShotInline(serial);
+            });
+        };
+
+        btnLongPress.Click += (_, _) =>
+        {
+            if (adb == null) return;
+            var node = SelectedNode();
+            string? serial = TargetSerial();
+            if (node == null || serial == null) { Say("先在树里选一个节点。"); return; }
+            int cx = node.Left + node.Width / 2, cy = node.Top + node.Height / 2;
+            RunAsync(btnLongPress, $"正在长按 ({cx}, {cy})", () =>
+            {
+                var (ok, msg) = AndroidUiDump.LongPress(adb, serial, cx, cy);
+                OnUi(() => Say(msg));
+                if (!ok) return;
+                Thread.Sleep(600);
+                GrabUiInline(serial);
+                ShotInline(serial);
+            });
+        };
+
+        btnCopy.Click += (_, _) =>
+        {
+            var node = SelectedNode();
+            if (node == null) { Say("先在树里选一个节点。"); return; }
+            string content = AndroidUiTree.Describe(node);
+            try
+            {
+                Clipboard.SetText(content);
+                Say("属性已复制到剪贴板。");
+            }
+            catch (Exception ex)
+            {
+                Say("复制失败：" + ex.Message);
+            }
+        };
+
         // 关闭按钮：先声明变量再赋值，回调才能拿到窗口实例
         Window? shell = null;
         body.Children.Add(ModalShell.Buttons(("关闭", false, () => shell?.Close())));
         shell = ModalShell.Create(owner, "连接 Android 设备", 620, body);
+        ShowProps(null);   // 构建完就给占位提示：不然属性区是一条空边线
         shell.Loaded += (_, _) =>
         {
+            ShowProps(null);
             if (adb == null) Say("没找到 adb，先装 Android SDK 或把 platform-tools 加进 PATH。");
             else btnRefresh.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         };
@@ -438,9 +639,11 @@ public static class AndroidConnectDialog
         MinWidth = 80,
         Height = 28,
         Padding = new Thickness(6, 3, 6, 3),
-        Background = ModalShell.Res("InputBrush", "#18181C"),
+        // 输入框比面板再亮一档、边框也更明确：只靠 #26262C 在深色窗口里几乎看不出边界，
+        // 用户会以为那里是空白区域而不是一个可以点进去的框。
+        Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x2E, 0x38)),
         Foreground = ModalShell.Res("TextBrush", "#FFFFFF"),
-        BorderBrush = ModalShell.Res("BorderBrush", "#45454F"),
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x66)),
         BorderThickness = new Thickness(1),
         ToolTip = hint,
         FontSize = 12,
