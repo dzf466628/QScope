@@ -1,6 +1,7 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -75,6 +76,21 @@ internal static class ScenesColorPicker
 
         Ctx.Element("color-01-picker", (System.Windows.FrameworkElement)dlg.Content, 268);
 
+        // ---- 圆角是否真的裁干净（对应 dudu-craft 坑 40/41）----
+        // 四角 alpha 必须为 0，角内必须是实心；只靠肉眼看截图不算验收。
+        var panel = FindBorders((System.Windows.DependencyObject)dlg.Content)
+            .OrderByDescending(b => b.CornerRadius.TopLeft).FirstOrDefault();
+        Ctx.Check("取色器：弹层圆角四角裁干净",
+            panel != null && CornersClipped(panel), panel == null ? "no border" : "");
+
+        var pickerType0 = typeof(ColorPickerDialog).Assembly.GetType("QScope.Host.Views.ScreenColorPicker")!;
+        var pickerWin = (System.Windows.Window)Activator.CreateInstance(pickerType0)!;
+        var pickerRoot = ((System.Windows.FrameworkElement)pickerWin.Content) as System.Windows.Controls.Border
+            ?? FindBorders((System.Windows.DependencyObject)pickerWin.Content)
+                .OrderByDescending(b => b.CornerRadius.TopLeft).FirstOrDefault();
+        Ctx.Check("吸管窗：圆角四角裁干净",
+            pickerRoot != null && CornersClipped(pickerRoot), pickerRoot == null ? "no border" : "");
+
         // ---- 吸管抓屏：BitBlt 路径不依赖 System.Drawing，这里单独钉住 ----
         try
         {
@@ -91,6 +107,42 @@ internal static class ScenesColorPicker
         {
             Ctx.Check("吸管：BitBlt 抓取 11×11", false, ex.Message);
         }
+    }
+
+    private static IEnumerable<System.Windows.Controls.Border> FindBorders(System.Windows.DependencyObject root)
+    {
+        int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is System.Windows.Controls.Border b) yield return b;
+            foreach (var k in FindBorders(child)) yield return k;
+        }
+    }
+
+    /// <summary>渲染圆角 Border，四角 alpha=0 且角内 alpha 实心才算裁干净。</summary>
+    private static bool CornersClipped(System.Windows.Controls.Border b)
+    {
+        b.Measure(new System.Windows.Size(b.Width > 0 ? b.Width : 252, double.PositiveInfinity));
+        double h = b.DesiredSize.Height;
+        if (h < 1) h = 100;
+        b.Arrange(new System.Windows.Rect(0, 0, b.Width > 0 ? b.Width : 252, h));
+        b.UpdateLayout();
+        var oldEffect = b.Effect;
+        b.Effect = null;   // 投影会把四角染黑，测圆角本身时先摘掉
+        int w = Math.Max(1, (int)Math.Ceiling(b.ActualWidth));
+        int hh = Math.Max(1, (int)Math.Ceiling(b.ActualHeight));
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, hh, 96, 96,
+            System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(b);
+        byte[] px = new byte[w * hh * 4];
+        rtb.CopyPixels(px, w * 4, 0);
+        b.Effect = oldEffect;
+        int A(int x, int y) => px[(y * w + x) * 4 + 3];
+        bool corners = A(0, 0) == 0 && A(w - 1, 0) == 0 && A(0, hh - 1) == 0 && A(w - 1, hh - 1) == 0;
+        int inset = Math.Min(12, Math.Min(w, hh) / 3);
+        bool inner = A(inset, inset) > 200;
+        return corners && inner;
     }
 
     private static Color ColorFrom(string hex)
