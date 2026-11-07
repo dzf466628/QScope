@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 会话层只做进程/文件/JSON，不碰 WPF 控件 -->
+    <UseWPF>false</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.Wpf</RootNamespace>
+    <AssemblyName>QScope.Arch.Wpf</AssemblyName>
+    <Description>QScope WPF 功能包：启动钩子注入 / 进程内探针会话 / 树与回写（服务层）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 子工程各编各的程序集；根工程不能把它们当源码再编一遍（否则 AssemblyInfo 冲突） -->
+    <Compile Remove="Hook\**;Probe\**" />
+    <EmbeddedResource Remove="Hook\**;Probe\**" />
+    <None Remove="Hook\**;Probe\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 清单嵌进程序集（自报 id/版本）；不复制到输出根，避免多包同名 -->
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.Wpf.arch.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 只保证构建顺序：钩子/探针由下面的 target 拷进 agent/，不参与编译引用 -->
+    <ProjectReference Include="Hook\QScope.Arch.Wpf.Hook.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="Probe\QScope.Arch.Wpf.Probe.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <!--
+    运行时资源不走 Content（会被 ProjectReference 带进宿主输出）：
+    构建后把钩子与探针拷进本包的 agent\ 目录，打包脚本再原样收进 .qs。
+  -->
+  <Target Name="CopyWpfAgent" AfterTargets="Build">
+    <ItemGroup>
+      <HookFiles Include="Hook\bin\$(Configuration)\netstandard2.0\QScope.Arch.Wpf.Hook.dll" />
+      <ProbeFiles Include="Probe\bin\$(Configuration)\net6.0-windows\QScope.Arch.Wpf.Probe.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HookFiles)" DestinationFolder="$(OutDir)agent\hooks" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ProbeFiles)" DestinationFolder="$(OutDir)agent\probe" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

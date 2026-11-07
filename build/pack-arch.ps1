@@ -19,7 +19,7 @@
   powershell -ExecutionPolicy Bypass -File build\pack-arch.ps1 -Arch html
 #>
 param(
-    [ValidateSet("html", "pyqt", "android")]
+    [ValidateSet("html", "pyqt", "android", "wpf")]
     [string]$Arch = "html",
     [string]$Configuration = "Release",
     [string]$OutDir = "dist"
@@ -33,6 +33,7 @@ $map = @{
     html = "plugins\QScope.Arch.Html\QScope.Arch.Html.csproj"
     pyqt = "plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj"
     android = "plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
+    wpf = "plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj"
 }
 $proj = Join-Path $root $map[$Arch]
 if (-not (Test-Path $proj)) { throw "找不到工程：$proj" }
@@ -65,6 +66,21 @@ foreach ($dep in $manifest.dependencies) {
     }
     if (-not $prefix) { continue }
     Get-ChildItem $stage -Filter ("$prefix.*") -File | Remove-Item -Force
+}
+
+# 2.5) WPF 包自带启动钩子与进程内探针（宿主发布目录不带这些）
+if ($manifest.id -eq "qscope.arch.wpf") {
+    $hookDir = Join-Path $stage "agent\hooks"
+    New-Item -ItemType Directory -Path $hookDir -Force | Out-Null
+    $hook = Join-Path $root "plugins\QScope.Arch.Wpf\Hook\bin\$Configuration\netstandard2.0\QScope.Arch.Wpf.Hook.dll"
+    if (-not (Test-Path $hook)) { throw "WPF 钩子未构建：$hook" }
+    Copy-Item $hook (Join-Path $hookDir "QScope.Arch.Wpf.Hook.dll") -Force
+
+    $probeDir = Join-Path $stage "agent\probe"
+    New-Item -ItemType Directory -Path $probeDir -Force | Out-Null
+    $probe = Join-Path $root "plugins\QScope.Arch.Wpf\Probe\bin\$Configuration\net6.0-windows\QScope.Arch.Wpf.Probe.dll"
+    if (-not (Test-Path $probe)) { throw "WPF 探针未构建：$probe" }
+    Copy-Item $probe (Join-Path $probeDir "QScope.Arch.Wpf.Probe.dll") -Force
 }
 
 # 2.5) PyQt 包自带 Python 探针（宿主发布目录不再携带 qscope_probe / sitecustomize）

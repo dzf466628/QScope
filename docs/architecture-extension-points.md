@@ -156,6 +156,9 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 包里多了别家架构的依赖，或宿主多了探针/资源 | 资源别用 `Content` 复制（会随 ProjectReference 流进宿主输出）；按包名在 targets / pack 脚本里拷 |
 | WPF 树里全是 Border/ContentPresenter，选不到真控件 | 视觉树把控件模板展开了：`TemplatedParent != null` 的元素不建节点、只透传子元素；再加 TextBoxView/AdornerLayer 黑名单 |
 | 启动钩子到底加载没有 | 钩子写 `%TEMP%\QSCOPE_hook_<sid>.log`（pid/runtime/base/probe-loaded）；探针写 `QSCOPE_wpf_<sid>.log` |
+| 子工程源码被根工程重复编译（AssemblyInfo 冲突） | 包根 csproj 要 `Compile Remove="Hook\**;Probe\**"`，钩子/探针各自独立工程 |
+| `UiNode.Name` 显示成控件名而不是文本 | `Name` 是显示文本（PyQt 语义）；控件名放 `ObjectName`，WPF 里优先取 `Text` 再退回自动化名 |
+| 包内 agent 资源被打进宿主输出 | 钩子/探针别用 Content；由包自身 Build target 拷进 `agent\`，打包脚本再收进 `.qs` |
 
 ---
 

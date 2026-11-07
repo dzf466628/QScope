@@ -40,6 +40,10 @@
     <ProjectReference Include="..\..\plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
                       ReferenceOutputAssembly="false" />
 
+    <!-- WPF 功能包：只保留构建顺序，不参与编译（探针通过启动钩子注入）。 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+
     <!-- PyQt 功能包：只保留构建顺序，不参与编译。
          主壳只依赖 SDK 的 IProbeSession，运行时从 plugins/qscope.arch.pyqt/ 反射创建。 -->
     <ProjectReference Include="..\..\plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj"

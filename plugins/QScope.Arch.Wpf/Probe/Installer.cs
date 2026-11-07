@@ -41,6 +41,7 @@ public static class Installer
                 timer.Stop();
                 try { DumpTree(); }
                 catch (Exception ex) { Log("dump failed: " + ex); }
+                StartCommandPoller();
             };
             timer.Start();
         }
@@ -57,6 +58,7 @@ public static class Installer
         foreach (Window w in Application.Current.Windows)
         {
             var node = Walk(w, "w" + wi, 0);
+            if (node != null) node.WindowTitle = w.Title ?? "";
             if (node != null) roots.Add(node);
             wi++;
         }
@@ -153,6 +155,31 @@ public static class Installer
         _ => "",
     };
 
+    /// <summary>宿主通过 %TEMP%\QSCOPE_wpf_cmd_&lt;sid&gt;.txt 下发命令（M1 只支持 TREE）。</summary>
+    private static void StartCommandPoller()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_cmd_" + _sid + ".txt");
+        string last = "";
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(200),
+        };
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (!File.Exists(file)) return;
+                string cmd = File.ReadAllText(file).Trim();
+                if (cmd == last) return;
+                last = cmd;
+                if (cmd.Equals("TREE", StringComparison.OrdinalIgnoreCase))
+                    DumpTree();
+            }
+            catch (Exception ex) { Log("cmd failed: " + ex.Message); }
+        };
+        timer.Start();
+    }
+
     private static void Log(string msg)
     {
         try
@@ -176,6 +203,7 @@ public static class Installer
         public int H { get; set; }
         public bool Visible { get; set; }
         public bool Enabled { get; set; }
+        public string WindowTitle { get; set; } = "";
         public int Depth { get; set; }
         public List<Node> Children { get; set; } = new();
     }

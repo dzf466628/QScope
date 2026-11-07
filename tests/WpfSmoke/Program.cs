@@ -1,0 +1,107 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.IO;
+using QScope.Arch.Wpf;
+using QScope.Sdk;
+
+namespace WpfSmoke;
+
+/// <summary>
+/// WPF 包冒烟（M1）：启动 fixture → 收树 → 校验命名/未命名控件与第二条 TREE 命令。
+/// 与 HostSmoke 同级：需要真实桌面，不纳入 run_all.py。
+/// </summary>
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        string fixture = args.Length > 0
+            ? Path.GetFullPath(args[0])
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "tests", "fixtures", "wpf_demo"));
+
+        if (!Directory.Exists(fixture))
+        {
+            Console.WriteLine("找不到 fixture：" + fixture);
+            return 2;
+        }
+
+        Console.WriteLine("---- WPF 包：注入与读树 ----");
+        using var session = new WpfProbeSession();
+        var trees = new List<TreeSnapshot>();
+        var first = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.OnTree += snap =>
+        {
+            lock (trees) trees.Add(snap);
+            first.TrySetResult(snap);
+        };
+        session.OnLog += msg => Console.WriteLine("  [probe] " + msg);
+
+        var ctx = new ProbeLaunchContext
+        {
+            WorkDir = fixture,
+            Entry = "WpfDemo.csproj",
+            DataDir = Path.Combine(Path.GetTempPath(), "qscope-wpfsmoke"),
+        };
+
+        bool started = session.Start(ctx);
+        Check("启动成功", started);
+        if (!started) return Finish();
+
+        var snap = first.Task.Wait(TimeSpan.FromSeconds(15)) ? first.Task.Result : null;
+        Check("收到树快照", snap != null);
+        if (snap == null) return Finish();
+
+        var nodes = new List<UiNode>();
+        void Walk(UiNode n) { nodes.Add(n); foreach (var c in n.Children ?? new()) Walk(c); }
+        foreach (var w in snap.Windows ?? new()) Walk(w);
+
+        Check("只有一个窗口", (snap.Windows?.Count ?? 0) == 1, $"count={snap.Windows?.Count}");
+        Check("窗口标题正确", snap.Windows![0].WindowTitle == "WPF Demo", snap.Windows[0].WindowTitle ?? "");
+        Check("节点数量合理（10~60）", nodes.Count is >= 10 and <= 60, $"count={nodes.Count}");
+        Check("树里没有模板碎片", nodes.All(n => n.Cls is not ("ContentPresenter" or "TextBoxView" or "AdornerLayer")),
+            string.Join(",", nodes.Select(n => n.Cls).Where(c => c is "ContentPresenter" or "TextBoxView" or "AdornerLayer")));
+
+        var named = nodes.FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+        Check("命名按钮存在", named != null);
+        Check("命名按钮文本", named?.Name == "主要按钮", named?.Name ?? "");
+
+        var unnamed = nodes.Where(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName)).ToList();
+        Check("未命名按钮存在", unnamed.Any(n => n.Name == "未命名按钮"),
+            string.Join("|", unnamed.Select(n => n.Name)));
+
+        Check("标题 TextBlock 文本", nodes.Any(n => n.ObjectName == "TxtTitle" && n.Name == "WPF 探针样本"));
+        Check("ListBox 三个条目", nodes.Count(n => n.Cls == "ListBoxItem") == 3,
+            nodes.Count(n => n.Cls == "ListBoxItem").ToString());
+        Check("UserControl 子控件可见", nodes.Any(n => n.Cls == "DemoControl") && nodes.Any(n => n.Name == "子控件按钮"));
+
+        // 第二条 TREE：验证命令通道（宿主刷新树走的就是它）
+        var second = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnSecond(TreeSnapshot s) { second.TrySetResult(s); }
+        session.OnTree += OnSecond;
+        session.SendCommand("TREE");
+        bool refreshed = second.Task.Wait(TimeSpan.FromSeconds(8));
+        session.OnTree -= OnSecond;
+        Check("第二条 TREE 能刷新", refreshed);
+
+        session.Stop();
+        Check("停止后不在运行", !session.IsRunning);
+        return Finish();
+    }
+
+    private static void Check(string name, bool ok, string detail = "")
+    {
+        Console.WriteLine($"  [{(ok ? "+OK" : "FAIL")}] {name}" + (ok || detail.Length == 0 ? "" : "：" + detail));
+        if (ok) _pass++; else _fail++;
+    }
+
+    private static int Finish()
+    {
+        Console.WriteLine(_fail == 0 ? $"WPFSMOKE PASS（{_pass} 项）" : $"WPFSMOKE FAIL（{_fail} 失败）");
+        return _fail == 0 ? 0 : 1;
+    }
+}

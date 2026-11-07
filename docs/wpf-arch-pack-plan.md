@@ -140,6 +140,20 @@ plugins/QScope.Arch.Wpf/
   fixture 树收敛为 20 个节点，正好是用户 XAML 里写的控件。
 - 结论：M1 的「注入 + 读树」链路可行，下一步接协议（TREE/J 文件）与 WpfSmoke。
 
+## 5.6 M1 完成情况（2026-11-07）
+
+| 交付 | 结果 |
+|---|---|
+| `plugins/QScope.Arch.Wpf/` | `arch.json`（kind `wpf` / badge `WPF` / priority 20）+ 描述符 + 分型器 + `WpfProbeSession` |
+| 会话启动 | 解析 csproj → 找 exe（缺失则 `dotnet build`）→ 挂 `DOTNET_STARTUP_HOOKS` 启动 → 读树 JSON → 抛 `OnTree` |
+| 命令通道 | `TREE`：宿主写 `%TEMP%\QSCOPE_wpf_cmd_<sid>.txt`，探针 200ms 轮询后重写快照 |
+| 退场 | `Stop()` 杀进程树、删命令文件；`LaunchedPid` 交给宿主做下次精确清理 |
+| 构建暂存 | `ArchPacks.targets`（Build/Publish 两段）+ 宿主 ProjectReference（Private=false） |
+| 打包 | `pack-arch.ps1 -Arch wpf`：`.qs` 仅 **31KB**（钩子 + 探针 + 包 dll + 清单） |
+| 测试 | `tests/WpfSmoke` 14 项全过；HostSmoke 增加 WPF 注册/分型断言；UiSmoke 120 不受影响 |
+
+M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

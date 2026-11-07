@@ -2390,18 +2390,18 @@ static bool RunArchitecturePortChecks()
     }
 
     var desc = ArchitectureRegistry.Descriptors;
-    Check("注册表：三个功能包都已注册", desc.Count == 3, $"实际 {desc.Count}");
+    Check("注册表：四个功能包都已注册", desc.Count == 4, $"实际 {desc.Count}");
     Check("注册表：id 与清单一致",
         desc.Any(d => d.Manifest.Id == "qscope.arch.pyqt") &&
         desc.Any(d => d.Manifest.Id == "qscope.arch.html") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.wpf") &&
         desc.Any(d => d.Manifest.Id == "qscope.arch.android"));
     Check("注册表：清单接口版本 = 契约版本",
         desc.All(d => d.Manifest.ApiVersion == ArchitectureApi.Version),
         string.Join(",", desc.Select(d => d.Manifest.ApiVersion)));
 
     Check("能力：PyQt 包提供探针引擎",
-        desc.Any(d => d is IProbeEngineProvider));
-    Check("能力：HTML 包提供网页引擎",
+        desc.Any(d => d is IProbeEngineProvider));    Check("能力：HTML 包提供网页引擎",
         desc.Any(d => d is IWebEngineProvider));
 
     Check("MCP：安卓包声明 android_tap 可处理",
@@ -2409,6 +2409,16 @@ static bool RunArchitecturePortChecks()
     var tapReply = ArchitectureRegistry.HandleMcpTool("android_tap", "{}");
     Check("MCP：无工作区时返回可读提示而非 null",
         tapReply != null && tapReply.Contains("安卓"), tapReply ?? "null");
+
+    var wpf = desc.FirstOrDefault(d => d.Manifest.Kind == "wpf");
+    Check("WPF 包：kind / badge 正确",
+        wpf != null && wpf.Manifest.Badge == "WPF", wpf?.Manifest.Badge ?? "null");
+    string wpfFixture = Path.GetFullPath(Path.Combine(
+        AppContext.BaseDirectory, "..", "..", "..", "..", "..", "tests", "fixtures", "wpf_demo"));
+    if (Directory.Exists(wpfFixture))
+        Check("WPF 分型器认领 fixture", wpf?.Prober.Detect(wpfFixture)?.Kind == "wpf");
+    else
+        Check("WPF 分型器认领 fixture（fixture 缺失，跳过）", true);
     Check("MCP：未知工具返回 null",
         ArchitectureRegistry.HandleMcpTool("no_such_tool", "{}") == null);
 
