@@ -43,6 +43,9 @@ public static class Installer
     private static readonly Dictionary<FrameworkElement, (bool U, bool S)> _deco = new();
     /// TextBlock 没有 Background：运行时用一层 Border 包住它（不改 Name/x:Name，树 id 也不变）
     private static readonly Dictionary<FrameworkElement, Border> _bgWraps = new();
+    /// Button 圆角：受控小模板（保留背景/边框/内边距，加圆角与状态透明度）
+    private static readonly Dictionary<FrameworkElement, double> _btnRadius = new();
+    private static readonly Dictionary<FrameworkElement, ControlTemplate?> _btnOrigTemplate = new();
     private const string BgWrapTag = "qscope-bg-wrap";
     /// 悬浮态：进入时记下原色，离开恢复（WPF 没有 QSS :hover，改不了 Style 就用事件模拟）
     private static readonly Dictionary<FrameworkElement, HoverState> _hover = new();
@@ -137,7 +140,8 @@ public static class Installer
             BgEditable = fe is TextBlock || BackgroundOf(fe) != null,
             Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
             Value = fe is RangeBase rb ? rb.Value : null,
-            Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###") : "",
+            Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###")
+                : fe is Button btnR && _btnRadius.TryGetValue(btnR, out var rv) ? rv.ToString("0.###") : "",
             StyleEditable = fe is Control or Border,
             Padding = fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null,
             BorderBrush = BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null),
@@ -404,6 +408,50 @@ public static class Installer
         catch { }
     }
 
+    private const string ButtonTemplateBody = @"<ControlTemplate TargetType=""Button""
+        xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
+        xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
+  <Border x:Name=""bd""
+          Background=""{TemplateBinding Background}""
+          BorderBrush=""{TemplateBinding BorderBrush}""
+          BorderThickness=""{TemplateBinding BorderThickness}""
+          Padding=""{TemplateBinding Padding}""
+          CornerRadius=""__R__""
+          SnapsToDevicePixels=""True"">
+    <ContentPresenter HorizontalAlignment=""{TemplateBinding HorizontalContentAlignment}""
+                      VerticalAlignment=""{TemplateBinding VerticalContentAlignment}""
+                      RecognizesAccessKey=""True""/>
+  </Border>
+  <ControlTemplate.Triggers>
+    <Trigger Property=""IsMouseOver"" Value=""True"">
+      <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.92""/>
+    </Trigger>
+    <Trigger Property=""IsPressed"" Value=""True"">
+      <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.82""/>
+    </Trigger>
+    <Trigger Property=""IsEnabled"" Value=""False"">
+      <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.5""/>
+    </Trigger>
+  </ControlTemplate.Triggers>
+</ControlTemplate>";
+
+    private static void ApplyButtonRadius(Button btn, double radius)
+    {
+        if (!_btnOrigTemplate.ContainsKey(btn)) _btnOrigTemplate[btn] = btn.Template;
+        string xaml = ButtonTemplateBody.Replace("__R__", radius.ToString("0.###"));
+        btn.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+    }
+
+    private static void RestoreButtonTemplate(Button btn)
+    {
+        if (_btnOrigTemplate.TryGetValue(btn, out var original))
+        {
+            btn.Template = original;
+            _btnOrigTemplate.Remove(btn);
+        }
+        _btnRadius.Remove(btn);
+    }
+
     private static Border? BackgroundHost(TextBlock tb)
     {
         if (_bgWraps.TryGetValue(tb, out var wrap) && wrap.Child == tb) return wrap;
@@ -658,8 +706,15 @@ public static class Installer
                     else return "该控件没有勾选状态";
                     break;
                 case "radius":
-                    if (fe is Border bd && double.TryParse(value, out var rv)) bd.CornerRadius = new CornerRadius(rv);
-                    else return "圆角只支持 Border";
+                    if (fe is Border bd && double.TryParse(value, out var rv))
+                        bd.CornerRadius = new CornerRadius(rv);
+                    else if (fe is Button btn && double.TryParse(value, out var br))
+                    {
+                        if (br <= 0) RestoreButtonTemplate(btn);
+                        else ApplyButtonRadius(btn, br);
+                        _btnRadius[btn] = br;
+                    }
+                    else return "圆角支持 Border / Button";
                     break;
                 case "padding":
                     if (TryThickness(value, out var pad))
@@ -797,7 +852,10 @@ public static class Installer
                 case "windowOpacity": return (fe as Window)?.Opacity.ToString("0.###");
                 case "checked": return fe is System.Windows.Controls.Primitives.ToggleButton tc
                     ? (tc.IsChecked == true ? "1" : "0") : null;
-                case "radius": return fe is Border br ? br.CornerRadius.TopLeft.ToString("0.###") : null;
+                case "radius":
+                    if (fe is Border br) return br.CornerRadius.TopLeft.ToString("0.###");
+                    if (fe is Button btn) return _btnRadius.TryGetValue(btn, out var r) ? r.ToString("0.###") : "0";
+                    return null;
                 case "padding": return fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null;
                 case "borderBrush": return BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null);
                 case "borderThickness": return fe is Control ct ? ThicknessText(ct.BorderThickness) : fe is Border bt ? ThicknessText(bt.BorderThickness) : null;

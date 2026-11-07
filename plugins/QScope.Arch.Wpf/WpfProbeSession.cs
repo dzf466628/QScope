@@ -767,7 +767,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             Role = Str(e, "Role"),
             Fg = Str(e, "Fg"),
             HoverEditable = true,                        // 探针用 MouseEnter/Leave 模拟悬浮态
-            RadiusEditable = Str(e, "Cls") == "Border",  // 只有 Border 有 CornerRadius
+            RadiusEditable = Str(e, "Cls") is "Border" or "Button",  // Border 原生；Button 走受控模板
             Bg = Str(e, "Bg"),
             BgEditable = !e.TryGetProperty("BgEditable", out var bge) || bge.ValueKind != JsonValueKind.False,
             Checked = e.TryGetProperty("Checked", out var ck) && ck.ValueKind is JsonValueKind.True or JsonValueKind.False

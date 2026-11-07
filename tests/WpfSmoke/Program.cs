@@ -127,6 +127,17 @@ internal static class Program
             borderNode?.BorderThickness == "2,2,2,2" && borderNode?.BorderBrush == "#FF0000",
             $"{borderNode?.BorderThickness} / {borderNode?.BorderBrush}");
 
+        // ---- Button 圆角：运行时用受控模板，不换名字、不丢内容 ----
+        var namedBtn = nodes.First(n => n.ObjectName == "BtnPrimary");
+        SendAndWait(session, $"SET:{namedBtn.Id[1..]}:radius:8");
+        bool roundOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "BtnPrimary"
+                && n.Radius == "8" && n.Name == "主要按钮");
+        }, 8_000);
+        Check("Button 圆角生效且内容/名字不变", roundOk);
+
         // ---- 下划线 / 删除线（Button 的字符串 Content 会被包成 TextBlock） ----
         var underTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:underline:1");
         var underNode = underTree == null ? null : Flatten(underTree)
@@ -320,6 +331,8 @@ internal static class Program
 
                 SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:text:回写测试");
                 SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:bg:#445566");
+                var wbBtn = wbNodes.First(n => n.ObjectName == "BtnPrimary");
+                SendAndWait(wb, $"SET:{wbBtn.Id[1..]}:radius:8");
                 SendAndWait(wb, $"SET:{wbUnnamed.Id[1..]}:text:未命名不该回写");
 
                 var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -351,6 +364,13 @@ internal static class Program
                 Check("写回：XAML 文件已更新", wbXaml.Contains("Text=\"回写测试\""));
                 Check("写回：XAML 出现 Border 包裹且 x:Name 保留",
                     wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("x:Name=\"TxtTitle\""));
+                Check("写回：Button 圆角模板写入且 x:Name 保留",
+                    wbXaml.Contains("CornerRadius=\"8\"") && wbXaml.Contains("<ControlTemplate TargetType=\"Button\">")
+                    && wbXaml.Contains("x:Name=\"BtnPrimary\""));
+                string wbXmlError = "";
+                try { System.Xml.Linq.XDocument.Parse(wbXaml); }
+                catch (Exception ex) { wbXmlError = ex.Message; }
+                Check("写回：XAML 结构合法", wbXmlError.Length == 0, wbXmlError);
                 Check("写回：备份已生成",
                     Directory.Exists(Path.Combine(tempData, "backups", "xaml")) &&
                     Directory.GetFiles(Path.Combine(tempData, "backups", "xaml")).Length > 0);

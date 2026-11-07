@@ -364,6 +364,23 @@ WpfHostSmoke **24 项**（面板改 TextBlock 背景、写回 XAML 结构合法�
 
 仍不支持：Button 圆角（需换 ControlTemplate）、阴影（需 Effect 属性元素，尚无编辑器）。
 
+## 5.21 Button 圆角：受控模板（2026-11-07）
+
+不走“整主题替换”，用一份**受控小模板**实现圆角，运行时与源码一致：
+
+- 模板只包含 `Border + ContentPresenter`：`Background/BorderBrush/BorderThickness/Padding` 全部
+  `TemplateBinding` 回原属性，圆角只加在 Border 上；
+- 状态视觉用透明度：悬停 0.92、按下 0.82、禁用 0.5（不猜主题色，避免换主题后颜色错）；
+- 运行时 `XamlReader.Parse` 生成模板；`radius<=0` 恢复原模板；
+- 面板：`RadiusEditable` 对 Button 打开，复用“圆角”编辑器；
+- XAML 回写：对自闭合 `<Button .../>` 生成成对标签 + `<Button.Template>`；**其他属性合并在同一个
+  起始标签里**，`x:Name` 不变。非自闭合 Button 明确跳过（需要手工加 Template）。
+
+测试：WpfSmoke **62 项**（圆角生效、内容/名字不变、写回模板 + `XDocument` 结构合法），
+WpfHostSmoke **27 项**（面板改圆角 → 树保持 → 写回含 `CornerRadius`）。全量回归全绿。
+
+限制：模板是静态的，不继承主题的按下边框色（用透明度代替）；带子元素的自闭合以外 Button 不支持回写。
+
 ## 六、测试计划
 
 | 层 | 内容 |

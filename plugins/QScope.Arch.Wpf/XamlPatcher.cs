@@ -70,7 +70,7 @@ public static class XamlPatcher
         "y" => "Top",
         "w" => "Width",
         "h" => "Height",
-        "radius" => "CornerRadius",
+        "radius" => cls == "Border" ? "CornerRadius" : null,   // Button 圆角走 Template，不是属性
         "padding" => "Padding",
         "borderBrush" => "BorderBrush",
         "borderThickness" => "BorderThickness",
@@ -111,8 +111,10 @@ public static class XamlPatcher
 
         string original = text[tagStart..(tagEnd + 1)];
         string tag = original;
+        bool roundButton = cls == "Button" && changes.ContainsKey("radius");
         foreach (var kv in changes)
         {
+            if (roundButton && kv.Key == "radius") continue;   // 下面整段生成 Template
             string? attr = AttributeFor(cls, kv.Key);
             if (attr == null) { ignored.Add($"{elementName}.{kv.Key}：XAML 不支持的属性"); continue; }
             string v = XmlEscape(FormatValue(kv.Key, kv.Value));
@@ -127,6 +129,53 @@ public static class XamlPatcher
         }
 
         int line = 1 + text.AsSpan(0, tagStart).Count('\n');
+
+        if (roundButton)
+        {
+            if (!original.TrimEnd().EndsWith("/>", StringComparison.Ordinal))
+            {
+                skip = $"{elementName}：Button 圆角只支持自闭合标签（有子元素的需要手工加 Template）";
+                return null;
+            }
+            int lineStart0 = text.LastIndexOf('\n', Math.Max(0, tagStart - 1)) + 1;
+            string ind = text[lineStart0..tagStart];
+            string r = XmlEscape(FormatValue("radius", changes["radius"]));
+            string i1 = ind + "    ", i2 = ind + "        ", i3 = ind + "            ", i4 = ind + "                ";
+            // 原标签是自闭合，改成成对标签才能放 Button.Template
+            string openTag = tag.TrimEnd();
+            if (openTag.EndsWith("/>", StringComparison.Ordinal))
+                openTag = openTag[..^2].TrimEnd() + ">";
+            string body =
+                $"{ind}{openTag}\n" +
+                $"{i1}<Button.Template>\n" +
+                $"{i2}<ControlTemplate TargetType=\"Button\">\n" +
+                $"{i3}<Border x:Name=\"bd\" Background=\"{{TemplateBinding Background}}\" BorderBrush=\"{{TemplateBinding BorderBrush}}\" BorderThickness=\"{{TemplateBinding BorderThickness}}\" Padding=\"{{TemplateBinding Padding}}\" CornerRadius=\"{r}\" SnapsToDevicePixels=\"True\">\n" +
+                $"{i4}<ContentPresenter HorizontalAlignment=\"{{TemplateBinding HorizontalContentAlignment}}\" VerticalAlignment=\"{{TemplateBinding VerticalContentAlignment}}\" RecognizesAccessKey=\"True\"/>\n" +
+                $"{i3}</Border>\n" +
+                $"{i3}<ControlTemplate.Triggers>\n" +
+                $"{i4}<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.92\"/></Trigger>\n" +
+                $"{i4}<Trigger Property=\"IsPressed\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.82\"/></Trigger>\n" +
+                $"{i4}<Trigger Property=\"IsEnabled\" Value=\"False\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.5\"/></Trigger>\n" +
+                $"{i3}</ControlTemplate.Triggers>\n" +
+                $"{i2}</ControlTemplate>\n" +
+                $"{i1}</Button.Template>\n" +
+                $"{ind}</Button>";
+            return new Op
+            {
+                File = file,
+                Element = elementName,
+                Attribute = "Template",
+                OldValue = "",
+                NewValue = r,
+                Offset = tagStart,
+                Length = original.Length,
+                OldSnippet = original,
+                NewSnippet = $"<Button.Template> 圆角={r}（{elementName}）",
+                Replacement = body,
+                Line = line,
+            };
+        }
+
         bool wrap = changes.ContainsKey("bg") && cls == "TextBlock";
         if (wrap)
         {

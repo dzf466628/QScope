@@ -139,6 +139,15 @@ internal static class Program
                 ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text.Contains("未保存"),
                 ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text);
 
+            // Button 圆角（受控模板）
+            var radiusBox = EditorFor(btnProps, "圆角");
+            Check("面板：Button 圆角可编辑", radiusBox != null);
+            if (radiusBox != null) radiusBox.Text = "6";
+            bool radiusOk = PumpUntil(() => Flatten(roots)
+                .Any(n => n.ObjectName == "BtnPrimary" && n.Radius == "6"), 8_000);
+            Check("面板：Button 圆角生效", radiusOk,
+                Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary")?.Radius ?? "null");
+
             // TextBlock 背景（运行时包 Border）：重新渲染标题面板，别拿按钮的编辑器
             Call(win, "RenderPropsCore", title);
             var titlePanel = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
@@ -190,6 +199,8 @@ internal static class Program
             Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
             Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
             Check("宿主：写回包含内边距", xaml.Contains("Padding=\"20,6\""), "");
+            Check("宿主：写回 Button 圆角模板",
+                xaml.Contains("CornerRadius=\"6\"") && xaml.Contains("<ControlTemplate TargetType=\"Button\">"), "");
             Check("宿主：写回 TextBlock 背景包 Border",
                 xaml.Contains("<Border Background=\"#334455\">") && xaml.Contains("x:Name=\"TxtTitle\""), "");
             string xmlError = "";
@@ -346,12 +357,19 @@ internal static class Program
     {
         foreach (var box in All<System.Windows.Controls.TextBox>(panel))
         {
-            var row = AncestorGrid(box);
-            if (row == null) continue;
-            if (All<System.Windows.Controls.TextBox>(row).Distinct().Count() != 1) continue;
-            bool hasLabel = All<System.Windows.Controls.TextBlock>(row)
-                .Any(t => (t.Text ?? "").Contains(label, StringComparison.Ordinal));
-            if (hasLabel) return box;
+            // 数值编辑器内部还有一层 Grid（输入框 + 上下按钮），要一路向上找到“标签所在的行”
+            DependencyObject? cur = box;
+            while (cur != null)
+            {
+                if (cur is System.Windows.Controls.Grid g
+                    && All<System.Windows.Controls.TextBox>(g).Distinct().Count() == 1
+                    && All<System.Windows.Controls.TextBlock>(g)
+                        .Any(t => (t.Text ?? "").Contains(label, StringComparison.Ordinal)))
+                    return box;
+                cur = System.Windows.LogicalTreeHelper.GetParent(cur)
+                    ?? (cur is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                        ? System.Windows.Media.VisualTreeHelper.GetParent(cur) : null);
+            }
         }
         return null;
     }
