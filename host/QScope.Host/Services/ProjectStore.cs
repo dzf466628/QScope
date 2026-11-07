@@ -7,163 +7,12 @@ using System.Text.Json;
 
 namespace QScope.Host.Services;
 
-/// <summary>每个工程自己的界面状态（跟着工程走，不再是全局一套）。</summary>
-public sealed class ProjectUiState
-{
-    public double? WindowLeft { get; set; }
-    public double? WindowTop { get; set; }
-    public double? WindowWidth { get; set; }
-    public double? WindowHeight { get; set; }
-    public bool ShowInternal { get; set; }
-    /// <summary>「显示隐藏元素」开关。与 ShowInternal 对称：网页模式有大量
-    /// display:none / 0×0 的 Modal/Overlay，默认收起；这个偏好同样按工程记忆，
-    /// 否则切工程会互相干扰（以前只有 ShowInternal 记忆，隐藏开关是全局串味的）。</summary>
-    public bool ShowHidden { get; set; }
-    public string? FilterKeyword { get; set; }
-    /// <summary>展开的树节点 id（切换工程后恢复现场用）。</summary>
-    public List<string>? TreeExpanded { get; set; }
-    /// <summary>
-    /// 展开节点的**稳定身份**（objectName + 类名 + 父链）。
-    /// 控件重建后 id 会变，只靠 TreeExpanded 里的 id 恢复不了现场 ——
-    /// 这也是"展开一下子又关上"的另一半原因。
-    /// </summary>
-    public List<string>? TreeExpandedKeys { get; set; }
-}
+// 工程记录与它自己的界面状态（ProjectRecord / ProjectUiState / ProjectStats）
+// 已随 OPT-060 P2 迁到 QScope.Sdk：功能包打开工程时要读同一份数据，
+// 但落盘仍由宿主负责（ProjectStore）。这里保留数据层，不再重复定义模型。
 
-/// <summary>上次收树的规模，首页卡片上显示，用户一眼看出这工程多大。</summary>
-public sealed class ProjectStats
-{
-    public int Windows { get; set; }
-    public int Widgets { get; set; }
-    /// <summary>网页工程用：DOM 节点数。</summary>
-    public int Nodes { get; set; }
-}
-
-/// <summary>
-/// 一条工程记录。工程 = 一个已存在的文件夹，QScope 只记住它，不创建也不改动它。
-/// 全部字段都写在 %APPDATA%\QScope\projects\&lt;路径哈希&gt;.json，不写进用户工程。
-/// </summary>
-public sealed class ProjectRecord
-{
-    public string Path { get; set; } = "";
-    public string Name { get; set; } = "";
-    /// <summary>pyqt | web | android（android 没有入口文件，Entry 为空）</summary>
-    public string Kind { get; set; } = "pyqt";
-    public string? Entry { get; set; }
-    /// <summary>本工程自己的解释器（手动指定过也记在这里，换回来不会丢）。</summary>
-    public string? PythonExe { get; set; }
-    public DateTime LastOpened { get; set; }
-    public int OpenCount { get; set; }
-    public bool Pinned { get; set; }
-    public ProjectUiState Ui { get; set; } = new();
-    public ProjectStats Stats { get; set; } = new();
-    /// <summary>
-    /// 上次启动的探针进程 PID 与启动时刻：下次启动时用它精确清理"没退干净的残留"
-    /// （按命令行匹配会在路径大小写不一致、或目标进程权限更高读不到命令行时漏掉）。
-    /// 正常退出/离开工程时会清空，避免长期留着一个可能被系统复用的 PID。
-    /// </summary>
-    public int? LastProbePid { get; set; }
-    public DateTime? LastProbeStart { get; set; }
-
-    /// <summary>首页卡片与标题栏显示的名字；没设过就用文件夹名。派生字段，不落盘。</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string DisplayName =>
-        !string.IsNullOrWhiteSpace(Name) ? Name : System.IO.Path.GetFileName(Path.TrimEnd('\\', '/'));
-
-    public bool SameAs(string other)
-        => ProjectStore.Normalize(Path) == ProjectStore.Normalize(other);
-}
-
-/// <summary>历史里的一条行级改动（探针落盘时写入）。</summary>
-public sealed class ChangeEdit
-{
-    public int Line { get; set; }
-    public int EndLine { get; set; }
-    public string Note { get; set; } = "";
-    public string Old { get; set; } = "";
-    public string New { get; set; } = "";
-    public bool InsertBefore { get; set; }
-    public bool InsertAfter { get; set; }
-
-    /// <summary>「第 12 行 · 文本」这种定位描述。</summary>
-    public string WhereText
-    {
-        get
-        {
-            var kind = InsertAfter ? "新增" : InsertBefore ? "新增" : "改动";
-            return EndLine > Line ? $"第 {Line}-{EndLine} 行 · {kind}" : $"第 {Line} 行 · {kind}";
-        }
-    }
-
-    public string NoteText => string.IsNullOrEmpty(Note) ? "未标注" : Note;
-}
-
-/// <summary>历史里被改动的单个文件。</summary>
-public sealed class ChangeFile
-{
-    public string Path { get; set; } = "";
-    public List<ChangeEdit> Edits { get; set; } = new();
-    /// <summary>这次改动之前的原件备份目录名（相对该工程的 backup 目录）。</summary>
-    public string? BackupDir { get; set; }
-
-    public string FileName => System.IO.Path.GetFileName(Path);
-}
-
-/// <summary>
-/// 一条改动历史 —— 对应「点了一次保存修改到源码」。像 git 的 commit：
-/// 有时间、改了哪些文件的哪些行、以及这次改动前的备份在哪（用于回退）。
-/// </summary>
-public sealed class ChangeEntry
-{
-    public DateTime Time { get; set; }
-    public string Source { get; set; } = "";
-    public List<ChangeFile> Files { get; set; } = new();
-    public int TotalEdits { get; set; }
-    public List<string> Skipped { get; set; } = new();
-
-    // ---- 下面几项是读取时补上的展示信息，不落盘 ----
-    [System.Text.Json.Serialization.JsonIgnore] public string ProjectPath { get; set; } = "";
-    [System.Text.Json.Serialization.JsonIgnore] public string ProjectName { get; set; } = "";
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string TimeText => Time.ToString("MM-dd HH:mm");
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string SummaryText => $"{Files.Count} 个文件 · {TotalEdits} 处改动";
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string FileText
-    {
-        get
-        {
-            var names = Files.Select(f => f.FileName).ToList();
-            return names.Count <= 4 ? string.Join("  ", names)
-                                    : string.Join("  ", names.Take(4)) + $" 等 {names.Count} 个";
-        }
-    }
-
-    /// <summary>改动类型汇总（"文本 / 颜色字号"），让用户一眼看出这次动了什么。</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string NoteText
-    {
-        get
-        {
-            var notes = Files.SelectMany(f => f.Edits)
-                             .Select(e => e.Note)
-                             .Where(n => !string.IsNullOrEmpty(n))
-                             .Select(n => n.Split('（')[0])
-                             .Distinct()
-                             .ToList();
-            return notes.Count == 0 ? "改动" : string.Join(" / ", notes);
-        }
-    }
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanRevert => Files.Any(f => !string.IsNullOrEmpty(f.BackupDir));
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string RevertHint => CanRevert ? "回退到这次之前" : "这次改动没有备份，无法回退";
-}
+// 历史记录的数据模型（ChangeEdit / ChangeFile / ChangeEntry）已迁到 QScope.Sdk：
+// 网页功能包写回时也要用同一套结构，落盘仍由宿主负责。
 
 /// <summary>一次历史回退的结果，包含可向用户展示的备份与历史记录状态。</summary>
 public sealed class RevertResult
@@ -191,10 +40,10 @@ public static class ProjectStore
 {
     /// <summary>
     /// 改动历史保留条数（同时决定备份最多留多少份）。
-    /// 单一来源：宿主这边的 ChangeHistory 与探针那边的 runtime 都按它来，
+    /// 单一来源：宿主 ChangeHistory、网页写回与探针 runtime 都按它来，
     /// 两边保留策略不一致会导致「历史里有条目、备份已被清」。
     /// </summary>
-    public const int HistoryKeep = 50;
+    public const int HistoryKeep = HistoryPolicy.Keep;
 
     public static string RootDir
     {
@@ -220,18 +69,8 @@ public static class ProjectStore
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     /// <summary>规范化路径：全路径 + 去掉尾部分隔符 + 大小写归一，作为工程身份。</summary>
-    public static string Normalize(string path)
-    {
-        try
-        {
-            var full = System.IO.Path.GetFullPath(path);
-            return full.TrimEnd('\\', '/').ToLowerInvariant();
-        }
-        catch
-        {
-            return (path ?? "").TrimEnd('\\', '/').ToLowerInvariant();
-        }
-    }
+    /// <summary>保留旧签名；实现统一在 SDK 的 <see cref="ProjectPath.Normalize"/>。</summary>
+    public static string Normalize(string path) => ProjectPath.Normalize(path);
 
     public static string HashOf(string path)
     {
@@ -258,26 +97,56 @@ public static class ProjectStore
 
     /// <summary>列出全部工程记录：置顶的在前，其余按最后打开时间倒序。</summary>
     public static List<ProjectRecord> LoadAll()
+        => LoadAllFrom(ProjectsDir);
+
+    /// <summary>
+    /// 从目录加载并列出全部工程记录。
+    ///
+    /// 同一路径可能存在多份记录（旧版哈希算法没做大小写归一，同一个工程留下了两个
+    /// 不同文件名的 json——用户看到的就是"两张一样的卡、删了一张还有一张"）。
+    /// 加载时按 <see cref="Normalize"/> 去重：只保留 LastOpened 最新的一份，
+    /// 其余重复的 json/缩略图直接删掉，列表从此只有一张卡。
+    /// </summary>
+    internal static List<ProjectRecord> LoadAllFrom(string dir)
     {
-        var list = new List<ProjectRecord>();
+        var records = new List<(string File, ProjectRecord R)>();
         try
         {
-            foreach (var f in Directory.GetFiles(ProjectsDir, "*.json"))
+            foreach (var f in Directory.GetFiles(dir, "*.json"))
             {
                 try
                 {
                     var r = JsonSerializer.Deserialize<ProjectRecord>(File.ReadAllText(f));
-                    if (r != null && !string.IsNullOrWhiteSpace(r.Path)) list.Add(r);
+                    if (r != null && !string.IsNullOrWhiteSpace(r.Path)) records.Add((f, r));
                 }
                 catch { /* 单条损坏不影响其它工程 */ }
             }
         }
         catch { /* 目录不可读：当作空库 */ }
 
-        return list
+        var keep = new Dictionary<string, ProjectRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, r) in records.OrderByDescending(x => x.R.LastOpened))
+        {
+            var key = Normalize(r.Path);
+            if (keep.ContainsKey(key))
+            {
+                // 重复记录：删掉旧 json 和同名的旧缩略图
+                TryDelete(file);
+                TryDelete(System.IO.Path.ChangeExtension(file, ".png"));
+                continue;
+            }
+            keep[key] = r;
+        }
+
+        return keep.Values
             .OrderByDescending(r => r.Pinned)
             .ThenByDescending(r => r.LastOpened)
             .ToList();
+    }
+
+    private static void TryDelete(string file)
+    {
+        try { if (File.Exists(file)) File.Delete(file); } catch { }
     }
 
     /// <summary>写入记录（原子替换：先写临时文件再 Move，避免半截 JSON）。</summary>
@@ -299,11 +168,27 @@ public static class ProjectStore
     }
 
     public static void Delete(string projectPath)
+        => DeleteFrom(ProjectsDir, projectPath);
+
+    /// <summary>删除某个工程的记录（同一路径因旧版哈希残留的多份 json 一并删）；目录可注入，测试用。</summary>
+    internal static void DeleteFrom(string dir, string projectPath)
     {
+        // 同一路径可能因旧版哈希算法残留多份 json（重复卡片），按规范化路径全删
+        var key = Normalize(projectPath);
         try
         {
-            var p = RecordPath(projectPath);
-            if (File.Exists(p)) File.Delete(p);
+            foreach (var f in Directory.GetFiles(dir, "*.json"))
+            {
+                try
+                {
+                    var r = JsonSerializer.Deserialize<ProjectRecord>(File.ReadAllText(f));
+                    if (r == null || Normalize(r.Path) != key) continue;
+                    File.Delete(f);
+                    var png = System.IO.Path.ChangeExtension(f, ".png");
+                    if (File.Exists(png)) File.Delete(png);
+                }
+                catch { /* 单条失败不影响其它 */ }
+            }
             var t = ThumbnailPath(projectPath);
             if (File.Exists(t)) File.Delete(t);
         }
@@ -531,14 +416,14 @@ public static class ProjectStore
             void Seed(string? dir, string kind)
             {
                 if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
-                // 用不依赖 WebView2 的 EntryProbe：迁数据不该被迫拖上内嵌浏览器
-                var det = EntryProbe.Detect(dir!, out var detected);
+                // 走功能包注册表分型：新增架构包时这里自动认识，不需要改迁移逻辑
+                var det = ArchitectureRegistry.Detect(dir!);
                 Save(new ProjectRecord
                 {
                     Path = dir!,
                     Name = System.IO.Path.GetFileName(dir!.TrimEnd('\\', '/')),
-                    Kind = det ?? kind,
-                    Entry = detected ?? (kind == "pyqt" ? EntryProbe.PyQtEntry : null),
+                    Kind = det?.Kind ?? kind,
+                    Entry = det?.Entry ?? (kind == "pyqt" ? EntryProbe.PyQtEntry : null),
                     PythonExe = kind == "pyqt" ? settings.PythonExe : null,
                     LastOpened = DateTime.Now,
                     OpenCount = 1,

@@ -180,12 +180,12 @@ public partial class MainWindow : Window
 
         // ---- 源码定位：有 resource-id 且建过索引，才能给出文件:行号 ----
         var loc = NewCollapsibleGroup("源码定位", expanded: true);
-        var matches = string.IsNullOrEmpty(n.ObjectName) || _android.LayoutIndex == null
-            ? new List<LayoutMatch>()
-            : _android.LayoutIndex.Find(n.ObjectName).ToList();
+        var matches = string.IsNullOrEmpty(n.ObjectName) || !_android.HasLayoutIndex
+            ? new List<AndroidLayoutMatch>()
+            : _android.FindLayout(n.ObjectName).ToList();
         if (string.IsNullOrEmpty(n.ObjectName))
             AddRow(loc, "布局", "这个节点没有 resource-id，映射不到布局里的元素，改不了源码。");
-        else if (_android.LayoutIndex == null)
+        else if (!_android.HasLayoutIndex)
             AddRow(loc, "布局", "还没建索引。工具 → 连接 Android 设备 → 工程目录 → 建索引。");
         else if (matches.Count == 0)
             AddRow(loc, "布局", $"索引里没有 {n.ObjectName}（可能是代码里 new 出来的控件）。");
@@ -207,7 +207,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                Clipboard.SetText(AndroidUiTree.Describe(src));
+                Clipboard.SetText(_android.Describe(src));
                 AppendLog("属性已复制到剪贴板。");
             }
             catch (Exception ex) { AppendLog("复制失败：" + ex.Message); }
@@ -224,10 +224,24 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 4, 0, 2),
         };
-        btnProps.IsEnabled = !string.IsNullOrEmpty(n.ObjectName) && _android.LayoutIndex != null;
+        btnProps.IsEnabled = !string.IsNullOrEmpty(n.ObjectName) && _android.HasLayoutIndex;
         btnProps.Click += (_, _) =>
-            Views.AndroidPropsDialog.Show(Window.GetWindow(this) ?? this, n.ObjectName,
-                _android.LayoutIndex, _android.Adb, _android.Serial);
+        {
+            _android.ShowPropsDialog(Window.GetWindow(this) ?? this, n.ObjectName);
+
+            // 回写会改变 XML 内容，行号可能整体位移。重建一次索引（未改动文件走缓存，
+            // 只重解析刚改的那一个），否则下一次「改属性」会按旧行号写错位置。
+            if (_android.BuildIndex(out string indexAfterEdit)) AppendLog(indexAfterEdit);
+            else AppendLog("布局索引重建失败：" + indexAfterEdit);
+
+            // 改属性可能触发"重新构建 + 安装"，设备上的界面已经变了：
+            // 自动重抓一次（带上当前节点 id 以保留选中），截图与标注一起跟上。
+            if (_android.IsConnected)
+            {
+                AppendLog("属性窗口已关闭，自动重抓界面…");
+                ReloadAndroidTree(n.Id);
+            }
+        };
         AddRow(act, "", btnProps);
         if (!btnProps.IsEnabled)
             AddRow(act, "说明", string.IsNullOrEmpty(n.ObjectName)
@@ -729,7 +743,7 @@ public partial class MainWindow : Window
                     _qssOrig = box.Text;
                 }
             });
-            _editorKeys[box] = QScope.Host.Web.EditorKeys.Of("styleSheet");   // 面板重建后恢复焦点/光标
+            _editorKeys[box] = EditorKeys.Of("styleSheet");   // 面板重建后恢复焦点/光标
             AddRow(qss, "", box);
         }
 
@@ -875,7 +889,7 @@ public partial class MainWindow : Window
         // 停顿 300ms 自动提交（+ 回车立即 + 失焦兜底），见 DebouncedCommit
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
-        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop);
+        _editorKeys[tb] = EditorKeys.Of(prop);
         return tb;
     }
 
@@ -904,7 +918,7 @@ public partial class MainWindow : Window
         _propertyCommitters.Add(DebouncedCommit.Bind(tb, () => !_rendering, Commit));
         tb.Tag = _propertyCommitters[^1];
         // 富文本多个片段共用同一批属性名：键必须带片段索引，否则重建后焦点会跳到第一个片段
-        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop, segmentIndex);
+        _editorKeys[tb] = EditorKeys.Of(prop, segmentIndex);
         return tb;
     }
 
@@ -1074,7 +1088,7 @@ public partial class MainWindow : Window
             initialHtml = tb.Text ?? "";
         }
         _propertyCommitters.Add(CommitRichText);
-        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of("richText");   // 面板重建后恢复焦点/光标（内容由失焦时落地）
+        _editorKeys[tb] = EditorKeys.Of("richText");   // 面板重建后恢复焦点/光标（内容由失焦时落地）
         // 失焦自动应用
         tb.LostFocus += (_, _) => CommitRichText();
 
@@ -1238,13 +1252,13 @@ public partial class MainWindow : Window
         };
         tb.LostFocus += (_, _) => Commit();
         tb.Tag = (Action)Commit;   // 供面板重建前强制提交（FlushFocusedEditor）
-        _editorKeys[tb] = QScope.Host.Web.EditorKeys.Of(prop);
+        _editorKeys[tb] = EditorKeys.Of(prop);
 
         void Step(double delta)
         {
             if (_rendering) return;
             // 与网页侧 MakeNum 共用同一份步进语义（见 NumericStep）
-            string v = QScope.Host.Web.NumericStep.Next(tb.Text, delta, min, max);
+            string v = NumericStep.Next(tb.Text, delta, min, max);
             tb.Text = v;
             _orig = v;
             pendingSet = v;

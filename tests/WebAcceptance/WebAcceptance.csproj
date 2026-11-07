@@ -15,17 +15,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 共享节点模型与分类层（ElementProfile / UiNodeFacts）来自 SDK -->
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <!-- 网页回写器与定位器来自 HTML 功能包 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj" />
+    <Using Include="QScope.Sdk" />
+    <Using Include="QScope.Arch.Html" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 回写纯逻辑（无 WPF 依赖），直接链接主壳真实源码 -->
-    <Compile Include="..\..\host\QScope.Host\Web\HtmlLocator.cs" Link="HtmlLocator.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\CssPatcher.cs" Link="CssPatcher.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebPatcher.cs" Link="WebPatcher.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
-    <!-- WebNode.CategoryLabel 用到的分类层：ElementProfile（纯逻辑）+ WebNodeFacts（节点翻译）。
-         WebSmoke 早就链了这两个，本工程漏了，于是 abfbef3 之后 accept-web 直接编不过。 -->
-    <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebNodeFacts.cs" Link="WebNodeFacts.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\BrowserFailureThrottle.cs" Link="BrowserFailureThrottle.cs" />
+    <!-- WebNode.CategoryLabel 用到的分类层：ElementProfile 已迁到 QScope.Sdk，见上方 ProjectReference -->
   </ItemGroup>
 
 </Project>

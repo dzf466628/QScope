@@ -1,0 +1,14 @@
+{
+  "id": "qscope.arch.pyqt",
+  "name": "PyQt",
+  "version": "1.0.2",
+  "apiVersion": 8,
+  "minShellVersion": "1.3.12",
+  "assembly": "QScope.Arch.PyQt.dll",
+  "kind": "pyqt",
+  "badge": "PyQt",
+  "badgeColor": "#FF3296",
+  "dependencies": [
+    { "id": "qscope.sdk", "mode": "shell", "version": "1.0.2" }
+  ]
+}

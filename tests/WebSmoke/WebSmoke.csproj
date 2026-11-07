@@ -15,49 +15,18 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 探测脚本同时放到输出目录：WebBridge.LoadProbeScript 的散文件兜底路径是
-         <输出目录>\Web\inject\probe.js。以前 WebSmoke 自己按源码路径读它，
-         一旦走 WebBridge（按网址打开的用例）就必须有这个文件。 -->
-    <None Include="..\..\host\QScope.Host\Web\inject\probe.js" Link="Web\inject\probe.js"
-          CopyToOutputDirectory="PreserveNewest" />
+    <!-- 共享节点模型与分类（ElementProfile / UiNodeFacts / UiNode）走 SDK 程序集 -->
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <!-- 网页节点 / 回写 / 定位 / 树合并 / WebView2 桥都在 HTML 功能包里 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj" />
+    <Using Include="QScope.Sdk" />
+    <Using Include="QScope.Arch.Html" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 源码回写纯逻辑（无 WPF 依赖），直接链接主壳真实源码测试 -->
-    <Compile Include="..\..\host\QScope.Host\Web\HtmlLocator.cs" Link="HtmlLocator.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\CssPatcher.cs" Link="CssPatcher.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebPatcher.cs" Link="WebPatcher.cs" />
-    <!-- 树合并与节点模型（WPF 类型可见性，UseWPF 已开启） -->
-    <Compile Include="..\..\host\QScope.Host\Web\WebTreeMerge.cs" Link="WebTreeMerge.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\WebNode.cs" Link="WebNode.cs" />
-    <!-- DOM 树过滤纯逻辑：网页模式「隐藏」勾选框 + 搜索框曾整段失效（只接了 PyQt
-         过滤），必须由测试钉住 -->
-    <Compile Include="..\..\host\QScope.Host\Web\WebTreeFilter.cs" Link="WebTreeFilter.cs" />
-    <!-- 属性面板「停顿即提交」绑定：四份拷贝全都漏订 Timer.Tick，实时提交整段失效，
-         用户只能按回车。由测试钉住 Tick / 回车 / 失焦 / 半成品 / 卸载 / 重复提交。 -->
-    <Compile Include="..\..\host\QScope.Host\DebouncedCommit.cs" Link="DebouncedCommit.cs" />
-    <!-- 元素预览截取计划：captureBeyondViewport 老路叠加视口模拟会让
-         浏览器「只剩截到的元素」且每次调整都闪。钉住 fromSurface 快路径与交集裁剪。 -->
-    <Compile Include="..\..\host\QScope.Host\Web\ElementCapture.cs" Link="ElementCapture.cs" />
-    <!-- 撤销决策：内联过就还原原值、没内联过就移除内联（不能把继承值钉成内联）、
-         文本被截断就放弃。钉住这三种分流与截断保护。 -->
-    <Compile Include="..\..\host\QScope.Host\Web\UndoPlan.cs" Link="UndoPlan.cs" />
-    <!-- 元素分类 → 面板段落（OPT-001 第 1 步）：网页侧的标签/input type 映射在这里钉住。 -->
-    <Compile Include="..\..\host\QScope.Host\Services\ElementProfile.cs" Link="ElementProfile.cs" />
-    <!-- 网页节点 → NodeFacts 的翻译（分类逻辑的输入，改动探针字段时这里会同步报错）。 -->
-    <Compile Include="..\..\host\QScope.Host\Web\WebNodeFacts.cs" Link="WebNodeFacts.cs" />
-    <Compile Include="..\..\host\QScope.Host\Web\PagePathMapper.cs" Link="PagePathMapper.cs" />
+    <!-- 仍留在主壳、且与本测试相关的小块纯逻辑：直接链接源码 -->
+    <!-- 更新源解析（目录页 → 版本号） -->
     <Compile Include="..\..\host\QScope.Host\Services\Updater.cs" Link="Updater.cs" />
-    <!-- 字体过滤与数值步进语义：网页/PyQt 两侧的微调按钮与字体下拉共用，
-         由测试钉住夹取/规整/半成品/过滤逻辑 -->
-    <Compile Include="..\..\host\QScope.Host\Web\PropInput.cs" Link="PropInput.cs" />
-    <!-- 浏览器故障日志节流（纯逻辑） -->
-    <Compile Include="..\..\host\QScope.Host\Web\BrowserFailureThrottle.cs" Link="BrowserFailureThrottle.cs" />
-    <!-- 浏览器通信桥：元素预览的坐标脚本与解析逻辑。曾因「脚本返回 JSON 字符串」
-         导致预览整条链路静默失效，必须由测试钉住。 -->
-    <Compile Include="..\..\host\QScope.Host\Web\WebBridge.cs" Link="WebBridge.cs" />
-    <Compile Include="..\..\host\QScope.Host\Services\EntryProbe.cs" Link="EntryProbe.cs" />
-    <Compile Include="..\..\host\QScope.Host\Services\TaskTimeout.cs" Link="TaskTimeout.cs" />
   </ItemGroup>
 
 </Project>

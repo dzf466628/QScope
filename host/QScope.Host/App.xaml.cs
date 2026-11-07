@@ -16,6 +16,19 @@ public partial class App : Application
     /// </summary>
     private readonly CrashPopupThrottle _crashThrottle = new();
 
+    static App()
+    {
+        // 全局关掉键盘焦点的虚线框（用户明确不要）。
+        // 大多数控件样式里已经各自设了 FocusVisualStyle=null；这里再兜一层，
+        // 覆盖代码里临时创建的、没套样式的按钮/列表项。
+        try
+        {
+            FrameworkElement.FocusVisualStyleProperty.OverrideMetadata(
+                typeof(System.Windows.Controls.Control), new FrameworkPropertyMetadata(null));
+        }
+        catch { /* 元数据已被占用就跳过，不影响启动 */ }
+    }
+
     public App()
     {
         DispatcherUnhandledException += OnUnhandled;

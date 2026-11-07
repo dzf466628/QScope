@@ -4,13 +4,13 @@ using System.IO;
 using System.Windows;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using Profile = QScope.Host.Services.ElementProfile;
-using Cat = QScope.Host.Services.ElementCategory;
-using Sec = QScope.Host.Services.PanelSection;
-using Tr = QScope.Host.Services.ElementTraits;
-using NodeFacts = QScope.Host.Services.NodeFacts;
-using WNF = QScope.Host.Web.WebNodeFacts;
-using WN = QScope.Host.Web.WebNode;
+using Profile = QScope.Sdk.ElementProfile;
+using Cat = QScope.Sdk.ElementCategory;
+using Sec = QScope.Sdk.PanelSection;
+using Tr = QScope.Sdk.ElementTraits;
+using NodeFacts = QScope.Sdk.NodeFacts;
+using WNF = QScope.Arch.Html.WebNodeFacts;
+using WN = QScope.Arch.Html.WebNode;
 
 // 网页模式端到端冒烟：加载 demo-web 工程，验证 probe.js 的
 // 枚举 / 实时修改 / 定位 / 拾取链路（不测 WPF 窗口 UI，那部分靠人工验收）。
@@ -33,7 +33,7 @@ public static class Program
             return 64;
         }
 
-        string probePath = Path.Combine(root, "..", "host", "QScope.Host", "Web", "inject", "probe.js");
+        string probePath = Path.Combine(root, "..", "plugins", "QScope.Arch.Html", "inject", "probe.js");
         probePath = Path.GetFullPath(probePath);
         if (!File.Exists(probePath))
         {
@@ -85,21 +85,21 @@ public static class Program
     //    问题（残留 WebView2 进程导致收尾挂住）挡住而测不到）
     Console.WriteLine("---- DOM 树过滤 ----");
     {
-        QScope.Host.Web.WebNode Mk(string tag, bool visible,
-            params QScope.Host.Web.WebNode[] kids)
+        QScope.Arch.Html.WebNode Mk(string tag, bool visible,
+            params QScope.Arch.Html.WebNode[] kids)
         {
-            var n = new QScope.Host.Web.WebNode { Tag = tag, Visible = visible };
+            var n = new QScope.Arch.Html.WebNode { Tag = tag, Visible = visible };
             foreach (var k in kids) n.Kids.Add(k);
             return n;
         }
-        var changed = new List<QScope.Host.Web.WebNode>();
+        var changed = new List<QScope.Arch.Html.WebNode>();
         // 结构：div(可见) ├─ div(隐藏，Modal/Overlay) └─ button#ok(可见)
         var webTree = Mk("div", true,
             Mk("div", false),
-            new QScope.Host.Web.WebNode { Tag = "button", IdAttr = "ok", Visible = true });
+            new QScope.Arch.Html.WebNode { Tag = "button", IdAttr = "ok", Visible = true });
 
         // 默认：隐藏元素收起，可见元素保留
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", false, changed);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { webTree }, "", false, changed);
         Check("过滤：默认收起隐藏元素",
             webTree.Kids[0].UIVisible == Visibility.Collapsed
             && webTree.Kids[1].UIVisible == Visibility.Visible
@@ -108,7 +108,7 @@ public static class Program
 
         // 勾上「隐藏」：隐藏元素也显示（这个开关以前在网页模式点了没反应）
         changed.Clear();
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", true, changed);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { webTree }, "", true, changed);
         Check("过滤：显示隐藏元素后 Modal 回到可见",
             webTree.Kids[0].UIVisible == Visibility.Visible,
             "modal=" + webTree.Kids[0].UIVisible);
@@ -116,7 +116,7 @@ public static class Program
         // 关键字：只留命中项及其路径，路径自动展开
         changed.Clear();
         webTree.IsExpanded = false;
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "ok", false, changed);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { webTree }, "ok", false, changed);
         Check("过滤：关键字只留命中项并展开路径",
             webTree.Kids[1].UIVisible == Visibility.Visible
             && webTree.Kids[0].UIVisible == Visibility.Collapsed
@@ -126,8 +126,8 @@ public static class Program
         // 类别过滤（OPT-001 第 4 步）：只留命中类别的节点，祖先保留作路径。
         // 网页侧此前没有断言——PyQt 侧有 UiTreeFilter 的，两边对称的逻辑都要钉住。
         changed.Clear();
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", false, changed,
-            QScope.Host.Services.ElementCategory.Button);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { webTree }, "", false, changed,
+            ElementCategory.Button);
         Check("过滤：类别只留按钮自身，祖先保留作路径",
             webTree.UIVisible == Visibility.Visible
             && webTree.Kids[1].UIVisible == Visibility.Visible
@@ -137,8 +137,8 @@ public static class Program
         // 只切类别它仍收起（self = catHit && (showHidden || Visible)）；
         // 再勾上「显示隐藏元素」才可见，按钮（Button 类）则收起——两个条件是叠加不是覆盖
         changed.Clear();
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { webTree }, "", true, changed,
-            QScope.Host.Services.ElementCategory.Container);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { webTree }, "", true, changed,
+            ElementCategory.Container);
         Check("过滤：类别=容器 + 显示隐藏 → modal 可见、按钮收起",
             webTree.Kids[0].UIVisible == Visibility.Visible
             && webTree.Kids[1].UIVisible == Visibility.Collapsed,
@@ -146,28 +146,28 @@ public static class Program
 
         // ---- OPT-052：dev server 映射会话的路径映射（纯逻辑） ----
         Check("路径映射：/index.html → index.html",
-            QScope.Host.Web.PagePathMapper.MapToSource("/index.html") == "index.html");
+            QScope.Arch.Html.PagePathMapper.MapToSource("/index.html") == "index.html");
         Check("路径映射：站点根 / → index.html",
-            QScope.Host.Web.PagePathMapper.MapToSource("/") == "index.html"
-            && QScope.Host.Web.PagePathMapper.MapToSource("") == "index.html");
+            QScope.Arch.Html.PagePathMapper.MapToSource("/") == "index.html"
+            && QScope.Arch.Html.PagePathMapper.MapToSource("") == "index.html");
         Check("路径映射：URL 编码解码（%20）",
-            QScope.Host.Web.PagePathMapper.MapToSource("/my%20page.html") == "my page.html");
+            QScope.Arch.Html.PagePathMapper.MapToSource("/my%20page.html") == "my page.html");
         Check("路径映射：SPA 路由原样返回（不猜文件名）",
-            QScope.Host.Web.PagePathMapper.MapToSource("/about") == "about");
+            QScope.Arch.Html.PagePathMapper.MapToSource("/about") == "about");
         Check("路径映射：防目录穿越（../ 逃逸返回 null）",
-            QScope.Host.Web.PagePathMapper.ResolveFull("C:////tmp////site", "..\\..\\windows\\system32\\evil") == null);
+            QScope.Arch.Html.PagePathMapper.ResolveFull("C:////tmp////site", "..\\..\\windows\\system32\\evil") == null);
         Check("路径映射：同前缀兄弟目录不放行（site ≠ site2）",
-            QScope.Host.Web.PagePathMapper.ResolveFull("C:////tmp////site", "..\\site2\\x.html") == null);
+            QScope.Arch.Html.PagePathMapper.ResolveFull("C:////tmp////site", "..\\site2\\x.html") == null);
 
         // ---- OPT-053：Tailwind / 工具类工程检测（纯逻辑） ----
         Check("Tailwind 检测：任意值语法命中 1 个即疑似",
-            QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("bg-[#123456] rounded"));
+            QScope.Arch.Html.WebPatcher.LooksLikeUtilityClasses("bg-[#123456] rounded"));
         Check("Tailwind 检测：两个间距类命中",
-            QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("p-4 mt-2"));
+            QScope.Arch.Html.WebPatcher.LooksLikeUtilityClasses("p-4 mt-2"));
         Check("Tailwind 检测：普通 class 不误报",
-            !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("hero title-main")
-            && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses("")
-            && !QScope.Host.Web.WebPatcher.LooksLikeUtilityClasses(null));
+            !QScope.Arch.Html.WebPatcher.LooksLikeUtilityClasses("hero title-main")
+            && !QScope.Arch.Html.WebPatcher.LooksLikeUtilityClasses("")
+            && !QScope.Arch.Html.WebPatcher.LooksLikeUtilityClasses(null));
 
         // ---- 自动更新的版本解析（纯逻辑）：NAS 目录页 nginx autoindex 格式 ----
         var dirPage = "<a href=\"../\">../</a>\n"
@@ -190,14 +190,14 @@ public static class Program
         // 关键字命中隐藏元素：默认仍不显示（不能因为搜到就放出来）        changed.Clear();
         var hiddenMatch = Mk("div", false);
         hiddenMatch.ClassAttr = "modal";
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { hiddenMatch }, "modal", false, changed);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { hiddenMatch }, "modal", false, changed);
         Check("过滤：搜到的隐藏元素默认仍收起",
             hiddenMatch.UIVisible == Visibility.Collapsed);
 
         // changed 只收录可见性真正翻转的节点（否则白刷绑定）
         changed.Clear();
         var stable = Mk("div", true);
-        QScope.Host.Web.WebTreeFilter.Apply(new[] { stable }, "", false, changed);
+        QScope.Arch.Html.WebTreeFilter.Apply(new[] { stable }, "", false, changed);
         Check("过滤：可见性未变不触发刷新通知", changed.Count == 0,
             "changed=" + changed.Count);
     }
@@ -214,7 +214,7 @@ public static class Program
             var t = new System.Windows.Controls.TextBox { Text = text, Width = 200 };
             grid.Children.Add(t);
             testBoxes.Add(t);
-            t.Tag = QScope.Host.DebouncedCommit.Bind(t, shouldArm ?? (() => true), commit);
+            t.Tag = QScope.Sdk.DebouncedCommit.Bind(t, shouldArm ?? (() => true), commit);
             return t;
         }
         System.Windows.Input.KeyEventArgs EnterArgs(System.Windows.UIElement target)
@@ -288,40 +288,40 @@ public static class Program
     {
         // ---- NumericStep：网页 MakeNum 与 PyQt MakeNumericEditor 共用 ----
         Check("步进：10 +1 = 11",
-            QScope.Host.Web.NumericStep.Next("10", 1, 0, 100) == "11");
+            QScope.Sdk.NumericStep.Next("10", 1, 0, 100) == "11");
         Check("步进：10 -1 = 9",
-            QScope.Host.Web.NumericStep.Next("10", -1, 0, 100) == "9");
+            QScope.Sdk.NumericStep.Next("10", -1, 0, 100) == "9");
         Check("步进：上限夹取（99 +5，max 100）",
-            QScope.Host.Web.NumericStep.Next("99", 5, 0, 100) == "100");
+            QScope.Sdk.NumericStep.Next("99", 5, 0, 100) == "100");
         Check("步进：下限夹取（1 -5，min 0）",
-            QScope.Host.Web.NumericStep.Next("1", -5, 0, 100) == "0");
+            QScope.Sdk.NumericStep.Next("1", -5, 0, 100) == "0");
         Check("步进：空文本从 0 起算",
-            QScope.Host.Web.NumericStep.Next("", 1, 0, 100) == "1");
+            QScope.Sdk.NumericStep.Next("", 1, 0, 100) == "1");
         Check("步进：无法解析从 0 起算",
-            QScope.Host.Web.NumericStep.Next("abc", 1, 0, 100) == "1");
+            QScope.Sdk.NumericStep.Next("abc", 1, 0, 100) == "1");
         Check("步进：负值夹取到 min",
-            QScope.Host.Web.NumericStep.Next("-3", 1, 0, 100) == "0");
+            QScope.Sdk.NumericStep.Next("-3", 1, 0, 100) == "0");
         Check("步进：小数保留（1.25 +0.25 = 1.5）",
-            QScope.Host.Web.NumericStep.Next("1.25", 0.25, 0, 10) == "1.5");
+            QScope.Sdk.NumericStep.Next("1.25", 0.25, 0, 10) == "1.5");
         Check("步进：整数值去小数位（1.0 +0 = 1）",
-            QScope.Host.Web.NumericStep.Next("1.0", 0, 0, 10) == "1");
+            QScope.Sdk.NumericStep.Next("1.0", 0, 0, 10) == "1");
         Check("步进：字号范围（300 +1，max 300）",
-            QScope.Host.Web.NumericStep.Next("300", 1, 1, 300) == "300");
+            QScope.Sdk.NumericStep.Next("300", 1, 1, 300) == "300");
 
         // ---- FontCatalog.Filter ----
         var all = new List<string> { "Arial", "Segoe UI", "segoe script", "Times New Roman" };
-        var hit = QScope.Host.Web.FontCatalog.Filter(all, "se");
+        var hit = QScope.Sdk.FontCatalog.Filter(all, "se");
         Check("字体过滤：大小写不敏感子串（命中 Segoe UI / segoe script）",
             hit.Count == 2 && hit.Contains("Segoe UI") && hit.Contains("segoe script"));
         Check("字体过滤：空文本返回全量",
-            QScope.Host.Web.FontCatalog.Filter(all, "").Count == all.Count);
+            QScope.Sdk.FontCatalog.Filter(all, "").Count == all.Count);
         Check("字体过滤：空白文本返回全量",
-            QScope.Host.Web.FontCatalog.Filter(all, "  ").Count == all.Count);
+            QScope.Sdk.FontCatalog.Filter(all, "  ").Count == all.Count);
         Check("字体过滤：无命中返回空列表",
-            QScope.Host.Web.FontCatalog.Filter(all, "zzz").Count == 0);
+            QScope.Sdk.FontCatalog.Filter(all, "zzz").Count == 0);
         Check("字体过滤：全量引用直通（同引用，避免无谓重建）",
-            ReferenceEquals(QScope.Host.Web.FontCatalog.Filter(all, ""), all));
-        var sysFonts = QScope.Host.Web.FontCatalog.SystemFamilies();
+            ReferenceEquals(QScope.Sdk.FontCatalog.Filter(all, ""), all));
+        var sysFonts = QScope.Sdk.FontCatalog.SystemFamilies();
         Check("系统字体目录：非空且已排序",
             sysFonts.Count > 0 &&
             sysFonts.SequenceEqual(sysFonts.OrderBy(x => x, System.StringComparer.OrdinalIgnoreCase)),
@@ -329,31 +329,31 @@ public static class Program
 
         // ---- 数值输入校验：挡住 .NET Core 3.0+ 会接受的 NaN / Infinity ----
         Check("数值校验：拒绝 NaN（TryParse 会把它当合法 double）",
-            !QScope.Host.Web.NumericStep.IsNumber("NaN"));
+            !QScope.Sdk.NumericStep.IsNumber("NaN"));
         Check("数值校验：拒绝 Infinity / -Infinity",
-            !QScope.Host.Web.NumericStep.IsNumber("Infinity")
-            && !QScope.Host.Web.NumericStep.IsNumber("-Infinity"));
+            !QScope.Sdk.NumericStep.IsNumber("Infinity")
+            && !QScope.Sdk.NumericStep.IsNumber("-Infinity"));
         Check("数值校验：接受普通数字（含负号/小数/科学计数）",
-            QScope.Host.Web.NumericStep.IsNumber("12")
-            && QScope.Host.Web.NumericStep.IsNumber("-3.5")
-            && QScope.Host.Web.NumericStep.IsNumber("1e3"));
+            QScope.Sdk.NumericStep.IsNumber("12")
+            && QScope.Sdk.NumericStep.IsNumber("-3.5")
+            && QScope.Sdk.NumericStep.IsNumber("1e3"));
         Check("数值校验：拒绝空串与文本",
-            !QScope.Host.Web.NumericStep.IsNumber("")
-            && !QScope.Host.Web.NumericStep.IsNumber("abc")
-            && !QScope.Host.Web.NumericStep.IsNumber(null));
+            !QScope.Sdk.NumericStep.IsNumber("")
+            && !QScope.Sdk.NumericStep.IsNumber("abc")
+            && !QScope.Sdk.NumericStep.IsNumber(null));
         Check("步进：当前是 NaN 时按 0 起算（不被 NaN 污染）",
-            QScope.Host.Web.NumericStep.Next("NaN", 5, 0, 100) == "5");
+            QScope.Sdk.NumericStep.Next("NaN", 5, 0, 100) == "5");
 
         // ---- 树合并：用户折叠的分支不能被增量刷新弹开 ----
-        var mergeRoots = new System.Collections.ObjectModel.ObservableCollection<QScope.Host.Web.WebNode>();
-        QScope.Host.Web.WebTreeMerge.Merge(mergeRoots, new List<QScope.Host.Web.WebNode>
+        var mergeRoots = new System.Collections.ObjectModel.ObservableCollection<QScope.Arch.Html.WebNode>();
+        QScope.Arch.Html.WebTreeMerge.Merge(mergeRoots, new List<QScope.Arch.Html.WebNode>
         {
             new() { Path = "body > div:nth-of-type(1)", Tag = "DIV", Visible = true },
         });
         Check("树合并：新顶层节点默认展开（不用每次手动点开）",
             mergeRoots.Count == 1 && mergeRoots[0].IsExpanded);
         mergeRoots[0].IsExpanded = false;   // 用户手动折叠
-        QScope.Host.Web.WebTreeMerge.Merge(mergeRoots, new List<QScope.Host.Web.WebNode>
+        QScope.Arch.Html.WebTreeMerge.Merge(mergeRoots, new List<QScope.Arch.Html.WebNode>
         {
             new() { Path = "body > div:nth-of-type(1)", Tag = "DIV", Visible = true },
         });
@@ -362,54 +362,54 @@ public static class Program
 
         // ---- 焦点归属键：富文本多片段同属性不能撞车 ----
         Check("焦点键：无片段索引时就是属性名",
-            QScope.Host.Web.EditorKeys.Of("fontSize") == "fontSize");
+            QScope.Sdk.EditorKeys.Of("fontSize") == "fontSize");
         Check("焦点钥匙：不同片段的同属性键不碰撞",
-            QScope.Host.Web.EditorKeys.Of("fontSize", 0) != QScope.Host.Web.EditorKeys.Of("fontSize", 1)
-            && QScope.Host.Web.EditorKeys.Of("color", 2) != QScope.Host.Web.EditorKeys.Of("color", 3));
+            QScope.Sdk.EditorKeys.Of("fontSize", 0) != QScope.Sdk.EditorKeys.Of("fontSize", 1)
+            && QScope.Sdk.EditorKeys.Of("color", 2) != QScope.Sdk.EditorKeys.Of("color", 3));
         Check("焦点钥匙：显式 null 与省略参数等价",
-            QScope.Host.Web.EditorKeys.Of("text", null) == QScope.Host.Web.EditorKeys.Of("text"));
+            QScope.Sdk.EditorKeys.Of("text", null) == QScope.Sdk.EditorKeys.Of("text"));
         Check("焦点钥匙：带索引时仍含属性名（便于日志排查）",
-            QScope.Host.Web.EditorKeys.Of("fontSize", 1).Contains("fontSize"));
+            QScope.Sdk.EditorKeys.Of("fontSize", 1).Contains("fontSize"));
 
         // ---- 文字对齐四档映射（computed 值比四档多：start/end 要归一） ----
         Check("对齐：computed 归一（left/start→左，end→右）",
-            QScope.Host.Web.TextAlign.IndexFromComputed("left") == 0
-            && QScope.Host.Web.TextAlign.IndexFromComputed("start") == 0
-            && QScope.Host.Web.TextAlign.IndexFromComputed("END") == 2);
+            QScope.Sdk.TextAlign.IndexFromComputed("left") == 0
+            && QScope.Sdk.TextAlign.IndexFromComputed("start") == 0
+            && QScope.Sdk.TextAlign.IndexFromComputed("END") == 2);
         Check("对齐：computed 归一（center/right/justify）",
-            QScope.Host.Web.TextAlign.IndexFromComputed("center") == 1
-            && QScope.Host.Web.TextAlign.IndexFromComputed("right") == 2
-            && QScope.Host.Web.TextAlign.IndexFromComputed("justify") == 3);
+            QScope.Sdk.TextAlign.IndexFromComputed("center") == 1
+            && QScope.Sdk.TextAlign.IndexFromComputed("right") == 2
+            && QScope.Sdk.TextAlign.IndexFromComputed("justify") == 3);
         Check("对齐：未知/空值按「左」（与浏览器默认一致）",
-            QScope.Host.Web.TextAlign.IndexFromComputed("") == 0
-            && QScope.Host.Web.TextAlign.IndexFromComputed(null) == 0
-            && QScope.Host.Web.TextAlign.IndexFromComputed("blah") == 0);
+            QScope.Sdk.TextAlign.IndexFromComputed("") == 0
+            && QScope.Sdk.TextAlign.IndexFromComputed(null) == 0
+            && QScope.Sdk.TextAlign.IndexFromComputed("blah") == 0);
         Check("对齐：档位 → CSS 值（四档全对）",
-            QScope.Host.Web.TextAlign.ToCss(0) == "left"
-            && QScope.Host.Web.TextAlign.ToCss(1) == "center"
-            && QScope.Host.Web.TextAlign.ToCss(2) == "right"
-            && QScope.Host.Web.TextAlign.ToCss(3) == "justify");
+            QScope.Sdk.TextAlign.ToCss(0) == "left"
+            && QScope.Sdk.TextAlign.ToCss(1) == "center"
+            && QScope.Sdk.TextAlign.ToCss(2) == "right"
+            && QScope.Sdk.TextAlign.ToCss(3) == "justify");
         Check("对齐：越界档位按「左」兜底",
-            QScope.Host.Web.TextAlign.ToCss(9) == "left"
-            && QScope.Host.Web.TextAlign.ToCss(-1) == "left");
+            QScope.Sdk.TextAlign.ToCss(9) == "left"
+            && QScope.Sdk.TextAlign.ToCss(-1) == "left");
 
         // ---- 撤销决策（UndoPlan）：三种分流 + 截断保护 ----
         // 参数顺序：isText, textTruncated, hadPrevChange, prevValue, wasInline
-        var up = QScope.Host.Web.UndoPlan.Decide;
+        var up = QScope.Arch.Html.UndoPlan.Decide;
         Check("撤销：原本没内联该属性 → 移除内联（不能把继承值钉成内联）",
-            up(false, false, false, null, false).Action == QScope.Host.Web.UndoPlan.Action.Unset);
+            up(false, false, false, null, false).Action == QScope.Arch.Html.UndoPlan.Action.Unset);
         Check("撤销：原本内联过 → 还原原值",
-            up(false, false, false, "#FF0000", true) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "#FF0000" });
+            up(false, false, false, "#FF0000", true) is { Action: QScope.Arch.Html.UndoPlan.Action.SetBack, Value: "#FF0000" });
         Check("撤销：会话内改过 → 用上一条记录的值（最准，优先于内联判断）",
-            up(false, false, true, "14px", false) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "14px" });
+            up(false, false, true, "14px", false) is { Action: QScope.Arch.Html.UndoPlan.Action.SetBack, Value: "14px" });
         Check("撤销：文本改动 → 还原快照里的原文",
-            up(true, false, false, "标题", false) is { Action: QScope.Host.Web.UndoPlan.Action.SetBack, Value: "标题" });
+            up(true, false, false, "标题", false) is { Action: QScope.Arch.Html.UndoPlan.Action.SetBack, Value: "标题" });
         Check("撤销：文本被截断过 → 放弃（宁可不撤，不能丢字）",
-            up(true, true, false, "很长很长", false).Action == QScope.Host.Web.UndoPlan.Action.Skip);
+            up(true, true, false, "很长很长", false).Action == QScope.Arch.Html.UndoPlan.Action.Skip);
         Check("撤销：文本截断但会话内改过 → 仍可用上一条记录还原",
-            up(true, true, true, "原标题", false).Action == QScope.Host.Web.UndoPlan.Action.SetBack);
+            up(true, true, true, "原标题", false).Action == QScope.Arch.Html.UndoPlan.Action.SetBack);
         Check("撤销：内联过但原值为空 → 放弃（拿不到可靠旧值）",
-            up(false, false, false, "", true).Action == QScope.Host.Web.UndoPlan.Action.Skip);
+            up(false, false, false, "", true).Action == QScope.Arch.Html.UndoPlan.Action.Skip);
 
         // ---- 元素分类（OPT-001 第 1 步）：网页侧标签/input type → 类别与段落 ----
         // 这里钉住的是"网页元素归到哪一类、该显示哪些段落"，
@@ -506,7 +506,7 @@ public static class Program
                 },
             };
             var fChanged = new List<WN>();
-            QScope.Host.Web.WebTreeFilter.Apply(filterTree, "", false, fChanged, Cat.Media);
+            QScope.Arch.Html.WebTreeFilter.Apply(filterTree, "", false, fChanged, Cat.Media);
             var outer = filterTree[0];
             var imgNode = outer.Kids![1];
             var titleNode = outer.Kids![0];
@@ -530,7 +530,7 @@ public static class Program
                 fChanged.Contains(imgNode) == false && fChanged.Contains(titleNode)
                 && fChanged.Contains(inner) && !fChanged.Contains(outer),
                 $"changed={fChanged.Count}");
-            QScope.Host.Web.WebTreeFilter.Apply(filterTree, "", false, new List<WN>(), null);
+            QScope.Arch.Html.WebTreeFilter.Apply(filterTree, "", false, new List<WN>(), null);
             Check("类别过滤：选回「全部类别」即全部恢复",
                 filterTree[0].UIVisible == Visibility.Visible
                 && filterTree[0].Kids![0].UIVisible == Visibility.Visible
@@ -554,39 +554,39 @@ public static class Program
                     .HasFlag(Tr.Container));
         }
         Check("字体选择：过滤候选触发的 SelectionChanged 不应用页面字体",
-            !QScope.Host.Web.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
+            !QScope.Sdk.FontCatalog.ShouldCommitSelection(true, "Segoe UI", "Arial"));
         Check("字体选择：用户明确选中新字体才提交",
-            QScope.Host.Web.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Arial"));
+            QScope.Sdk.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Arial"));
         Check("字体选择：失焦不重复提交刚应用的字体",
-            !QScope.Host.Web.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Segoe UI"));
+            !QScope.Sdk.FontCatalog.ShouldCommitSelection(false, "Segoe UI", "Segoe UI"));
 
         // ---- 元素截图：视口内从 surface 截可见交集；只对完全越界节点启用 beyond ----
-        var inView = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
-            new QScope.Host.Web.ElementCapturePolicy.Rect(110, 220, 100, 80),
+        var inView = QScope.Arch.Html.ElementCapturePolicy.BuildPlan(
+            new QScope.Arch.Html.ElementCapturePolicy.Rect(110, 220, 100, 80),
             scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
         Check("截图计划：视口内 clip 转成视口坐标、不抓越界",
             inView.FromSurface && !inView.CaptureBeyondViewport
-            && inView.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(10, 20, 100, 80),
+            && inView.Clip == new QScope.Arch.Html.ElementCapturePolicy.Rect(10, 20, 100, 80),
             inView.ToString());
 
-        var partial = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
-            new QScope.Host.Web.ElementCapturePolicy.Rect(90, 190, 100, 100),
+        var partial = QScope.Arch.Html.ElementCapturePolicy.BuildPlan(
+            new QScope.Arch.Html.ElementCapturePolicy.Rect(90, 190, 100, 100),
             scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
         Check("截图计划：部分出视口只截可见交集",
             partial.FromSurface && !partial.CaptureBeyondViewport
-            && partial.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(0, 0, 90, 90),
+            && partial.Clip == new QScope.Arch.Html.ElementCapturePolicy.Rect(0, 0, 90, 90),
             partial.ToString());
 
-        var offscreen = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
-            new QScope.Host.Web.ElementCapturePolicy.Rect(800, 900, 50, 40),
+        var offscreen = QScope.Arch.Html.ElementCapturePolicy.BuildPlan(
+            new QScope.Arch.Html.ElementCapturePolicy.Rect(800, 900, 50, 40),
             scrollX: 100, scrollY: 200, viewW: 500, viewH: 400);
         Check("截图计划：完全在视口外才启用 captureBeyondViewport",
             offscreen.CaptureBeyondViewport
-            && offscreen.Clip == new QScope.Host.Web.ElementCapturePolicy.Rect(800, 900, 50, 40),
+            && offscreen.Clip == new QScope.Arch.Html.ElementCapturePolicy.Rect(800, 900, 50, 40),
             offscreen.ToString());
 
-        var unknownViewport = QScope.Host.Web.ElementCapturePolicy.BuildPlan(
-            new QScope.Host.Web.ElementCapturePolicy.Rect(20, 30, 50, 40),
+        var unknownViewport = QScope.Arch.Html.ElementCapturePolicy.BuildPlan(
+            new QScope.Arch.Html.ElementCapturePolicy.Rect(20, 30, 50, 40),
             scrollX: 0, scrollY: 0, viewW: 0, viewH: 0);
         Check("截图计划：视口尚未知时保留越界兼容路径",
             unknownViewport.CaptureBeyondViewport,
@@ -860,41 +860,41 @@ public static class Program
     // 4b) 元素预览的坐标链路（此前从未被覆盖，导致预览整条静默失效）
     Console.WriteLine("---- 元素预览坐标链路 ----");
     {
-        var rectScript = QScope.Host.Web.WebBridge.BuildElementRectScript(h1Path);
+        var rectScript = QScope.Arch.Html.WebBridge.BuildElementRectScript(h1Path);
         Check("坐标脚本返回对象而非 JSON.stringify 字符串",
             !rectScript.Contains("JSON.stringify"), rectScript);
 
         // 纯逻辑：两种返回形态都要能解析，坏输入一律判为不可用
-        var objRect = QScope.Host.Web.WebBridge.TryParseElementRect("{\"x\":1.5,\"y\":2,\"w\":36,\"h\":36}");
+        var objRect = QScope.Arch.Html.WebBridge.TryParseElementRect("{\"x\":1.5,\"y\":2,\"w\":36,\"h\":36}");
         Check("能解析「对象」形态的坐标",
             objRect is { } ro && Math.Abs(ro.x - 1.5) < 0.001 && Math.Abs(ro.w - 36) < 0.001,
             objRect?.ToString() ?? "null");
 
         // 模拟旧实现（页面返回 JSON.stringify）经 ExecuteScriptAsync 后的产物：被转义的 JSON 文本
         string escapedRect = JsonEncode("{\"x\":3,\"y\":4,\"w\":10,\"h\":20}");
-        var strRect = QScope.Host.Web.WebBridge.TryParseElementRect(escapedRect);
+        var strRect = QScope.Arch.Html.WebBridge.TryParseElementRect(escapedRect);
         Check("兼容「JSON 字符串」形态的坐标（向后兼容）",
             strRect is { } rs && Math.Abs(rs.x - 3) < 0.001 && Math.Abs(rs.h - 20) < 0.001,
             strRect?.ToString() ?? "null");
 
         Check("null / 非对象 / 非法内容一律判为不可用",
-            QScope.Host.Web.WebBridge.TryParseElementRect("null") == null &&
-            QScope.Host.Web.WebBridge.TryParseElementRect("42") == null &&
-            QScope.Host.Web.WebBridge.TryParseElementRect("") == null &&
-            QScope.Host.Web.WebBridge.TryParseElementRect("not json") == null);
+            QScope.Arch.Html.WebBridge.TryParseElementRect("null") == null &&
+            QScope.Arch.Html.WebBridge.TryParseElementRect("42") == null &&
+            QScope.Arch.Html.WebBridge.TryParseElementRect("") == null &&
+            QScope.Arch.Html.WebBridge.TryParseElementRect("not json") == null);
 
         // 真实浏览器：脚本 + 扩展坐标必须拿到元素 rect 与视口状态
         var realRectJson = await cv.ExecuteScriptAsync(rectScript);
-        var realRect = QScope.Host.Web.WebBridge.TryParseElementRectEx(realRectJson);
+        var realRect = QScope.Arch.Html.WebBridge.TryParseElementRectEx(realRectJson);
         Check("真实浏览器下元素坐标/视口可解析（预览出图前提）",
             realRect is { } rr && rr.W > 2 && rr.H > 2 && rr.ViewW > 0 && rr.ViewH > 0,
             realRectJson);
 
         // 元素不存在时脚本返回 null，解析必须判为不可用
         var missingJson = await cv.ExecuteScriptAsync(
-            QScope.Host.Web.WebBridge.BuildElementRectScript("body > div:nth-of-type(999)"));
+            QScope.Arch.Html.WebBridge.BuildElementRectScript("body > div:nth-of-type(999)"));
         Check("元素不存在时判为不可用",
-            QScope.Host.Web.WebBridge.TryParseElementRectEx(missingJson) == null, missingJson);
+            QScope.Arch.Html.WebBridge.TryParseElementRectEx(missingJson) == null, missingJson);
 
         // 端到端：调用与生产完全相同的截图参数生成器并真的截 PNG。
         // 截图前后 DOM 数量/视口/滚动位置必须不变（截图只能读页面，不能改变整页预览状态）。
@@ -903,7 +903,7 @@ public static class Program
             var beforeJson = await cv.ExecuteScriptAsync(
                 "({w:innerWidth,h:innerHeight,sx:scrollX,sy:scrollY,n:document.querySelectorAll('*').length})");
             string shot = await cv.CallDevToolsProtocolMethodAsync(
-                "Page.captureScreenshot", QScope.Host.Web.WebBridge.BuildElementScreenshotParams(rr2));
+                "Page.captureScreenshot", QScope.Arch.Html.WebBridge.BuildElementScreenshotParams(rr2));
             string b64 = "";
             try { using var sd = JsonDocument.Parse(shot); b64 = sd.RootElement.GetProperty("data").GetString() ?? ""; }
             catch { }
@@ -942,7 +942,7 @@ public static class Program
         File.Copy(f, Path.Combine(demoCopy, Path.GetFileName(f)));
     string indexFile = Path.Combine(demoCopy, "index.html");
 
-    var changes = new List<QScope.Host.Web.WebPatcher.Change>
+    var changes = new List<QScope.Arch.Html.WebPatcher.Change>
     {
         new() { PagePath = "index.html", ElementPath = "body > header > h1",
                 Prop = "text", Value = "新标题<&>", IdAttr = "main-title" },
@@ -962,7 +962,7 @@ public static class Program
         new() { PagePath = "index.html", ElementPath = "body > main > section:nth-of-type(9)",
                 Prop = "color", Value = "red" }, // 不存在 → 应进 skipped
     };
-    var patch = QScope.Host.Web.WebPatcher.Build(demoCopy, changes);
+    var patch = QScope.Arch.Html.WebPatcher.Build(demoCopy, changes);
     Check("补丁生成（4 处改动 + 未命中提示 + 2 个文件）",
         patch.TotalEdits == 4 && patch.Skipped.Count >= 2 && patch.Files.Count == 2,
         $"edits={patch.TotalEdits} skipped={patch.Skipped.Count} files={patch.Files.Count}");
@@ -971,7 +971,7 @@ public static class Program
         string.Join(" | ", patch.Skipped));
     foreach (var s in patch.Skipped) Console.WriteLine("    skipped: " + s);
 
-    var (applyOk, applyMsg) = QScope.Host.Web.WebPatcher.Apply(patch);
+    var (applyOk, applyMsg) = QScope.Arch.Html.WebPatcher.Apply(patch);
     Check("落盘成功", applyOk, applyMsg);
     string after = File.ReadAllText(indexFile, System.Text.Encoding.UTF8);
     Check("文本回写 + HTML 转义", after.Contains("新标题&lt;&amp;&gt;"),
@@ -986,11 +986,11 @@ public static class Program
     Check("CSS 追加（padding-top 写入 .note）", cssAfter.Contains("padding-top: 8px"));
     Check("CSS 原声明未破坏（.note background 保留）", cssAfter.Contains("background: #fff4f7"));
 
-    var (apply2, _) = QScope.Host.Web.WebPatcher.Apply(patch);
+    var (apply2, _) = QScope.Arch.Html.WebPatcher.Apply(patch);
     Check("写前校验（同一补丁二次应用被拒绝）", !apply2);
 
-    var reparse = QScope.Host.Web.HtmlLocator.FindByPath(
-        QScope.Host.Web.HtmlLocator.Parse(after), "body > header > h1");
+    var reparse = QScope.Arch.Html.HtmlLocator.FindByPath(
+        QScope.Arch.Html.HtmlLocator.Parse(after), "body > header > h1");
     Check("修改后 HTML 仍可解析定位", reparse != null);
 
     // 5a) 安全回写回归（身份漂移、CSS 引用范围、属性引号、无直接文本、编码、事务回滚）
@@ -1155,26 +1155,26 @@ public static class Program
 
         // 纯逻辑：属性改动回写进标签（替换已有 + 新增不存在的）
         // 路径格式与探针 cssPath 一致（body > tag，无 #id）
-        var attrPatch = QScope.Host.Web.WebPatcher.Build(attrRoot, new[]
+        var attrPatch = QScope.Arch.Html.WebPatcher.Build(attrRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "attrs.html", ElementPath = "body > input", IdAttr = "nameBox",
                 Prop = "placeholder", Value = "请输入姓名", IsAttribute = true,
             },
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "attrs.html", ElementPath = "body > a", IdAttr = "lnk",
                 Prop = "title", Value = "标题属性", IsAttribute = true,
             },
             // 属性与样式要分流：同一次 Build 里混着也不互相干扰
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "attrs.html", ElementPath = "body > img", IdAttr = "pic",
                 Prop = "border-radius", Value = "6px",
             },
             // 新增的属性（OPT-028）走同一条样式通道，必须能写进 style
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "attrs.html", ElementPath = "body > img", IdAttr = "pic",
                 Prop = "opacity", Value = "0.5",
@@ -1184,7 +1184,7 @@ public static class Program
         // 合并成一条编辑——这是对的：分开改同一段区间必然互相覆盖。
         Check("属性补丁生成（2 处属性 + 1 处合并后的样式，共 3 处编辑）",
             attrPatch.TotalEdits == 3, $"edits={attrPatch.TotalEdits}");
-        var (attrApplyOk, attrApplyMsg) = QScope.Host.Web.WebPatcher.Apply(attrPatch);
+        var (attrApplyOk, attrApplyMsg) = QScope.Arch.Html.WebPatcher.Apply(attrPatch);
         string attrAfter = File.ReadAllText(Path.Combine(attrRoot, "attrs.html"), System.Text.Encoding.UTF8);
         Check("属性落盘：替换已有 placeholder",
             attrApplyOk && attrAfter.Contains("placeholder=\"请输入姓名\""), attrApplyMsg);
@@ -1207,15 +1207,15 @@ public static class Program
                 + "<div id=\"only\">x</div><div class=\"card\">c</div></body></html>");
             File.WriteAllText(Path.Combine(hoverDir, "s.css"), "#only {\n  color: red;\n}\n");
 
-            var hoverPatch1 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            var hoverPatch1 = QScope.Arch.Html.WebPatcher.Build(hoverDir, new[]
             {
-                new QScope.Host.Web.WebPatcher.Change
+                new QScope.Arch.Html.WebPatcher.Change
                 {
                     PagePath = "p.html", ElementPath = "body > div", IdAttr = "only",
                     Prop = "hover:background-color", Value = "#2A2A34",
                 },
             });
-            var (hoverOk1, hoverMsg1) = QScope.Host.Web.WebPatcher.Apply(hoverPatch1);
+            var (hoverOk1, hoverMsg1) = QScope.Arch.Html.WebPatcher.Apply(hoverPatch1);
             string hoverCss1 = File.ReadAllText(Path.Combine(hoverDir, "s.css"));
             Check("悬浮回写：首次追加 #only:hover 规则（紧跟基础规则，含声明）",
                 hoverOk1
@@ -1224,24 +1224,24 @@ public static class Program
                 && hoverCss1.IndexOf("#only:hover") > hoverCss1.IndexOf("#only {"),
                 $"{hoverMsg1} / {hoverCss1.Replace("\n", "|")}");
 
-            var hoverPatch2 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            var hoverPatch2 = QScope.Arch.Html.WebPatcher.Build(hoverDir, new[]
             {
-                new QScope.Host.Web.WebPatcher.Change
+                new QScope.Arch.Html.WebPatcher.Change
                 {
                     PagePath = "p.html", ElementPath = "body > div", IdAttr = "only",
                     Prop = "hover:color", Value = "#FFFFFF",
                 },
             });
-            var (hoverOk2, hoverMsg2) = QScope.Host.Web.WebPatcher.Apply(hoverPatch2);
+            var (hoverOk2, hoverMsg2) = QScope.Arch.Html.WebPatcher.Apply(hoverPatch2);
             string hoverCssAfter = File.ReadAllText(Path.Combine(hoverDir, "s.css"));
             int hoverRuleCount = hoverCssAfter.Split("#only:hover").Length - 1;
             Check("悬浮回写：再改一次合并进同一条规则（不重复追加）",
                 hoverOk2 && hoverRuleCount == 1 && hoverCssAfter.Contains("color: #FFFFFF;"),
                 $"{hoverMsg2} / 规则数={hoverRuleCount}");
 
-            var hoverPatch3 = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+            var hoverPatch3 = QScope.Arch.Html.WebPatcher.Build(hoverDir, new[]
             {
-                new QScope.Host.Web.WebPatcher.Change
+                new QScope.Arch.Html.WebPatcher.Change
                 {
                     PagePath = "p.html", ElementPath = "body > div:nth-of-type(2)",
                     Prop = "hover:color", Value = "#FFFFFF", TagAttr = "div", ClassAttr = "card",
@@ -1251,9 +1251,9 @@ public static class Program
         File.WriteAllText(Path.Combine(hoverDir, "tw.html"),
             "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head><body>"
             + "<div class=\"p-4 mt-2 bg-[#123456]\" id=\"tw\">x</div></body></html>");
-        var twPatch = QScope.Host.Web.WebPatcher.Build(hoverDir, new[]
+        var twPatch = QScope.Arch.Html.WebPatcher.Build(hoverDir, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "tw.html", ElementPath = "body > div", IdAttr = "tw",
                 ClassAttr = "p-4 mt-2 bg-[#123456]",
@@ -1297,9 +1297,9 @@ public static class Program
     {
         string identityHtml = "<html><body><div><span id=\"first\"></span><span id=\"actual\"></span></div></body></html>";
         File.WriteAllText(Path.Combine(regressionRoot, "identity.html"), identityHtml, System.Text.Encoding.UTF8);
-        var drift = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        var drift = QScope.Arch.Html.WebPatcher.Build(regressionRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "identity.html", ElementPath = "body > div > span:nth-of-type(2)",
                 Prop = "color", Value = "red", TagAttr = "SPAN", IdAttr = "", ClassAttr = "",
@@ -1322,20 +1322,20 @@ public static class Program
             "/* @import \"orphan.css\"; */ @import \"theme.css\"; .x { content: \"@import 'orphan.css'\"; } @import \"orphan.css\";");
         File.WriteAllText(Path.Combine(regressionRoot, "styles", "theme.css"), "#target { color: black; }");
         File.WriteAllText(Path.Combine(regressionRoot, "orphan.css"), "#other { color: black; }");
-        var linkedPatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        var linkedPatch = QScope.Arch.Html.WebPatcher.Build(regressionRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "linked.html", ElementPath = "body > div:nth-of-type(1)",
                 Prop = "color", Value = "#00AA33", IdAttr = "target", TagAttr = "div",
             },
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "linked.html", ElementPath = "body > div:nth-of-type(2)",
                 Prop = "color", Value = "#123456", IdAttr = "other", TagAttr = "div",
             },
         });
-        var (linkedOk, linkedMessage) = QScope.Host.Web.WebPatcher.Apply(linkedPatch);
+        var (linkedOk, linkedMessage) = QScope.Arch.Html.WebPatcher.Apply(linkedPatch);
         Check("只修改页面 link/@import 可达的 CSS，孤立 CSS 回退内联",
             linkedOk && File.ReadAllText(Path.Combine(regressionRoot, "styles", "theme.css")).Contains("#00AA33") &&
             File.ReadAllText(Path.Combine(regressionRoot, "orphan.css")).Contains("color: black") &&
@@ -1344,26 +1344,26 @@ public static class Program
 
         File.WriteAllText(Path.Combine(regressionRoot, "quote.html"),
             "<html><body><p style='color: red'>Q</p></body></html>");
-        var quotePatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        var quotePatch = QScope.Arch.Html.WebPatcher.Build(regressionRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "quote.html", ElementPath = "body > p", Prop = "font-family",
                 Value = "'QScope Font'", TagAttr = "p",
             },
         });
-        var (quoteOk, quoteMessage) = QScope.Host.Web.WebPatcher.Apply(quotePatch);
+        var (quoteOk, quoteMessage) = QScope.Arch.Html.WebPatcher.Apply(quotePatch);
         string quoteAfter = File.ReadAllText(Path.Combine(regressionRoot, "quote.html"));
         Check("合并 style 时保留单引号并转义属性内容",
             quoteOk && quoteAfter.Contains("style='color: red; font-family: &#39;QScope Font&#39;;'") &&
-            QScope.Host.Web.HtmlLocator.FindByPath(QScope.Host.Web.HtmlLocator.Parse(quoteAfter), "body > p") != null,
+            QScope.Arch.Html.HtmlLocator.FindByPath(QScope.Arch.Html.HtmlLocator.Parse(quoteAfter), "body > p") != null,
             quoteMessage + " " + quoteAfter);
 
         File.WriteAllText(Path.Combine(regressionRoot, "nested.html"),
             "<html><body><div id=\"wrap\"><span>child</span></div></body></html>");
-        var nestedPatch = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        var nestedPatch = QScope.Arch.Html.WebPatcher.Build(regressionRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "nested.html", ElementPath = "body > div", Prop = "text", Value = "replaced", IdAttr = "wrap",
             },
@@ -1371,9 +1371,9 @@ public static class Program
         Check("无直接文本的父元素不删除子元素",
             nestedPatch.TotalEdits == 0 && nestedPatch.Skipped.Any(s => s.Contains("直接文本")));
 
-        var traversal = QScope.Host.Web.WebPatcher.Build(regressionRoot, new[]
+        var traversal = QScope.Arch.Html.WebPatcher.Build(regressionRoot, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "%2e%2e/escape.html", ElementPath = "body > p", Prop = "color", Value = "red",
             },
@@ -1383,13 +1383,13 @@ public static class Program
         string utf16File = Path.Combine(regressionRoot, "utf16.html");
         var utf16 = new System.Text.UnicodeEncoding(false, true, true);
         File.WriteAllBytes(utf16File, utf16.GetPreamble().Concat(utf16.GetBytes("<p>雪</p>")).ToArray());
-        var utf16Read = QScope.Host.Web.WebPatcher.ReadText(utf16File);
+        var utf16Read = QScope.Arch.Html.WebPatcher.ReadText(utf16File);
         Check("保留 UTF-16 LE BOM 编码", utf16Read.text == "<p>雪</p>" && utf16Read.encoding == "utf-16le" && utf16Read.hasBom);
 
         string metaFile = Path.Combine(regressionRoot, "meta.html");
         byte[] metaBytes = System.Text.Encoding.ASCII.GetBytes("<meta charset=\"windows-1252\"><p>caf").Concat(new byte[] { 0xE9 }).ToArray();
         File.WriteAllBytes(metaFile, metaBytes);
-        Check("按 HTML meta charset 读取非 UTF-8", QScope.Host.Web.WebPatcher.ReadText(metaFile).text.EndsWith("café"));
+        Check("按 HTML meta charset 读取非 UTF-8", QScope.Arch.Html.WebPatcher.ReadText(metaFile).text.EndsWith("café"));
 
         string firstFile = Path.Combine(regressionRoot, "first.txt");
         string lockedFile = Path.Combine(regressionRoot, "locked.txt");
@@ -1397,7 +1397,7 @@ public static class Program
         byte[] lockedBytes = System.Text.Encoding.UTF8.GetBytes("locked");
         File.WriteAllBytes(firstFile, firstBytes);
         File.WriteAllBytes(lockedFile, lockedBytes);
-        var rollbackPatch = new QScope.Host.Web.WebPatcher.PatchResult
+        var rollbackPatch = new QScope.Arch.Html.WebPatcher.PatchResult
         {
             Root = regressionRoot,
             Files = new()
@@ -1410,7 +1410,7 @@ public static class Program
         };
         using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            var (rollbackOk, rollbackMessage) = QScope.Host.Web.WebPatcher.Apply(rollbackPatch);
+            var (rollbackOk, rollbackMessage) = QScope.Arch.Html.WebPatcher.Apply(rollbackPatch);
             Check("多文件后续替换失败时还原先前文件原始 bytes 并清理临时文件",
                 !rollbackOk && File.ReadAllBytes(firstFile).SequenceEqual(firstBytes) &&
                 File.ReadAllBytes(lockedFile).SequenceEqual(lockedBytes) &&
@@ -1431,7 +1431,7 @@ public static class Program
     // 6) 浏览器进程故障日志节流（纯逻辑，不需要真实浏览器）
     Console.WriteLine("---- 故障日志节流 ----");
     {
-        var t = new QScope.Host.Web.BrowserFailureThrottle(TimeSpan.FromSeconds(10), everyNth: 50);
+        var t = new QScope.Arch.Html.BrowserFailureThrottle(TimeSpan.FromSeconds(10), everyNth: 50);
         var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // 同类故障连续 49 次：只有第 1 次应写日志（第 50 次才再次汇报）
@@ -1447,8 +1447,8 @@ public static class Program
         var (r50, c50) = t.Register("UtilityProcessExited", fatal: false, t0.AddMilliseconds(49));
         Check("第 50 次周期汇报并带累计次数", r50 && c50 == 50, $"report={r50} repeat={c50}");
         Check("周期汇报文案含累计次数",
-            QScope.Host.Web.BrowserFailureThrottle.Format("UtilityProcessExited", c50).Contains("50"),
-            QScope.Host.Web.BrowserFailureThrottle.Format("UtilityProcessExited", c50));
+            QScope.Arch.Html.BrowserFailureThrottle.Format("UtilityProcessExited", c50).Contains("50"),
+            QScope.Arch.Html.BrowserFailureThrottle.Format("UtilityProcessExited", c50));
 
         // 换一种故障类型：立即汇报（计数重置）
         var (rNew, cNew) = t.Register("RenderProcessExited", fatal: false, t0.AddMilliseconds(60));
@@ -1459,21 +1459,21 @@ public static class Program
         Check("超出时间窗后立即汇报", rWin && cWin == 1, $"report={rWin} repeat={cWin}");
 
         // 致命故障永远立即汇报（即使同类且频率很高）
-        var t2 = new QScope.Host.Web.BrowserFailureThrottle(TimeSpan.FromSeconds(10), everyNth: 50);
+        var t2 = new QScope.Arch.Html.BrowserFailureThrottle(TimeSpan.FromSeconds(10), everyNth: 50);
         t2.Register("BrowserProcessExited", fatal: true, t0);
         var (rFatal, cFatal) = t2.Register("BrowserProcessExited", fatal: true, t0.AddMilliseconds(1));
         Check("致命故障不被节流（每次都汇报）", rFatal && cFatal == 2, $"report={rFatal} repeat={cFatal}");
     }
 
     // 7) 树合并逻辑（暴露 WebStudioWindow 空树问题的证据测试）
-    Console.WriteLine("---- 树合并 ----");    var rootList = new System.Collections.ObjectModel.ObservableCollection<QScope.Host.Web.WebNode>();
-    var incoming = new List<QScope.Host.Web.WebNode>
+    Console.WriteLine("---- 树合并 ----");    var rootList = new System.Collections.ObjectModel.ObservableCollection<QScope.Arch.Html.WebNode>();
+    var incoming = new List<QScope.Arch.Html.WebNode>
     {
         new() { Path = "body > header", Tag = "HEADER" },
         new() { Path = "body > main", Tag = "MAIN" },
         new() { Path = "body > footer", Tag = "FOOTER" },
     };
-    QScope.Host.Web.WebTreeMerge.Merge(rootList, incoming);
+    QScope.Arch.Html.WebTreeMerge.Merge(rootList, incoming);
     Check("首次合并后树应保留 3 个顶层节点", rootList.Count == 3, $"实际 {rootList.Count} 个");
 
     // 8) 数值样式单位：面板发送纯数字时 CSS 是否生效（证据测试）
@@ -1511,7 +1511,7 @@ public static class Program
         ((System.Windows.Controls.Grid)window.Content).Children.Add(wvUrl);
         try
         {
-            var bridge = new QScope.Host.Web.WebBridge();
+            var bridge = new QScope.Arch.Html.WebBridge();
             await bridge.OpenUrlAsync(wvUrl, $"http://127.0.0.1:{port}/");
 
             bool probeReady = false;
@@ -1600,7 +1600,7 @@ public static class Program
 
         // 预览定位：截图脚本复用 __qscope.resolve（这里只验证矩形能取到）
         var rect = await cv.ExecuteScriptAsync(
-            QScope.Host.Web.WebBridge.BuildElementRectScript("body > my-card >>> h3"));
+            QScope.Arch.Html.WebBridge.BuildElementRectScript("body > my-card >>> h3"));
         Check("元素预览：跨文档路径能取到矩形（走 __qscope.resolve）",
             rect.Contains("\"w\":") && !rect.Contains("null"), rect.Length > 120 ? rect[..120] : rect);
 
@@ -1615,9 +1615,9 @@ public static class Program
             setHoverCross);
 
         // 回写：跨文档路径必须明确 Skipped——shadow 内容是脚本渲染的，iframe 内容在另一文档
-        var crossPatch = QScope.Host.Web.WebPatcher.Build(root, new[]
+        var crossPatch = QScope.Arch.Html.WebPatcher.Build(root, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "index.html", ElementPath = "body > my-card >>> h3",
                 Prop = "color", Value = "#00AA33",

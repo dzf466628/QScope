@@ -16,5 +16,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\host\QScope.Host\QScope.Host.csproj"/>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj"/>
+    <Using Include="QScope.Arch.Android"/>
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj"/>
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"/>
   </ItemGroup>
+
+  <!-- 离屏冒烟也要看到真实包布局，才能验证「支持的架构」窗口的磁盘包区块 -->
+  <Import Project="..\..\build\ArchPacks.targets" />
 </Project>

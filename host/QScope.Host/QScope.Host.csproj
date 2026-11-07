@@ -28,22 +28,43 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 网页工程模式：内嵌浏览器。打开工程时会先探测 WebView2 运行时
-         （WebBridge.EnsureRuntimeAvailable），缺失时给出安装指引 -->
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
-    <!-- MCP screenshot 工具：对目标程序窗口区域 GDI 截屏（Windows 专用，仅在 MCP 截图路径使用） -->
-    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+    <!-- 共享契约与节点模型：功能包也要用同一套类型，所以从主壳拆到独立程序集 -->
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <!-- HTML 功能包（P2 第一步：纯逻辑已搬出；控制器/桥仍暂留主壳） -->
+    <!-- 网页功能包：只保留构建顺序，不参与编译。
+         主壳只依赖 SDK 的 IWebModeController，运行时从 plugins/qscope.arch.html/ 反射创建。 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <!-- Android 功能包：只保留构建顺序，不参与编译。
+         主壳只依赖 SDK 的 IAndroidWorkspace，运行时从 plugins/qscope.arch.android/ 创建。 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
+                      ReferenceOutputAssembly="false" />
+
+    <!-- PyQt 功能包：只保留构建顺序，不参与编译。
+         主壳只依赖 SDK 的 IProbeSession，运行时从 plugins/qscope.arch.pyqt/ 反射创建。 -->
+    <ProjectReference Include="..\..\plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 全局 using：节点模型/工程记录在 SDK 命名空间里，逐个文件加太吵 -->
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 内嵌浏览器与 System.Drawing 都已随 HTML 功能包：宿主不再直接依赖 WebView2 -->
     <!-- 安卓无线调试的二维码配对：QR 内容为 WIFI:T:ADB;S:服务名;P:配对码;;
          用 PngByteQRCode（纯托管、不依赖 System.Drawing / GDI+），离屏与高分屏都不会出问题 -->
-    <PackageReference Include="QRCoder" Version="1.8.1" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 界面内使用的 Logo（窗口标题栏图标 + 界面展示） -->
     <Resource Include="Assets\QScope.png" />
     <Resource Include="Assets\QScope.ico" />
-    <!-- 网页探测注入脚本（打包进程序集，运行时以 pack URI 读取） -->
-    <Resource Include="Web\inject\probe.js" />
+    <!-- 网页探测脚本已随 HTML 功能包走（嵌入资源），主壳不再打包 probe.js -->
   </ItemGroup>
+
+  <!-- 构建后把功能包整理成 plugins/<id>/ 布局（与安装后的结构一致，供扫描器/加载器使用） -->
+  <Import Project="..\..\build\ArchPacks.targets" />
 
 </Project>

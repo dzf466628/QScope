@@ -33,15 +33,99 @@ from pathlib import Path
 
 try:
     # 版本号与主壳同源（仓库根 / 发布目录的 VERSION 文件，csproj 也读它）。
-    # 这里不写死：写死就会漂——2026-11-03 之前这里停在 1.1.0，主壳已经 1.3.12，
-    # MCP 客户端握手时看到的版本和用户装的对不上。
+    # 探针已随 PyQt 包发布，host 的 agent/ 里不再有 qscope_probe，所以这里不能只靠导入。
     from qscope_probe import __version__ as QSCOPE_VERSION
-except Exception:  # 单独拷走 mcp_server.py 时也能跑，只是版本号退化
-    QSCOPE_VERSION = "0.0.0-dev"
+except Exception:
+    try:
+        QSCOPE_VERSION = (Path(__file__).resolve().parent.parent / "VERSION").read_text(
+            encoding="utf-8").strip() or "0.0.0-dev"
+    except Exception:  # 单独拷走 mcp_server.py 时也能跑，只是版本号退化
+        QSCOPE_VERSION = "0.0.0-dev"
 
 SNAPSHOT = Path(os.environ.get("TEMP", os.path.expanduser("~"))) / "qscope-mcp" / "tree.json"
 # 安卓界面快照：宿主抓一次 uiautomator dump 后落一份扁平节点表，这里只读。
 ANDROID_SNAPSHOT = SNAPSHOT.parent / "android.json"
+
+# ---- 功能包感知：哪些工具随包出现 ----
+# 主壳从 plugins/<id>/arch.json 加载架构；服务端与主壳同目录，直接读同一份清单，
+# 不另外维护"装了哪些包"的状态（两份状态必然漂）。
+# 测试/便携布局可以用 QSCOPE_PLUGINS_DIR 指定别的目录。
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _plugins_dir() -> Path:
+    """插件目录：环境变量优先；其次服务端同级的 plugins/；最后当前目录的 plugins/。
+
+    单独拷走 `mcp_server.py` 时前两者都不存在，此时按"没装任何包"处理——
+    基础工具仍可用，只是 android_* 不出现（比崩掉或误报可用更合理）。
+    """
+    override = os.environ.get("QSCOPE_PLUGINS_DIR")
+    if override:
+        return Path(override)
+    for candidate in (ROOT_DIR / "plugins", Path.cwd() / "plugins"):
+        if candidate.is_dir():
+            return candidate
+    return ROOT_DIR / "plugins"
+
+
+PLUGINS_DIR = _plugins_dir()
+
+# 工具 → 依赖的功能包 id。没登记的工具始终可用（PyQt 探针是主壳基础能力）。
+TOOL_REQUIRES = {
+    "android_grab": "qscope.arch.android",
+    "get_android_tree": "qscope.arch.android",
+}
+
+
+def installed_arch_ids() -> set[str]:
+    """扫 plugins/*/arch.json 的 id。读不到就当没装——工具少一个比服务端崩了强。"""
+    ids: set[str] = set()
+    try:
+        for manifest in PLUGINS_DIR.glob("*/arch.json"):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+                pid = data.get("id")
+                if isinstance(pid, str) and pid:
+                    ids.add(pid)
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    return ids
+
+
+def pack_tool_defs() -> list[dict]:
+    """扫 plugins/*/mcp.json 的工具声明：包自带工具的**唯一来源**。"""
+    tools: list[dict] = []
+    seen: set[str] = set()
+    try:
+        for manifest in PLUGINS_DIR.glob("*/mcp.json"):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+            for tool in data.get("tools") or []:
+                name = tool.get("name") if isinstance(tool, dict) else None
+                if isinstance(name, str) and name and name not in seen:
+                    seen.add(name)
+                    tools.append(tool)
+    except OSError:
+        pass
+    return tools
+
+
+def available_tools() -> list[dict]:
+    """内置工具（按已安装包过滤）+ 包自带工具。"""
+    ids = installed_arch_ids()
+    tools = [t for t in TOOLS
+             if TOOL_REQUIRES.get(t["name"]) is None or TOOL_REQUIRES.get(t["name"]) in ids]
+    names = {t["name"] for t in tools}
+    for tool in pack_tool_defs():
+        if tool["name"] not in names:
+            tools.append(tool)
+            names.add(tool["name"])
+    return tools
+
 
 INSTRUCTIONS = (
     "这是 QScope（界面探测器）：它能把运行中的 PyQt 程序 / 网页的控件树读出来。"
@@ -424,13 +508,21 @@ def tool_screenshot(args: dict) -> dict | str:
     return result
 
 
-DESIGN_LIB = Path(__file__).resolve().parent / "design-md"
+def _find_design_lib() -> Path:
+    """设计库位置：可选资源包 plugins/*/design-md 优先，退回 agent/design-md。"""
+    root = Path(__file__).resolve().parent.parent
+    for candidate in sorted((root / "plugins").glob("*/design-md/index.json")):
+        return candidate.parent
+    return Path(__file__).resolve().parent / "design-md"
+
+
+DESIGN_LIB = _find_design_lib()
 
 
 def _design_index() -> dict:
     path = DESIGN_LIB / "index.json"
     if not path.exists():
-        raise RuntimeError("随包设计库缺失（design-md/index.json 不存在）——请重新安装 QScope")
+        raise RuntimeError("设计库未安装（index.json 不存在）——可在「支持的架构」安装设计库资源包")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -656,14 +748,28 @@ def main() -> None:
         elif method == "tools/list":
             write(json.dumps({
                 "jsonrpc": "2.0", "id": msg_id,
-                "result": {"tools": TOOLS},
+                "result": {"tools": available_tools()},
             }, ensure_ascii=False))
         elif method == "tools/call":
             params = req.get("params") or {}
             name = params.get("name", "")
             args = params.get("arguments") or {}
             handler = HANDLERS.get(name)
+            required = TOOL_REQUIRES.get(name)
+            if required is not None and required not in installed_arch_ids():
+                _reply_error(msg_id,
+                             f"工具 {name} 需要功能包 {required}，当前未安装。"
+                             "可在 QScope「工具 → 支持的架构…」安装后重启 QScope 与 MCP 客户端。")
+                continue
             if handler is None:
+                # 包自带工具：声明在包的 mcp.json 里，执行走同一条命令通道，
+                # 由主壳转给实现 IMcpCommandHandler 的包。
+                if any(t.get("name") == name for t in pack_tool_defs()):
+                    try:
+                        _reply(msg_id, _send_command(name, args))
+                    except Exception as ex:  # noqa: BLE001
+                        _reply_error(msg_id, f"工具执行异常：{ex!r}")
+                    continue
                 write(json.dumps({
                     "jsonrpc": "2.0", "id": msg_id,
                     "error": {"code": -32601, "message": f"未知工具：{name}"},

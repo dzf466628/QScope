@@ -20,7 +20,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
-using QScope.Host.Web;
+using QScope.Arch.Html;
 
 internal static class Program
 {

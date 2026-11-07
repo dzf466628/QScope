@@ -9,7 +9,7 @@ using System.Windows.Controls.Primitives;
 using QScope.Host;
 using QScope.Host.Models;
 using QScope.Host.Services;
-using QScope.Host.Web;
+using QScope.Sdk;
 
 internal static class ScenesQt
 {

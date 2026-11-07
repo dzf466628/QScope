@@ -4,7 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using QScope.Host.Web;
+using QScope.Arch.Html;
 
 // 网页模式验收：在**任意**网页工程上跑完整链路（不依赖 demo-web 的具体结构）。
 //

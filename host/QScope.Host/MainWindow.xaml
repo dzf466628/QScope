@@ -93,7 +93,7 @@
                     <Setter TargetName="KindBadge" Property="Background" Value="#1F7A5A"/>
                 </DataTrigger>
                 <!-- Android 工程：蓝紫底，和 PyQt 的玫红、HTML 的绿拉开色相 -->
-                <DataTrigger Binding="{Binding KindLabel}" Value="安卓">
+                <DataTrigger Binding="{Binding KindLabel}" Value="Android">
                     <Setter TargetName="KindBadge" Property="Background" Value="#2F5FA8"/>
                 </DataTrigger>
                 <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
@@ -209,7 +209,10 @@
             </EventTrigger>
         </Grid.Triggers>
         <Grid.RowDefinitions>
-            <RowDefinition Height="80"/>
+            <!-- 顶部一行装「菜单 + 会话栏」两块：菜单常显（首页也要能点开），
+                 会话栏只在工程内显示。高度用 Auto，首页折叠会话栏后这一行
+                 会自己缩到菜单高度，不必为首页再维护一个固定值。 -->
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="28"/>
         </Grid.RowDefinitions>
@@ -246,11 +249,11 @@
                 </Menu.ItemsPanel>
                 <MenuItem Header="工程">
                     <MenuItem Header="打开工程…" Click="MenuOpenProject_Click"/>
-                    <MenuItem Header="按网址打开（dev server 只读）…" Click="MenuOpenUrl_Click"/>
-                    <MenuItem Header="返回工程库" Click="BtnHome_Click"/>
+                    <MenuItem x:Name="MenuOpenUrl" Header="按网址打开（dev server 只读）…" Click="MenuOpenUrl_Click"/>
+                    <MenuItem x:Name="MenuHomeItem" Header="返回工程库" Click="BtnHome_Click"/>
                 </MenuItem>
 
-                <MenuItem Header="运行">
+                <MenuItem x:Name="MenuRun" Header="运行">
                     <MenuItem Header="启动注入" Click="BtnStart_Click"
                               IsEnabled="{Binding IsEnabled, ElementName=BtnStart}"/>
                     <MenuItem Header="停止" Click="BtnStop_Click"
@@ -260,7 +263,7 @@
                               IsEnabled="{Binding IsEnabled, ElementName=BtnRefresh}"/>
                 </MenuItem>
 
-                <MenuItem Header="编辑">
+                <MenuItem x:Name="MenuEdit" Header="编辑">
                     <MenuItem Header="拾取元素" InputGestureText="Ctrl+P" Click="MenuPick_Click"/>
                     <MenuItem Header="撤销上一条改动" InputGestureText="Ctrl+Z" Click="MenuUndo_Click"/>
                     <Separator Style="{StaticResource MenuSeparatorStyle}"/>
@@ -283,6 +286,7 @@
                 </MenuItem>
 
                 <MenuItem Header="工具" SubmenuOpened="ToolsMenu_Opened">
+                    <MenuItem Header="支持的架构…" Click="MenuArchitectures_Click"/>
                     <MenuItem Header="MCP 接入…" Click="MenuMcp_Click"/>
                     <MenuItem Header="连接 Android 设备…" Click="MenuAndroidConnect_Click"/>
                     <Separator Style="{StaticResource MenuSeparatorStyle}"/>
@@ -300,7 +304,10 @@
             </Menu>
             </Border>
 
-            <Grid DockPanel.Dock="Top" Margin="14,0">
+            <!-- 会话栏：Logo / 工程名 / 启动 / 停止 / 抓取 / 拾取 / 保存。
+                 只在工程内显示；首页由 SyncProjectGate() 折叠，菜单保持可见。 -->
+            <Grid x:Name="SessionBar" DockPanel.Dock="Top" Margin="14,0" MinHeight="52"
+                  Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
@@ -618,11 +625,12 @@
         </Border>
 
         <!-- ==================== 首页：工程库 ====================
-             作为根 Grid 的最后一个子节点，跨满所有行列并带不透明背景，
-             从而盖住整个工作区 —— 这样现有工作区的 XAML 一行都不用改。
+             作为工作区的最后一层子节点，带不透明背景盖住工作区与状态栏 —— 这样
+             工作区的 XAML 一行都不用改。**只从第 1 行开始**（Row=1）：第 0 行是
+             菜单栏，首页也要能用，所以不再连菜单一起盖。
              注意：WebView2 是原生子窗口（HwndHost），Z 序上会盖住 WPF 内容，
              所以回首页时必须先把浏览器从可视树里摘掉（见 ShowLibrary）。 -->
-        <Grid x:Name="LibraryRoot" Grid.Row="0" Grid.RowSpan="3"
+        <Grid x:Name="LibraryRoot" Grid.Row="1" Grid.RowSpan="2"
               Grid.Column="0" Grid.ColumnSpan="5"
               Background="{StaticResource BgBrush}" Visibility="Collapsed">
             <Grid.RowDefinitions>

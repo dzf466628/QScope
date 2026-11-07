@@ -153,12 +153,8 @@ public sealed class ThemedDialogWindow : Window
         Grid.SetColumn(titleText, 1);
         head.Children.Add(titleText);
 
-        var close = new Button
-        {
-            Content = "✕", Width = 26, Height = 22, Margin = new Thickness(10, 0, 0, 0),
-            Foreground = dim, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand, Focusable = false, ToolTip = "关闭（Esc）",
-        };
+        var close = QScope.Sdk.ModalShell.CloseButton(26, 22);
+        close.Margin = new Thickness(10, 0, 0, 0);
         close.Click += (_, _) => { Result = DialogChoice.Cancel; Close(); };
         Grid.SetColumn(close, 2);
         head.Children.Add(close);

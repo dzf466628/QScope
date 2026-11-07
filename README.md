@@ -129,8 +129,9 @@ start.bat publish          # 输出到 dist\QScope
 ```powershell
 git clone https://github.com/dzf466628/QScope.git
 cd QScope
-start.bat                  # 自动探测 dotnet、增量编译后启动（需 .NET 8 SDK）
-start.bat --no-build       # 跳过编译直接启动
+start.bat                  # 直接启动现有构建（不编译；首次或改代码后用 start.bat build）
+start.bat build            # 先编译再启动
+start.bat --no-build       # 等同默认，保留旧习惯
 ```
 
 ### 启用 MCP 服务器
@@ -251,10 +252,12 @@ React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但
 这样"什么状态下能点什么"永远和真实能力一致，不会出现"菜单里能点、点了没反应"。
 左侧图标栏仍然保留（高频操作），菜单是它的分类补充。
 
-> **MCP 已可用（14 个工具）**：读取（get_tree / get_node / find_nodes / get_meta）、
+> **MCP 已可用（17 个工具，按已安装功能包裁剪）**：读取（get_tree / get_node / find_nodes / get_meta）、
 > 截屏（screenshot，直接返回 PNG）、修改（set_property，仅 PyQt）、回写（save_patch）、
 > 控制（undo / reload / start_app / stop_app / open_in_editor）、
-> 设计参考（list_design_systems / get_design_system）。
+> 设计参考（list_design_systems / get_design_system）、
+> 安卓内置（android_grab / get_android_tree）、**安卓包自带**（android_tap，声明在 `mcp.json`）。
+> 安卓包不在时，这三个工具一起从 tools/list 消失。
 > 数据协议是文件：主壳每次抓树后导出快照到 `%TEMP%\qscope-mcp\tree.json`，服务端只读该文件，
 > 不监听端口。把「工具 → MCP 接入」里的配置加进 Claude Desktop / Cursor 即可。
 
@@ -557,14 +560,14 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 | `QScope.Host.csproj` | 工程配置：net8.0-windows、启用 WPF、`ApplicationIcon` 指向 `Assets/QScope.ico`，并把 Logo 图片作为 Resource 打包。 |
 | `App.xaml` | **全局视觉资源**：深色配色（深灰底 + 白字 + 玫红主色）、按钮（平滑悬停 + 按压缩放）、拾取开关、文本框、TreeView 及自绘 TreeViewItem 模板（展开三角 + 选中玫红整行）、动画勾选框、深色气泡、纤细滚动条、圆角分组框等样式。 |
 | `App.xaml.cs` | **全局异常兜底**：UI 线程异常写 `%APPDATA%\QScope\crash.log` 并弹窗，避免程序无声崩溃。 |
-| `MainWindow.xaml` | **主界面布局**：顶部会话栏（选工程 / Python / 启动 / 停止 / 重抓 / 拾取 / 保存 / 内部窗口开关 / 状态点）、左侧控件树（含搜索框）、右侧属性检查器、底部日志。 |
+| `MainWindow.xaml` | **主界面布局**：顶部菜单栏（工程 / 运行 / 编辑 / 视图 / 工具 / 帮助，首页也可见）+ 会话栏（选工程 / Python / 启动 / 停止 / 重抓 / 拾取 / 保存 / 内部窗口开关 / 状态点，只在工程内显示）、左侧控件树（含搜索框）、右侧属性检查器、底部日志。 |
 | `MainWindow.xaml.cs` | **主界面逻辑**（约 2600 行，partial 拆分入口）：渲染控件树（保留展开/选中、虚拟化下延迟恢复选中）、模式切换、工程/Python 探测、提交 `SET`、设置还原与保存；其余按职责拆到四个 partial 文件（见下）。 |
 | `MainWindow.Props.cs` | **属性检查器**：`RenderProps` 全家与编辑器工厂（文本框、数字框、颜色块+取色器、加粗勾选、边距/间距/拉伸、富文本编辑）。 |
 | `MainWindow.Mcp.cs` | **MCP 反向通道**：会话令牌、树快照导出、命令轮询与全部工具实现（screenshot / find_nodes / save_patch / start / stop…）。 |
 | `MainWindow.PatchPreview.cs` | **源码回写预览**：`PATCH_ALL` 差异弹窗、确认落盘、VS Code 打开定位；PyQt 模式撤销（Ctrl+Z）。 |
-| `MainWindow.PythonLocator.cs` | **Python 解释器定位**：venv 约定 → 注册表 → py 启动器 → PATH，全部 static 纯逻辑。 |
-| `Models/UiNode.cs` | **数据模型**：`UiNode`（控件节点，含显示标题/图标等绑定字段）、`TreeSnapshot`、字体/布局/尺寸模型、`PatchEdit`（一条改动，含多行 `EndLine`）、`SourcePatch` 与多文件补丁 `MultiFilePatch`。 |
-| `Services/ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
+| `MainWindow.PythonLocator.cs` | **选择解释器**的界面动作（`OpenFileDialog` + 回填）；探测逻辑已迁到 `plugins/QScope.Arch.PyQt/PythonLocator.cs`。 |
+| `sdk/QScope.Sdk/Models/UiNode.cs` | **数据模型（P2 起移入 SDK）**：`UiNode`（控件节点，含显示标题/图标等绑定字段）、`TreeSnapshot`、字体/布局/尺寸模型、`PatchEdit`（一条改动，含多行 `EndLine`）、`SourcePatch` 与多文件补丁 `MultiFilePatch`。宿主与功能包共用同一套类型。 |
+| `plugins/QScope.Arch.PyQt/ProbeSession.cs` | **进程与会话管理**（P2 起在 PyQt 功能包里）：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。 |
 | `Services/AppSettings.cs` | **设置持久化**：记住上次工程目录、Python、窗口位置、是否显示内部窗口；存 `%APPDATA%\QScope\settings.json`，读写失败静默降级。 |
 | `Views/ColorPickerDialog.cs` | **取色弹窗**：深色风格，40 个预设色板 + R/G/B 滑杆 + 实时预览；小白点色块即可，无需懂颜色编码。 |
 | `Views/UrlOpenDialog.cs` | **「按网址打开」输入窗**：只收 http/https，回车即开；并把"这是只读会话、不回写源码"写在窗口里，不让人事后才发现保存按钮点不亮。 |
@@ -573,28 +576,67 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 | `Services/CrashPopupThrottle.cs` | **崩溃弹窗限流**：纯时间逻辑，30 秒内最多一次，被压掉的次数在下次弹窗里合并说明；HostSmoke 直接喂时间戳验证。 |
 | `Assets/QScope.png` / `QScope.ico` | 软件 Logo（根目录 `QScope.png` 生成）：ico 含 16/24/32/48/64/128/256 多尺寸，用于 exe、任务栏、标题栏及界面展示。 |
 
+### 共享契约 `sdk/QScope.Sdk/`（P2 起，net8.0-windows）
+
+| 文件 | 作用与思路 |
+|---|---|
+| `QScope.Sdk.csproj` | **契约程序集**：主壳与功能包共用同一套类型。宿主通过 ProjectReference 引用；功能包（P3 起）按 `apiVersion` 动态加载。 |
+| `Contracts/ArchitectureContracts.cs` | **功能包契约**：`IArchitectureDescriptor`（清单 + 分型器）/ `IProbeEngineProvider` / `IWebEngineProvider` / `EngineUi` / `IProjectProbe` / `IHostServices` / `ArchitectureManifest`。引擎由能力接口提供，主壳只认接口。
+| `Contracts/ArchitectureManifestReader.cs` | **清单读取与校验**：解析 `arch.json`，检查 id 合法性、apiVersion 是否等于主壳、入口程序集是否存在；安装与加载共用同一套规则。 |
+| `Contracts/ArchitecturePackageScanner.cs` | **已安装包扫描**：遍历 `plugins/<id>/arch.json`，只发现与校验、不加载程序集；「支持的架构」窗口用它列磁盘包与不可用原因。 |
+| `Models/UiNode.cs` | 控件/元素节点模型（原 `host/QScope.Host/Models/`）。 |
+| `Models/ProjectRecord.cs` | 工程记录与它自己的界面状态（原 `Services/ProjectStore.cs` 顶部）；落盘仍由宿主的 `ProjectStore` 负责。 |
+| `Models/AndroidUiNode.cs` | 安卓无障碍树节点（原 `Services/AndroidUiDump.cs` 顶部）；XML 解析仍留在宿主。 |
+| `Models/ChangeRecords.cs` | 改动历史的数据模型（`ChangeEdit` / `ChangeFile` / `ChangeEntry`）；历史文件仍在宿主的 `ChangeHistory` 里读写。 |
+| `HistoryPolicy.cs` | 历史/备份保留条数（50）的单一来源：宿主、网页写回与探针 `QSCOPE_HISTORY_KEEP` 都读它。 |
+| `Services/EntryProbe.cs` / `TaskTimeout.cs` | 工程分型与异步超时上限；网页功能包也要用，故下沉。 |
+| `Ui/ModalShell.cs` | **弹窗外壳**：标题栏 / 关闭键 / 主题色 / Section / Row / Divider。主壳与功能包共用，改一次配色全部生效。 |
+| `Services/IProbeSession.cs` / `AgentLocator.cs` | **探针会话契约**与 agent 目录定位：主壳只依赖接口，PyQt 包提供实现（主壳不再静态引用该包）。 |
+| `Contracts/IWebModeController.cs` | **网页模式契约**：`IWebModeController` + 只读节点视图 `IWebNode` / `IWebNodeStyle`。主壳只读 Tag/IdAttr/Style，完整 DOM 模型仍在功能包里。 |
+| `Contracts/IAndroidWorkspace.cs` | **安卓门面**：连接状态、树、命中测试、点击、布局索引、截图、触摸拾取、MCP 快照、对话框入口；呈现仍留在主壳。 |
+| `Services/PythonLocator.cs` | **解释器定位与自检**：venv → 注册表 → 常见目录 → py 启动器 → PATH；`ProbePyQtAsync` 提前 import 一次 PyQt6（结果按 exe 路径 + 修改时间缓存）。 |
+| `Ui/PropInput.cs` | 字体目录、输入框属性键、对齐归一、数值步进：两种模式的属性面板共用。 |
+| `Ui/DebouncedCommit.cs` | 「停顿即提交」绑定（300ms 防抖 + 回车 + 失焦兜底）。 |
+| `Profiling/ElementProfile.cs` / `UiNodeFacts.cs` | 元素分类与"节点 → 分类输入"的翻译，PyQt 与网页共用同一套词汇。 |
+
 ### 根目录
 
 | 文件 | 作用 |
 |---|---|
-| `start.bat` | 一键启动：自动探测 dotnet、增量编译后运行；支持 `--no-build` / `--build`；`test` / `e2e` / `wtest` / `smoke` / `web-smoke` / `accept-pyqt` / `accept-web` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
+| `start.bat` | 一键启动：默认**直接启动现有构建**（不编译），`build` / `--build` 才先编译；`--no-build` 保留兼容。另支持 `test` / `e2e` / `wtest` / `smoke` / `web-smoke` / `accept-pyqt` / `accept-web` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
 | `.github/workflows/ci.yml` | 提交闸门：`windows-latest` 上 `dotnet build -c Release -warnaserror` + `python tests/run_all.py`。需要真实桌面/WebView2 的三个冒烟（Host/Web/Ui）留在本地跑，理由写在文件头。 |
 | `QScope.png` | Logo 源图（玫红圆角方块 + 白色 QS，Q 内含十字准星）。 |
 | `.gitignore` | Git 忽略规则（构建产物等）。 |
 
-### 网页模式 `host/QScope.Host/Web/`（同窗内嵌浏览器探测）
+### PyQt 模式 `plugins/QScope.Arch.PyQt/`（功能包服务层）
+
+| 文件 | 作用与思路 |
+|---|---|
+| `ProbeSession.cs` | **进程与会话管理**：定位 agent 目录、按命令行匹配清理同工程残留进程、以环境变量注入启动目标程序、收发长度帧命令、校验 stdout 会话令牌、原子读 JSON（遇写占用自动重试）、停止时优雅退出再杀进程树。实现 SDK 的 `IProbeSession`（主壳不引用本程序集类型）。 |
+| `ProbeCleanup.cs` | **残留进程判定**：命令行匹配（路径大小写不敏感）、"记录的 PID 是否还是同一个进程"（按启动时刻），供启动前清理与关窗收尾。 |
+
+### 网页模式 `plugins/QScope.Arch.Html/`（独立功能包）
+
+> P2 收尾后，网页链路**全部代码都在功能包里**（含控制器、WebView2 桥与探测脚本）；
+> 宿主只在 `MainWindow` 里 `new WebModeController(this, …)` 一处接触它，其余协作走
+> `IHostServices`（树 / 属性面板 / 弹窗 / 历史 / MCP 快照）。删除该目录即删除整条链路。
 
 | 文件 | 作用与思路 |
 |---|---|
 | `WebModeController.cs` | 网页模式控制器（非 UI）：**复用主窗口的控件树与属性面板**（仅切换数据源/模板），驱动最右一列内嵌浏览器；拾取/定位联动、实时改、统一保存；刷新/主窗关闭时对未保存改动弹窗确认。工具栏由 MainWindow 按模式路由。 |
-| `WebBridge.cs` | WebView2 生命周期与通信桥：独立数据目录、虚拟域名映射（免自建服务器）、探测脚本注入、运行时前置检测（缺失给安装指引）、浏览器进程崩溃上报、拦截外部弹窗。 |
-| `WebNode.cs` | DOM 节点模型（标签/id/class/几何/CSS 样式快照，与 probe.js 输出对齐）。 |
-| `WebTreeMerge.cs` | DOM 树增量合并渲染器（按 CSS 路径稳定键匹配，避免闪烁）。 |
-| `inject/probe.js` | 注入页面的探测脚本：DOM 枚举（SVG 子树折叠、节点数上限截断）、CSS 路径寻径、拾取高亮（overlay 不污染页面语义）、实时改（属性白名单 + px 单位补齐）。 |
-| `HtmlLocator.cs` | 轻量 HTML 定位器：源码解析 + 与 probe.js 同构的 CSS 路径定位，供回写用。 |
-| `CssPatcher.cs` | CSS 规则解析与选择器模拟命中：只有「唯一命中元素」的规则才允许写入（防误伤同类元素），通配/组合器/伪类选择器一律回退内联。 |
-| `WebPatcher.cs` | 回写器：按属性分流（内联已有→合并、CSS 唯一命中→写 CSS 文件、否则→新增内联）、差异预览、路径穿越防护、写前校验与原子落盘（编码保持）。 |
-| `WebPatchDialog.cs` | 网页源码回写差异预览窗。 |
+| `plugins/QScope.Arch.Html/WebBridge.cs` | WebView2 生命周期与通信桥：独立数据目录、虚拟域名映射（免自建服务器）、探测脚本注入、运行时前置检测（缺失给安装指引）、浏览器进程崩溃上报、拦截外部弹窗。WebView2 托管依赖随功能包走。 |
+| `plugins/QScope.Arch.Html/WebNode.cs` | DOM 节点模型（标签/id/class/几何/CSS 样式快照，与 probe.js 输出对齐）。 |
+| `plugins/QScope.Arch.Html/WebTreeMerge.cs` | DOM 树增量合并渲染器（按 CSS 路径稳定键匹配，避免闪烁）。 |
+| `plugins/QScope.Arch.Html/inject/probe.js` | 注入页面的探测脚本（**嵌入资源**，删包即删脚本）：DOM 枚举（SVG 子树折叠、节点数上限截断）、CSS 路径寻径、拾取高亮（overlay 不污染页面语义）、实时改（属性白名单 + px 单位补齐）。 |
+| `plugins/QScope.Arch.Html/HtmlLocator.cs` | 轻量 HTML 定位器：源码解析 + 与 probe.js 同构的 CSS 路径定位，供回写用。 |
+| `plugins/QScope.Arch.Html/CssPatcher.cs` | CSS 规则解析与选择器模拟命中：只有「唯一命中元素」的规则才允许写入（防误伤同类元素），通配/组合器/伪类选择器一律回退内联。 |
+| `plugins/QScope.Arch.Html/WebPatcher.cs` | 回写器：按属性分流（内联已有→合并、CSS 唯一命中→写 CSS 文件、否则→新增内联）、差异预览、路径穿越防护、写前校验与原子落盘（编码保持）。 |
+| `plugins/QScope.Arch.Html/WebPatchDialog.cs` | 网页源码回写差异预览窗（走 `IHostServices.ApplyWithHistory`：备份 → 写入 → 记历史由宿主统一做）。 |
+
+> 同目录还有 `WebTreeFilter`（隐藏/搜索/类别过滤）、`UndoPlan`（撤销决策）、
+> `ElementCapture`（元素预览截取计划）、`WebViewport`（视口缩放与设备模拟）、
+> `PagePathMapper`（URL → 源文件）、`BrowserFailureThrottle`（故障日志节流），
+> 都是可独立测试的纯逻辑。宿主 `host/QScope.Host/Web/` 目录已不存在。
 
 ### 网页演示工程 `demo-web/`
 
@@ -748,6 +790,37 @@ start.bat publish D:\some\where   :: 或指定目录
 > 为什么必须第 2 步：主壳靠 `ProbeSession.LocateAgentDir()` 从 exe 所在目录**向上最多 7 层**
 > 找 `agent\sitecustomize.py`。单独跑一次 `dotnet publish` 得到的目录里没有 `agent\`，
 > 拷到别的机器上 PyQt 模式会直接报「agent 探针目录缺失」——探针根本没带过去。
+
+### 功能包（架构包）打包
+
+> 扩展点（端口）清单、清单字段、新增一个架构的检查表：见 **`docs/architecture-extension-points.md`**。
+> 分块职责、关键流程、改哪一块、下次优化的入口：见 **`docs/module-map.md`**。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build\pack-arch.ps1 -Arch html
+powershell -ExecutionPolicy Bypass -File build\pack-arch.ps1 -Arch pyqt
+```
+
+产出 `dist\qscope.arch.<id>-<version>.qs`（本质是 zip）与同名 `.sha256`。包根目录直接是 `arch.json` +
+入口程序集 + 依赖，没有多余一层文件夹。两条规则：
+1. **`QScope.Sdk.dll` 不打进包**：清单里声明 `{ "id": "qscope.sdk", "mode": "shell" }`，
+   打包脚本会把它删掉——SDK 由主壳提供，两份会让契约类型出现两个身份（`is` 判断失败）。
+2. 打包前校验清单里的入口程序集确实存在，缺了直接失败，不产出坏包。
+
+每个功能包目录下有自己的 `arch.json`（id / name / version / apiVersion / minShellVersion /
+assembly / badge / dependencies）；版本号与主壳 `VERSION` 是两套，功能包可以独立发版。
+
+**开发态不用打包**：构建后宿主输出目录下就有 `plugins\<id>\`（由 `build/ArchPacks.targets`
+生成，结构与 zip 解压后一致），「工具 → 支持的架构…」里能直接看到。
+
+**安装 / 更新**：窗口按「一行两张卡片」展示功能包，安装、更新、卸载都在卡片上完成。
+「刷新」会读 NAS 的 `packs/` 目录页（`https://dudua.synology.me:8443/download/QScope/packs/`，
+与软件更新同一个下载根），按文件名 `qscope.arch.<id>-<版本>.qs` 识别，卡片上显示
+「安装 / 更新 x.y.z / 已是最新」。不再提供本地文件选择入口；也不校验哈希
+（HTTPS + 安装时的清单校验是当前边界）。装卸后需重启 QScope 才创建引擎。
+
+**卸载**：程序集被当前进程加载时无法直接删除，卸载会写入 `.disabled` 标记并立即从列表消失，
+下次启动时清理目录。
 
 **目标机需要**（这些是运行时依赖，与 QScope 自身无关）：
 

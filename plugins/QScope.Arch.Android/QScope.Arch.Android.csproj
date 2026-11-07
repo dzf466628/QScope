@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 服务层不碰 WPF：adb 调用、XML 解析、截图字节流都是纯 IO -->
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.Android</RootNamespace>
+    <AssemblyName>QScope.Arch.Android</AssemblyName>
+    <Description>QScope Android 功能包：adb 连接 / 布局索引 / 截图 / 触摸拾取 / XML 回写（服务层）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.8.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+    <!-- 服务层里的测试钩子（DirOverride / ResetForTests）保持 internal，
+         只对冒烟工程开放，不进入公共契约。 -->
+    <InternalsVisibleTo Include="HostSmoke" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 清单嵌进程序集；磁盘布局由 build/pack-arch.ps1 与 ArchPacks.targets 复制 -->
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.Android.arch.json" />
+  </ItemGroup>
+
+</Project>

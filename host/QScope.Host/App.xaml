@@ -15,6 +15,7 @@
         <SolidColorBrush x:Key="AccentDarkBrush" Color="#C22573"/>
         <SolidColorBrush x:Key="OkBrush" Color="#34C759"/>
         <SolidColorBrush x:Key="WarnBrush" Color="#FFB020"/>
+        <SolidColorBrush x:Key="DangerBrush" Color="#FF5A5A"/>
 
         <!-- 全局覆盖系统选中色，让 TreeView/ListBox 选中项在深色主题下为深玫红底白字 -->
         <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#3D2A35"/>
@@ -141,6 +142,66 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!-- 纯色实心按钮：底色由使用方指定，悬浮/按下只改不透明度（红、蓝共用一套模板） -->
+        <Style x:Key="SolidBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="root" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="sc" ScaleX="1" ScaleY="1"/>
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="MouseOver">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="root"
+                                                Storyboard.TargetProperty="Opacity" To="0.86" Duration="0:0:0.1"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="root"
+                                                Storyboard.TargetProperty="Opacity" To="0.72" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="sc"
+                                                Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="sc"
+                                                Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.06"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="root"
+                                                Storyboard.TargetProperty="Opacity" To="0.4" Duration="0"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource SolidBtn}">
+            <Setter Property="Background" Value="#C93838"/>
+            <Setter Property="BorderBrush" Value="#C93838"/>
+        </Style>
+
+        <Style x:Key="BlueBtn" TargetType="Button" BasedOn="{StaticResource SolidBtn}">
+            <Setter Property="Background" Value="#2F6FEB"/>
+            <Setter Property="BorderBrush" Value="#2F6FEB"/>
         </Style>
 
         <!-- ============ 拾取开关（可选中态） ============ -->

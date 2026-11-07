@@ -68,7 +68,20 @@ internal static class UrlOpenDialog
         };
         System.Windows.Controls.Grid.SetColumn(dirInput, 0);
         dirRow.Children.Add(dirInput);
-        var browse = new System.Windows.Controls.Button { Content = "浏览…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0) };
+        // 与窗口其它按钮同一套深色 Btn 样式：默认 WPF 按钮在深色弹窗里是突兀的浅灰块
+        var browse = new System.Windows.Controls.Button
+        {
+            Content = "浏览…",
+            Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(6, 0, 0, 0),
+            MinWidth = 72,
+            FocusVisualStyle = null,
+        };
+        if (ModalShell.StyleOrNull("Btn") is { } btnStyle)
+        {
+            browse.Style = btnStyle;
+            browse.Foreground = ModalShell.Res("TextBrush", "#FFFFFF");
+        }
         browse.Click += (_, _) =>
         {
             var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "选择本地源码目录" };

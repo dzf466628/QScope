@@ -68,6 +68,8 @@
 | OPT-048 | 复制 / 粘贴样式（跨控件复用外观） | 探针+UI | 中 | **已完成（2026-10-27）** |
 | OPT-049 | fg/bg 读写不同源（改完颜色面板跳回原色） | 探针 | 中 | **已完成（2026-10-27）** |
 | OPT-059 | 附加到已在运行的目标进程（attach） | 宿主+探针 | — | **已否决（2026-11-03：只从本工具启动）** |
+| OPT-060 | 架构插件化（PyQt / HTML 真插件 + 设置页）：计划见 `docs/plugin-architecture-plan.md` | 宿主+构建+分发 | 高 | **进行中（2026-11-06：P1 完成）** |
+| OPT-061 | 安卓链路的三个遗留缺陷（随"安卓完全优化"一起处理） | 安卓 | 中 | 待做（2026-11-06 记录） |
 
 ---
 
@@ -2206,5 +2208,118 @@ MCP 反向通道（约 200 行）、回写预览窗（约 200 行）、git 状�
 
 **替代路径**：目标没在跑 → 【启动注入】；已经在跑 → 直接【重新抓取元素树】（F5），
 探针会在 2 秒定时对账里把新出现的窗口补进树。
+
+## OPT-060 架构插件化（进行中，2026-11-06）
+
+**目标**：PyQt / HTML 变成可下载、可删除的真插件（删了代码就不在），主壳只留 UI 骨架与
+通用服务；设置里加「支持架构」页；依赖随功能包（WebView2 固定版、adb、MCP 用 embeddable Python）。
+
+**完整计划**：`docs/plugin-architecture-plan.md`（已定决策 D1–D8、分期 P1–P4、验收、风险）。
+
+**P1 已完成（2026-11-06）**：
+- 菜单栏独立成行，首页可见；会话栏只在工程内显示（`MainWindow.SyncProjectGate`）。
+- 首页禁用「运行 / 编辑」菜单、视图两个勾选项、「返回工程库」；启动注入在首页直接拒绝。
+- 修正 `OpenProjectRecord`：Android 分支移到"确认离开 + 收尾"之后——此前从网页/PyQt 工程
+  点「打开工程…」选 Android 目录会跳过收尾，网页未保存改动被静默丢弃、PyQt 进程残留。
+- 验证：UiSmoke 113 项全过（新增 4 条首页断言）、Python 回归 26/26、解决方案 0 警告。
+
+**下一步**：P2 抽 `QScope.Sdk`，PyQt / HTML 拆独立程序集。
+
+**P2 进展（2026-11-06）**：`QScope.Sdk` 已抽出——节点模型（`UiNode` / `AndroidUiNode`）、
+工程记录（`ProjectRecord` / `ProjectUiState` / `ProjectStats`）、元素分类（`ElementProfile` /
+`UiNodeFacts`）与功能包契约（`IArchitecturePlugin` / `IModeSession` / `IProjectProbe` /
+`IHostServices`）都在 SDK 里；宿主与 HostSmoke / WebSmoke / WebAcceptance / UiSmoke 改为引用。
+验证：`dotnet build QScope.sln -warnaserror` 0 警告、UiSmoke 113 项、Python 回归 26/26。
+
+**P2 第三步（2026-11-06）**：`WebBridge`（561 行）与 `inject/probe.js` 搬进功能包；
+探测脚本改为嵌入资源（删包即删脚本），`EntryProbe` / `TaskTimeout` 下沉 SDK。
+WebSmoke 改为引用功能包并从包内读脚本。验证：0 警告、UiSmoke 113、WebSmoke PASS、Python 26/26。
+
+**P2 第四步（2026-11-06）**：`WebModeController`（1,784 行）与 `WebPatchDialog` 搬进功能包，
+宿主 `host/QScope.Host/Web/` 目录消失。`IHostServices` 升到 apiVersion 2（弹窗 / 取色 /
+历史回写 / MCP 快照），`MainWindow` 直接实现；`ChangeEdit/ChangeFile/ChangeEntry`、
+`PropInput`、`DebouncedCommit` 下沉 SDK。HTML 链路的代码与资产已全部在包内，宿主只剩一个静态构造点；
+P3 改成反射创建后即可物理删除。验证：0 警告、UiSmoke 113、WebSmoke PASS、Python 26/26。
+
+**P2 第五步（2026-11-06）**：新建 `plugins/QScope.Arch.PyQt`（无 WPF 依赖），`ProbeSession`（636 行）
+与 `ProbeCleanup` 搬出宿主；`ProjectStore.HistoryKeep` 改为 SDK 的 `HistoryPolicy.Keep`。
+HostSmoke 对真实 PyQt 夹具跑通（注入 / 收树 / 预览 / 缩略图 / 历史 / 清理全 OK），
+UiSmoke 113、WebSmoke PASS、Python 26/26、0 警告。剩余：`PythonLocator` 与属性面板、
+包格式、P3 动态加载。
+
+**P2 第六步（2026-11-06）**：`PythonLocator` 从 `MainWindow.PythonLocator.cs` 抽出（250 行 →
+`QScope.Arch.PyQt.PythonLocator`），宿主只剩 27 行选文件动作；VSCode 路径查找也改走
+`PythonLocator.WhereExecutable`。验证：HostSmoke PASS、UiSmoke 113、WebSmoke PASS、Python 26/26、0 警告。
+剩余：PyQt 属性面板、包格式、P3 动态加载。
+
+**P2 第七步（2026-11-06）**：包格式落地——两个包各带 `arch.json`；SDK 加 `ArchitectureManifestReader`
+（解析 + apiVersion / 入口程序集校验）；`build/pack-arch.ps1` 产出 zip + sha256，并排除
+`mode:"shell"` 的 `QScope.Sdk.dll`（避免契约类型双份）。HostSmoke 增加 6 条清单用例。
+验证：0 警告、HostSmoke PASS、UiSmoke 113、WebSmoke PASS、Python 26/26。
+边界结论：属性面板同时渲染安卓节点，属共享 UI，留在主壳；PyQt 包不含它。
+剩余：给两个包各写 `IArchitecturePlugin` 入口（P3 动态加载的前提）。
+
+**P2 第八步（2026-11-06）**：端口落地——`IArchitectureDescriptor`（清单 + 分型器）+ `ArchitectureRegistry`；
+两个包各写 `Probe` / `Architecture`，清单从嵌入的 `arch.json` 读；分型与工程卡片徽标都改由注册表/清单决定。
+apiVersion → 3。HostSmoke 增 7 条端口用例；新增 `docs/architecture-extension-points.md`。
+验证：0 警告、HostSmoke PASS、UiSmoke 113、WebSmoke PASS、Python 26/26。
+剩余：两包补 `IArchitecturePlugin.EnterAsync`；P3 动态加载。
+
+**P2 第九步（2026-11-06）**：工具菜单新增「支持的架构…」（`ArchitecturesDialog`），按注册表清单展示
+徽标/版本/id/主类型/入口程序集/依赖/优先级；新增包无需改窗口。UiSmoke 增 `dlg-16` 场景（114 项）。
+验证：0 警告、UiSmoke 114、HostSmoke PASS、WebSmoke PASS、Python 26/26。
+经验：GUI 测试（HostSmoke/WebSmoke/UiSmoke）必须串行跑，并行会互相拖到超时。
+
+**P2 第十步（2026-11-06）**：SDK 新增 `ArchitecturePackageScanner`（扫描 `plugins/<id>/arch.json`，
+只发现 + 校验、不加载程序集）；「支持的架构」窗口显示磁盘包与不可用原因；HostSmoke 架构用例 7 → 12 条。
+验证：0 警告、HostSmoke PASS、UiSmoke 114、WebSmoke PASS、Python 26/26。
+
+**P2 第十一步（2026-11-06）**：`build/ArchPacks.targets` 在构建后把包整理成 `plugins/<id>/`（与安装布局一致，
+排除 SDK 与 pdb）；宿主与 UiSmoke 导入。开发态磁盘包可被扫描器识别，「支持的架构」显示两个"可用"。
+验证：0 警告、UiSmoke 114、HostSmoke PASS、WebSmoke PASS、Python 26/26。
+剩余：注册表切反射创建、`EnterAsync`、安装/卸载 UI。
+
+**P2 第十二步（2026-11-06）**：`ArchitectureRegistry` 接扫描器 + 反射创建（内置优先、同 id 去重、
+坏包隔离到 Rejected）；「支持的架构」显示来路与未加载原因；HostSmoke 架构用例 12 → 15。
+验证：0 警告、HostSmoke PASS、UiSmoke 114、WebSmoke PASS、Python 26/26。
+剩余：`EnterAsync`、去掉内置引用（真正可删）、安装/卸载 UI。
+
+**P2 修正（2026-11-06，全量验收）**：`arch.json` 不再作 `CopyToOutputDirectory`（两个包同名，
+宿主 publish 撞 NETSDK1152，发布失败）；清单只作嵌入资源，布局由 `ArchPacks.targets`（含 Publish 目标）
+与 `pack-arch.ps1` 从源码复制。`dotnet publish` 已复测：发布目录含 `plugins/<id>/`，包内无 SDK。
+另修：`minShellVersion` 以前只显示不校验，现在参与校验（非法版本号也拒绝），HostSmoke 增两条用例。
+
+**P2 第十三步（2026-11-06）**：PyQt 包脱离主壳——SDK 增 `IProbeSession` / `AgentLocator`，`PythonLocator` 下沉 SDK；
+主壳字段改接口、探针由注册表反射创建（缺失降级 `OfflineProbeSession`）；宿主 csproj 对 PyQt 改
+`ReferenceOutputAssembly=false`，输出根不再有 PyQt dll。HostSmoke 补 VERSION 与包布局；UiSmoke 116 项。
+验证：0 警告、四套测试全过、publish 成功且包布局完整。
+未做：`EnterAsync` 与 HTML 去静态引用（Web 会话抽象是前提）。
+
+**P2 第十五步（2026-11-06）**：多架构/多工程稳定性——`MissingReason(kind)` 让缺包提示可解释
+（打开工程/启动注入前拦截）；HostSmoke 增「同架构多工程」7 条用例（A/B 目录、换入口、进程退出、
+PID 不同、数据目录隔离）；UiSmoke 119。验证：0 警告、四套全过。
+
+**P2 第十七步（2026-11-06）**：安卓拆包第一步——新建 `QScope.Arch.Android`，迁入 12 个服务文件
+（约 2300 行）；`McpSession` 下沉 SDK；测试钩子用 InternalsVisibleTo。宿主暂仍静态引用。
+验证：0 警告、UiSmoke 119、HostSmoke PASS、WebSmoke、Python 26。
+剩余：对话框、工作区、MCP 钩子、打包与 prober、去静态引用。
+
+## OPT-061 安卓链路的三个遗留缺陷（待做）
+
+> 安卓整体押后到「完全优化安卓」时处理。这里只留证据，避免下次重新查一遍。
+
+1. **异步回调不回查模式/代数**：`ReloadAndroidTree`（MainWindow.AndroidWorkspace.cs:167-189）
+   与 `OnAndroidTapped`（:92-110）在 await 之后直接清空/填充 `_rootList`，没有
+   `_mode == "android"` 或 generation 校验。刷新期间切工程会把安卓节点灌进当前树
+   （首帧 PyQt 树到达后 `MergeNodes` 才会清掉）。对照：PyQt 有 `CanApplySessionCallbacks`，
+   网页有 `IsActive` 双检。
+2. **触摸拾取未收尾**：`OnClosing` 的 `mustWait` 只看 `_session.IsRunning` 与 browserLive
+   （MainWindow.xaml.cs:2849-2857），不看 `_touchPick.IsRunning`；关窗不显式停
+   `adb shell getevent`，靠管道断开自愈。
+3. **adb dump 并发覆盖**：`_android.Load()` 无并发保护，`Dump` 用固定远端路径
+   `/sdcard/qscope_dump.xml`（AndroidUiDump.cs:125）；触摸拾取与手动刷新同时触发会
+   互相覆盖 dump 文件，两个后台线程也会同时 Clear/Add 同一个 RootList。
+
+（原先的第四条"安卓入口绕过收尾流程"已在 OPT-060 的 P1 修复，不再列出。）
 
 

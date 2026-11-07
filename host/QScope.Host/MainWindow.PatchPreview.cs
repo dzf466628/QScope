@@ -279,7 +279,7 @@ public partial class MainWindow : Window
     /// <summary>定位 VSCode：PATH 中的 code 命令优先，其次常见安装目录的 Code.exe。</summary>
     private static string? ResolveVsCode()
     {
-        var onPath = WhereExecutable("code.cmd") ?? WhereExecutable("code.exe");
+        var onPath = PythonLocator.WhereExecutable("code.cmd") ?? PythonLocator.WhereExecutable("code.exe");
         if (onPath != null) return onPath;
 
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

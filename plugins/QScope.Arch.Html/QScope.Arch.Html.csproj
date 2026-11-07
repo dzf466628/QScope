@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- WebNode 用了 Visibility / ObservableCollection 的 WPF 绑定语义 -->
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.Html</RootNamespace>
+    <AssemblyName>QScope.Arch.Html</AssemblyName>
+    <Description>QScope HTML 功能包：DOM 节点模型 / 回写补丁 / 定位与分类（纯逻辑，不依赖 WebView2）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 内嵌浏览器：功能包自带 WebView2 托管依赖（运行时缺失时给出安装指引） -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
+    <!-- 浏览器背景色用 System.Drawing.Color；该依赖也只属于本包 -->
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 节点分类与工程记录来自共享契约 -->
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 探测脚本随包：嵌入资源，删包即删脚本 -->
+    <EmbeddedResource Include="inject\probe.js"
+                      LogicalName="QScope.Arch.Html.inject.probe.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 清单嵌进程序集：功能包自报 id/版本就用这一份。
+         不再作为 CopyToOutputDirectory 内容项——两个包的 arch.json 同名，
+         会在宿主 publish 时撞同一相对路径（NETSDK1152）。安装/开发布局由
+         build/ArchPacks.targets 与 pack-arch.ps1 从源码目录复制。 -->
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.Html.arch.json" />
+  </ItemGroup>
+
+</Project>

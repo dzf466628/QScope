@@ -81,7 +81,7 @@ public static class McpDialog
     /// <summary>只构建不显示：给离屏渲染验证用（ui-smoke 会渲染每个窗口自查排版）。</summary>
     public static Window Build(Window? owner, string? agentDir = null, string? pythonExe = null)
     {
-        agentDir ??= Services.ProbeSession.LocateAgentDir();
+        agentDir ??= AgentLocator.LocateMcpDir();
         var settings = Services.AppSettings.Load();
         bool enabled = settings.McpEnabled;
 
@@ -103,13 +103,13 @@ public static class McpDialog
         body.Children.Add(ModalShell.Section("当前状态"));
         // agent 目录找不到时，下面的命令与配置都是死路：明说，别让用户复制走一条走不通的配置
         string statusText = agentDir == null
-            ? "⚠ 未找到 agent 探针目录（应位于 QScope 安装目录下的 agent\\），下面的路径不可用。"
-              + "请用 start.bat publish 重新生成发布目录，或确认 exe 附近有 agent\\sitecustomize.py。"
-            : "✅ 16 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
+            ? "⚠ 未找到 MCP 服务端目录（应位于 QScope 安装目录下的 agent\\），下面的路径不可用。"
+              + "请用 start.bat publish 重新生成发布目录，或确认 exe 附近有 agent\\mcp_server.py。"
+            : "✅ 17 个工具已实现：读取（get_tree / get_node / find_nodes / get_meta）、"
               + "修改（set_property，仅 PyQt）、截屏（screenshot）、回写（save_patch，"
               + "会弹确认窗）、控制（undo / reload / start_app / stop_app / open_in_editor）、"
               + "设计系统（list_design_systems / get_design_system，把界面改成某种成熟风格）、"
-              + "安卓（android_grab / get_android_tree，读真机界面树，只读）。";
+              + "安卓（android_grab / get_android_tree 只读，android_tap 点击——由安卓功能包提供）。";
         body.Children.Add(new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xB0, 0x20)),

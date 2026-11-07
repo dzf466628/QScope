@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 服务层不碰 WPF：探针会话/进程清理都是纯 IO 与进程管理 -->
+    <UseWPF>false</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.PyQt</RootNamespace>
+    <AssemblyName>QScope.Arch.PyQt</AssemblyName>
+    <Description>QScope PyQt 功能包：探针会话 / 残留进程清理 / 解释器定位（服务层）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 清单嵌进程序集（自报 id/版本）；不随构建复制到输出根，避免与其它包同名冲突 -->
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.PyQt.arch.json" />
+  </ItemGroup>
+
+  <!--
+    Python 探针不通过 Content 复制：ProjectReference 会把内容项一并带进宿主输出，
+    宿主就又多了一份 qscope_probe。探针由打包脚本与开发态暂存步骤单独放进包目录，
+    宿主发布目录只保留 mcp_server.py。
+  -->
+
+</Project>

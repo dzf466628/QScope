@@ -1,14 +1,14 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.IO;
+using System.Text.Json;
 using System.Windows;
-using QScope.Host.Models;
 using QScope.Host.Services;
 using QScope.Host.Views;
-using Profile = QScope.Host.Services.ElementProfile;
-using Cat = QScope.Host.Services.ElementCategory;
-using Sec = QScope.Host.Services.PanelSection;
-using Tr = QScope.Host.Services.ElementTraits;
+using Profile = QScope.Sdk.ElementProfile;
+using Cat = QScope.Sdk.ElementCategory;
+using Sec = QScope.Sdk.PanelSection;
+using Tr = QScope.Sdk.ElementTraits;
 
 // 端到端冒烟：直接引用主程序真实的 ProbeSession / UiNode 代码，
 // 启动被测 PyQt 工程（注入探针），收树、发 TREE / SELECT / PICK 命令，验证整条链路。
@@ -189,6 +189,12 @@ bool androidFileOk = RunAndroidFileAndUndoChecks();
 bool androidInstallOk = RunAndroidInstallChecks();
 bool entryProbeOk = RunEntryProbeChecks();
 bool touchPickOk = RunAndroidTouchPickChecks();
+bool manifestOk = RunArchManifestChecks();
+bool archPortsOk = RunArchitecturePortChecks();
+bool twoProjectOk = RunTwoProjectChecks(agent!, py, root);
+bool installerOk = RunInstallerChecks();
+bool packUpdateOk = RunPackUpdateChecks();
+bool projectStoreOk = RunProjectStoreChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -201,9 +207,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / touch-pick ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -651,10 +657,10 @@ static bool RunHistoryRoundTrip()
 
         // ---- 缺备份时必须报错而不是静默跳过 ----
         string missing = Path.Combine(dataDir, "backup", "不存在的目录");
-        var bad = new QScope.Host.Services.ChangeEntry
+        var bad = new QScope.Sdk.ChangeEntry
         {
             ProjectPath = proj,
-            Files = new List<QScope.Host.Services.ChangeFile>
+            Files = new List<QScope.Sdk.ChangeFile>
             {
                 new() { Path = srcFile, BackupDir = Path.GetFileName(missing) },
             },
@@ -799,26 +805,26 @@ static bool RunWebCssChecks()
 
     // @charset / @import / @layer 这类**没有花括号**的 at-rule 只到 ';' 为止，
     // 不能把紧随其后的第一条规则整块吃掉（CSS 文件以 @charset 开头是常见写法）。
-    var withCharset = QScope.Host.Web.CssPatcher.Parse(
+    var withCharset = QScope.Arch.Html.CssPatcher.Parse(
         "@charset \"utf-8\";\n.hero h1 { color: red; }\n.other { color: blue; }\n", "t.css");
     Check("带 @charset 的 CSS 仍能解析出紧随其后的第一条规则",
         withCharset.Any(r => r.SelectorText == ".hero h1") &&
         withCharset.Any(r => r.SelectorText == ".other"),
         $"规则={string.Join(" | ", withCharset.Select(r => r.SelectorText))}");
 
-    var withImport = QScope.Host.Web.CssPatcher.Parse(
+    var withImport = QScope.Arch.Html.CssPatcher.Parse(
         "@import url(\"a;b.css\");\n.card { padding: 1px; }\n", "t.css");
     Check("含分号的 @import 字符串不会截断后续规则解析",
         withImport.Any(r => r.SelectorText == ".card"),
         $"规则={string.Join(" | ", withImport.Select(r => r.SelectorText))}");
 
-    var withLayer = QScope.Host.Web.CssPatcher.Parse(
+    var withLayer = QScope.Arch.Html.CssPatcher.Parse(
         "@layer base;\n.x { color: red; }\n", "t.css");
     Check("无花括号的 @layer 不会吞掉下一条规则",
         withLayer.Any(r => r.SelectorText == ".x"),
         $"规则={string.Join(" | ", withLayer.Select(r => r.SelectorText))}");
 
-    var withMedia = QScope.Host.Web.CssPatcher.Parse(
+    var withMedia = QScope.Arch.Html.CssPatcher.Parse(
         "@charset \"utf-8\";\n@media screen { .m { color: green; } }\n", "t.css");
     Check("@charset 后的 @media 块内规则仍被解析",
         withMedia.Any(r => r.SelectorText == ".m"),
@@ -826,7 +832,7 @@ static bool RunWebCssChecks()
 
     // @import 按 CSS 规范必须写在所有规则之前（写在规则之后浏览器也会忽略），
     // 所以这里把两条 import 放在最前，专门验证「跳过注释、跳过字符串、大小写不敏感」。
-    var imports = QScope.Host.Web.CssPatcher.FindImports(
+    var imports = QScope.Arch.Html.CssPatcher.FindImports(
         "/* @import \"commented.css\"; */\n@import \"real.css\";\n@IMPORT url(plain.css);\n" +
         ".x { content: \"@import 'str.css'\"; }\n");
     Check("FindImports 只取真实 @import（跳过注释与字符串，大小写不敏感）",
@@ -834,7 +840,7 @@ static bool RunWebCssChecks()
         $"imports={string.Join(",", imports)}");
 
     // 规则之后的 @import 属无效 CSS（浏览器同样忽略），不能当成可回写的样式来源。
-    var lateImport = QScope.Host.Web.CssPatcher.FindImports(
+    var lateImport = QScope.Arch.Html.CssPatcher.FindImports(
         ".x { color: red; }\n@import \"late.css\";\n");
     Check("规则之后的 @import 不被采信（与浏览器行为一致）",
         lateImport.Count == 0, $"imports={string.Join(",", lateImport)}");
@@ -847,7 +853,7 @@ static bool RunWebCssChecks()
         ".card {\n  color: red; /* 旧写法: } */\n  padding: 4px;\n}\n" +
         ".quote::before {\n  content: \"}\";\n}\n" +
         ".tail { color: blue; }\n";
-    var tricky = QScope.Host.Web.CssPatcher.Parse(trickyCss, "t.css");
+    var tricky = QScope.Arch.Html.CssPatcher.Parse(trickyCss, "t.css");
     Check("CSS：注释里的 } 不截断规则块（块覆盖到真正的闭括号）",
         tricky.Count == 3
         && tricky[0].SelectorText == ".card"
@@ -862,9 +868,9 @@ static bool RunWebCssChecks()
         $"规则={string.Join(" | ", tricky.Select(r => r.SelectorText))}");
 
     // 结构闸门（CSS 侧的 ast.parse）：正常改动放行，规则被切开必须拒绝。
-    var (vOk, _) = QScope.Host.Web.CssPatcher.ValidateStructure(
+    var (vOk, _) = QScope.Arch.Html.CssPatcher.ValidateStructure(
         ".a { color: red; }\n.b { color: blue; }\n", ".a { color: red; }\n.b { color: blue; }\n");
-    var (vCut, vCutWhy) = QScope.Host.Web.CssPatcher.ValidateStructure(
+    var (vCut, vCutWhy) = QScope.Arch.Html.CssPatcher.ValidateStructure(
         ".a { color: red; \n.b { color: blue; }\n", ".a { color: red; }\n.b { color: blue; }\n");
     Check("CSS 结构闸门：正常改动放行、规则被切开拒绝",
         vOk && !vCut, vCutWhy);
@@ -878,15 +884,15 @@ static bool RunWebCssChecks()
             "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head>" +
             "<body><div id=\"only\">x</div></body></html>");
         File.WriteAllText(Path.Combine(cssDir, "s.css"), "#only {\n  color: red;\n}\n");
-        var cssPatch = QScope.Host.Web.WebPatcher.Build(cssDir, new[]
+        var cssPatch = QScope.Arch.Html.WebPatcher.Build(cssDir, new[]
         {
-            new QScope.Host.Web.WebPatcher.Change
+            new QScope.Arch.Html.WebPatcher.Change
             {
                 PagePath = "p.html", ElementPath = "body > div", Prop = "padding-top",
                 Value = "8px", IdAttr = "only", TagAttr = "div",
             },
         });
-        var (cssApplied, cssMsg) = QScope.Host.Web.WebPatcher.Apply(cssPatch);
+        var (cssApplied, cssMsg) = QScope.Arch.Html.WebPatcher.Apply(cssPatch);
         string indentCss = File.ReadAllText(Path.Combine(cssDir, "s.css"));
         Check("新增 CSS 声明与原有声明同缩进（不顶格）",
             cssApplied && indentCss.Contains("\n  padding-top: 8px;\n"),
@@ -902,15 +908,15 @@ static bool RunWebCssChecks()
     // 新节点 Parent 恒为 null →「展开祖先 → 定位/滚动到该节点」直接断掉。
     {
         Console.WriteLine("---- 网页 DOM 树合并（Parent 链）----");
-        var roots = new System.Collections.ObjectModel.ObservableCollection<QScope.Host.Web.WebNode>();
-        QScope.Host.Web.WebNode Node(string path, string tag, params QScope.Host.Web.WebNode[] kids)
+        var roots = new System.Collections.ObjectModel.ObservableCollection<QScope.Arch.Html.WebNode>();
+        QScope.Arch.Html.WebNode Node(string path, string tag, params QScope.Arch.Html.WebNode[] kids)
         {
-            var n = new QScope.Host.Web.WebNode { Path = path, Tag = tag };
+            var n = new QScope.Arch.Html.WebNode { Path = path, Tag = tag };
             n.Children = kids.ToList();
             return n;
         }
 
-        QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode>
+        QScope.Arch.Html.WebTreeMerge.Merge(roots, new List<QScope.Arch.Html.WebNode>
         {
             Node("body > div", "DIV",
                 Node("body > div > span", "SPAN",
@@ -928,7 +934,7 @@ static bool RunWebCssChecks()
             span.Parent == div && bold.Parent == span && div.Parent == null);
 
         // 二次合并（增量更新）后 Parent 链不能被破坏
-        QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode>
+        QScope.Arch.Html.WebTreeMerge.Merge(roots, new List<QScope.Arch.Html.WebNode>
         {
             Node("body > div", "DIV",
                 Node("body > div > span", "SPAN",
@@ -941,12 +947,12 @@ static bool RunWebCssChecks()
             $"i.Parent={(roots[0].Kids[0].Kids[1].Parent == null ? "null" : "ok")}");
 
         // "k": null 不能把合并打崩
-        var nullKids = new QScope.Host.Web.WebNode { Path = "body > p", Tag = "P" };
+        var nullKids = new QScope.Arch.Html.WebNode { Path = "body > p", Tag = "P" };
         nullKids.Children = null!;
         Check("Children 反序列化为 null 时归一为空列表", nullKids.Children.Count == 0);
         try
         {
-            QScope.Host.Web.WebTreeMerge.Merge(roots, new List<QScope.Host.Web.WebNode> { nullKids });
+            QScope.Arch.Html.WebTreeMerge.Merge(roots, new List<QScope.Arch.Html.WebNode> { nullKids });
             Check("Children 为 null 的节点参与合并不抛异常", true);
         }
         catch (Exception ex)
@@ -1701,9 +1707,34 @@ static bool RunAndroidLayoutIndexChecks()
 
         var none = AndroidLayoutIndex.Build(Path.Combine(root, "not_exist"), out string msg2);
         Check("工程目录不存在时返回 null 并说明原因", none == null && msg2.Contains("不存在"), msg2);
+
+        // ---- 增量缓存：没改过的文件不重解析 ----
+        var again = AndroidLayoutIndex.Build(root, out _);
+        Check("增量：二次构建复用全部未改动文件",
+            again != null && again.ParsedFiles == 0 && again.ReusedFiles == 2,
+            $"parsed={again?.ParsedFiles}, reused={again?.ReusedFiles}");
+        Check("增量：复用后仍能找到 id", again!.Find("btn_primary").Count == 2);
+
+        string changed = Path.Combine(portrait, "activity_main.xml");
+        File.AppendAllText(changed, "\n<!-- changed -->\n");
+        File.SetLastWriteTimeUtc(changed, DateTime.UtcNow.AddSeconds(2));
+
+        var third = AndroidLayoutIndex.Build(root, out _);
+        Check("增量：只重解析改动过的文件",
+            third != null && third.ParsedFiles == 1 && third.ReusedFiles == 1,
+            $"parsed={third?.ParsedFiles}, reused={third?.ReusedFiles}");
+        Check("增量：改动后结果仍正确", third!.Find("btn_primary").Count == 2);
+
+        // 行号会随文件内容变化：缓存必须让"改过的文件"重新算行，不能沿用旧值
+        File.WriteAllText(changed, "<!-- inserted -->\n" + File.ReadAllText(changed));
+        File.SetLastWriteTimeUtc(changed, DateTime.UtcNow.AddSeconds(3));
+        var fourth = AndroidLayoutIndex.Build(root, out _);
+        var moved = fourth!.Find("btn_primary").First(h => h.File == changed);
+        Check("增量：文件改动后行号重算（不沿用缓存）", moved.Line == 4, $"line={moved.Line}");
     }
     finally
     {
+        try { File.Delete(AndroidLayoutIndex.CachePathFor(root)); } catch { }
         try { Directory.Delete(root, true); } catch { /* 临时目录删不掉不影响结论 */ }
     }
     return ok;
@@ -2060,6 +2091,507 @@ static bool RunAndroidInstallChecks()
     finally
     {
         try { Directory.Delete(dir, true); } catch { /* 删不掉不影响结论 */ }
+    }
+    return ok;
+}
+
+/// <summary>远端目录页解析：文件名 → 包 id / 版本 / URL，同 id 取最高版本。</summary>
+/// <summary>
+/// 工程库：同一路径的重复记录（旧哈希算法留下的两份 json）必须在加载时去重，
+/// 删除时按规范化路径全删——否则用户看到"两张一样的卡，删一张还有一张"。
+/// </summary>
+static bool RunProjectStoreChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 工程库：重复记录去重与删除 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string dir = Path.Combine(Path.GetTempPath(), "hs-projects-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(dir);
+    try
+    {
+        var old = new ProjectRecord { Path = "C:/qscopedemo", Name = "旧记录", LastOpened = new DateTime(2026, 1, 1) };
+        var cur = new ProjectRecord { Path = "C:/QScopeDemo", Name = "新记录", LastOpened = new DateTime(2026, 2, 1) };
+        string legacyFile = Path.Combine(dir, "13e318b196a5e523.json");   // 旧哈希算法的文件名
+        string curFile = Path.Combine(dir, "4370c9fd780eeb94.json");      // 现行算法的文件名
+        File.WriteAllText(legacyFile, JsonSerializer.Serialize(old));
+        File.WriteAllText(curFile, JsonSerializer.Serialize(cur));
+
+        var all = ProjectStore.LoadAllFrom(dir);
+        Check("去重：同路径只留最新一条", all.Count == 1 && all[0].Name == "新记录",
+            $"count={all.Count}, name={all.FirstOrDefault()?.Name}");
+        Check("去重：旧 json 已清理", !File.Exists(legacyFile));
+
+        // 删除用规范化路径（大小写/分隔符不同也算同一个工程），把残留也清干净
+        ProjectStore.DeleteFrom(dir, "c:\\QScopeDemo\\");
+        Check("删除：规范化路径把同名记录全删",
+            Directory.GetFiles(dir, "*.json").Length == 0);
+    }
+    finally
+    {
+        try { Directory.Delete(dir, true); } catch { }
+    }
+    return ok;
+}
+
+static bool RunPackUpdateChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 远端功能包目录解析 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    const string html = @"<a href=""qscope.arch.android-1.0.0.qs"">qscope.arch.android-1.0.0.qs</a>
+<a href=""qscope.arch.android-1.1.0.qs"">qscope.arch.android-1.1.0.qs</a>
+<a href=""qscope.arch.html-1.0.0.qs"">qscope.arch.html-1.0.0.qs</a>
+<a href=""QScope_Setup_1.3.12.exe"">QScope_Setup_1.3.12.exe</a>
+qscope.arch.pyqt-1.0.0.qs
+<a href=""qscope.arch.android-1.2.0.qs.sha256"">qscope.arch.android-1.2.0.qs.sha256</a>";
+
+    var baseUri = new Uri("https://example.test/download/QScope/packs/");
+    var packs = PackUpdates.ParseIndex(html, baseUri);
+
+    Check("解析：识别 3 个包（忽略 exe 与 .sha256）", packs.Count == 3,
+        string.Join(",", packs.Select(p => p.Id + "@" + p.Version)));
+    Check("解析：同一 id 取最高版本",
+        packs.FirstOrDefault(p => p.Id == "qscope.arch.android")?.Version == "1.1.0",
+        packs.FirstOrDefault(p => p.Id == "qscope.arch.android")?.Version ?? "null");
+    Check("解析：纯文本文件名也能识别",
+        packs.Any(p => p.Id == "qscope.arch.pyqt" && p.Version == "1.0.0"));
+    Check("解析：URL 落在 packs 目录下",
+        packs.All(p => p.Url.StartsWith("https://example.test/download/QScope/packs/qscope.arch.", StringComparison.Ordinal)));
+    Check("解析：忽略非包文件",
+        packs.All(p => !p.Id.Contains("Setup") && p.FileName.EndsWith(".qs")));
+    return ok;
+}
+
+/// <summary>安装器：合法包、版本不符、zip slip、覆盖安装、卸载。全部在临时目录里做。</summary>
+static bool RunInstallerChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 功能包安装 / 卸载 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string tmp = Path.Combine(Path.GetTempPath(), "qscope_inst_" + Guid.NewGuid().ToString("N")[..8]);
+    string plugins = Path.Combine(tmp, "plugins");
+    Directory.CreateDirectory(plugins);
+    try
+    {
+        string MakeZip(string name, string manifestJson, params (string Path, string Text)[] files)
+        {
+            string zipPath = Path.Combine(tmp, name);
+            using var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+            void Add(string entry, string text)
+            {
+                var e = zip.CreateEntry(entry);
+                using var w = new StreamWriter(e.Open());
+                w.Write(text);
+            }
+            Add("arch.json", manifestJson);
+            foreach (var f in files) Add(f.Path, f.Text);
+            return zipPath;
+        }
+
+        string Manifest(string id, int api)
+            => "{ \"id\": \"" + id + "\", \"name\": \"假包\", \"version\": \"1.0.0\", "
+             + "\"apiVersion\": " + api + ", \"minShellVersion\": \"1.0.0\", "
+             + "\"assembly\": \"Fake.dll\", \"kind\": \"fake\", \"badge\": \"假\" }";
+
+        string good = MakeZip("good.qs", Manifest("qscope.arch.fake", ArchitectureApi.Version),
+            ("Fake.dll", "not a real dll"));
+        var r1 = ArchitectureInstaller.Install(good, plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("安装：合法 .qs 成功", r1.Ok, r1.Message);
+        Check("安装：目录与清单到位",
+            File.Exists(Path.Combine(plugins, "qscope.arch.fake", "arch.json"))
+            && File.Exists(Path.Combine(plugins, "qscope.arch.fake", "Fake.dll")));
+
+        var r2 = ArchitectureInstaller.Install(good, plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("安装：同 id 覆盖成功，不残留 staging",
+            r2.Ok && Directory.GetDirectories(plugins).Length == 1
+            && !Directory.GetDirectories(plugins).Any(d => Path.GetFileName(d).StartsWith(".staging")));
+
+        string badApi = MakeZip("badapi.qs", Manifest("qscope.arch.badapi", ArchitectureApi.Version + 1),
+            ("Fake.dll", "x"));
+        var r3 = ArchitectureInstaller.Install(badApi, plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("安装：接口版本不符被拒",
+            !r3.Ok && !Directory.Exists(Path.Combine(plugins, "qscope.arch.badapi")), r3.Message);
+
+        string slip = MakeZip("slip.qs", Manifest("qscope.arch.slip", ArchitectureApi.Version),
+            ("../evil.txt", "pwn"));
+        var r4 = ArchitectureInstaller.Install(slip, plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("安装：路径穿越（.qs 内 ../）被拒且没写到目录外",
+            !r4.Ok && !File.Exists(Path.Combine(tmp, "evil.txt")), r4.Message);
+
+        var r5 = ArchitectureInstaller.Uninstall("qscope.arch.fake", plugins);
+        Check("卸载：目录被删除",
+            r5.Ok && !Directory.Exists(Path.Combine(plugins, "qscope.arch.fake")), r5.Message);
+
+        // 开发态构建会把包重新拷回 plugins：墓碑必须让它在扫描时继续不可见
+        Directory.CreateDirectory(Path.Combine(plugins, "qscope.arch.fake"));
+        File.WriteAllText(Path.Combine(plugins, "qscope.arch.fake", "arch.json"),
+            Manifest("qscope.arch.fake", ArchitectureApi.Version));
+        File.WriteAllText(Path.Combine(plugins, "qscope.arch.fake", "Fake.dll"), "x");
+        var afterRebuild = ArchitecturePackageScanner.Scan(
+            plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("卸载：构建拷回来的同 id 包仍被忽略",
+            afterRebuild.All(p => p.Manifest?.Id != "qscope.arch.fake"));
+
+        var r8 = ArchitectureInstaller.Install(good, plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        var afterReinstall = ArchitecturePackageScanner.Scan(
+            plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+        Check("重新安装会清除墓碑",
+            r8.Ok && afterReinstall.Any(p => p.Manifest?.Id == "qscope.arch.fake"), r8.Message);
+        ArchitectureInstaller.Uninstall("qscope.arch.fake", plugins);
+        Check("卸载：非法 id 被拒",
+            !ArchitectureInstaller.Uninstall("../plugins", plugins).Ok
+            && !ArchitectureInstaller.Uninstall("..", plugins).Ok);
+        Check("卸载：不存在时返回失败", !ArchitectureInstaller.Uninstall("qscope.arch.nope", plugins).Ok);
+
+        // 程序集被当前进程占用：删不掉时要降级为 .trash/标记，且扫描器不再加载它
+        string lockedDir = Path.Combine(plugins, "qscope.arch.locked");
+        Directory.CreateDirectory(lockedDir);
+        File.WriteAllText(Path.Combine(lockedDir, "arch.json"),
+            Manifest("qscope.arch.locked", ArchitectureApi.Version));
+        string lockedDll = Path.Combine(lockedDir, "Fake.dll");
+        File.WriteAllText(lockedDll, "x");
+        using (var hold = new FileStream(lockedDll, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var r6 = ArchitectureInstaller.Uninstall("qscope.arch.locked", plugins);
+            bool removed = !Directory.Exists(lockedDir);
+            bool marked = File.Exists(Path.Combine(lockedDir, ".disabled"));
+            Check("卸载：文件被占用时降级处理而不是报错", r6.Ok && (removed || marked), r6.Message);
+            var after = ArchitecturePackageScanner.Scan(
+                plugins, ArchitectureApi.Version, new Version(1, 0, 0));
+            Check("扫描：待清理的包不再出现",
+                after.All(p => p.Manifest?.Id != "qscope.arch.locked"));
+        }
+        // 上一次失败的删除可能已经把清单删掉、只剩被占用的 dll：这种目录也要能卸载
+        string bare = Path.Combine(plugins, "qscope.arch.bare");
+        Directory.CreateDirectory(bare);
+        File.WriteAllText(Path.Combine(bare, "QScope.Arch.Bare.dll"), "x");
+        var r7 = ArchitectureInstaller.Uninstall("qscope.arch.bare", plugins);
+        Check("卸载：清单已被删掉也能卸载", r7.Ok && !Directory.Exists(bare), r7.Message);
+
+        ArchitectureInstaller.PurgePending(plugins);
+        Check("清理：句柄释放后待清理目录被删除",
+            !Directory.Exists(lockedDir)
+            && !Directory.GetDirectories(plugins).Any(d => Path.GetFileName(d).StartsWith(".trash-")));
+
+        // 设计库是可选资源包：定位必须先看 plugins/*/design-md，而不是宿主 agent
+        string baseDir = Path.GetDirectoryName(plugins)!;
+        string designRoot = Path.Combine(baseDir, "plugins", "qscope.design-md", "design-md");
+        Directory.CreateDirectory(designRoot);
+        File.WriteAllText(Path.Combine(designRoot, "index.json"), "{\"items\":[]}");
+        Check("设计库：优先从 plugins 资源包定位",
+            AgentLocator.LocateDesignDir(baseDir) == designRoot,
+            AgentLocator.LocateDesignDir(baseDir) ?? "null");
+    }
+    finally
+    {
+        try { Directory.Delete(tmp, true); } catch { }
+    }
+    return ok;
+}
+
+/// <summary>
+/// 同一架构、两个不同工程目录：切换后不串入口/数据目录，进程能干净退出。
+/// 对应用户场景「同架构但不同源文件」——工程级状态必须是隔离的。
+/// </summary>
+static bool RunTwoProjectChecks(string agentDir, string python, string fixture)
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 同架构多工程（A/B 隔离）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string tmp = Path.Combine(Path.GetTempPath(), "qscope_two_" + Guid.NewGuid().ToString("N")[..8]);
+    string a = Path.Combine(tmp, "alpha");
+    string b = Path.Combine(tmp, "beta");
+    Directory.CreateDirectory(a);
+    Directory.CreateDirectory(b);
+    try
+    {
+        foreach (var f in Directory.GetFiles(fixture))
+            File.Copy(f, Path.Combine(a, Path.GetFileName(f)), true);
+        // B 换一个入口名：若会话/工程状态把 A 的 entry 串过来，B 会直接起不来
+        File.Copy(Path.Combine(a, "main.py"), Path.Combine(b, "entry_b.py"), true);
+
+        int pidA = 0, pidB = 0, treesA = 0, treesB = 0;
+
+        var s1 = new ProbeSession();
+        s1.OnTree += _ => treesA++;
+        bool startedA = s1.Start(agentDir, python, a, "main.py", ProjectStore.DataDirFor(a));
+        pidA = s1.LaunchedPid ?? 0;
+        Thread.Sleep(2500);
+        s1.StopAsync().GetAwaiter().GetResult();
+        Check("A：启动成功", startedA);
+        Check("A：收到树", treesA > 0, $"trees={treesA}");
+        Check("A：停止后进程已退出", pidA > 0 && !ProcessAlive(pidA), $"pid={pidA}");
+
+        var s2 = new ProbeSession();
+        s2.OnTree += _ => treesB++;
+        bool startedB = s2.Start(agentDir, python, b, "entry_b.py", ProjectStore.DataDirFor(b));
+        pidB = s2.LaunchedPid ?? 0;
+        Thread.Sleep(2500);
+        s2.StopAsync().GetAwaiter().GetResult();
+        Check("B：换目录 + 换入口仍能启动", startedB);
+        Check("B：收到树", treesB > 0, $"trees={treesB}");
+        Check("B：进程与 A 不同且已退出", pidB > 0 && pidB != pidA && !ProcessAlive(pidB), $"pid={pidB}");
+        Check("数据目录按工程隔离", ProjectStore.DataDirFor(a) != ProjectStore.DataDirFor(b));
+    }
+    finally
+    {
+        try { Directory.Delete(tmp, true); } catch { }
+    }
+    return ok;
+}
+
+static bool ProcessAlive(int pid)
+{
+    try
+    {
+        using var p = System.Diagnostics.Process.GetProcessById(pid);
+        return !p.HasExited;
+    }
+    catch { return false; }
+}
+
+/// <summary>
+/// 架构扩展点：注册表内容、分型优先级、清单与契约版本一致、安卓兜底。
+/// 这些是"以后加一个架构包"要依赖的接缝，坏了不会立刻崩，但新包会静默失效。
+/// </summary>
+static bool RunArchitecturePortChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 架构扩展点（注册表 / 分型器 / 清单）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    var desc = ArchitectureRegistry.Descriptors;
+    Check("注册表：三个功能包都已注册", desc.Count == 3, $"实际 {desc.Count}");
+    Check("注册表：id 与清单一致",
+        desc.Any(d => d.Manifest.Id == "qscope.arch.pyqt") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.html") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.android"));
+    Check("注册表：清单接口版本 = 契约版本",
+        desc.All(d => d.Manifest.ApiVersion == ArchitectureApi.Version),
+        string.Join(",", desc.Select(d => d.Manifest.ApiVersion)));
+
+    Check("能力：PyQt 包提供探针引擎",
+        desc.Any(d => d is IProbeEngineProvider));
+    Check("能力：HTML 包提供网页引擎",
+        desc.Any(d => d is IWebEngineProvider));
+
+    Check("MCP：安卓包声明 android_tap 可处理",
+        desc.Any(d => d is IMcpCommandHandler h && h.CanHandle("android_tap")));
+    var tapReply = ArchitectureRegistry.HandleMcpTool("android_tap", "{}");
+    Check("MCP：无工作区时返回可读提示而非 null",
+        tapReply != null && tapReply.Contains("安卓"), tapReply ?? "null");
+    Check("MCP：未知工具返回 null",
+        ArchitectureRegistry.HandleMcpTool("no_such_tool", "{}") == null);
+
+    string tmp = Path.Combine(Path.GetTempPath(), "qscope_arch_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(tmp);
+    try
+    {
+        string both = Path.Combine(tmp, "both");
+        Directory.CreateDirectory(both);
+        File.WriteAllText(Path.Combine(both, "main.py"), "");
+        File.WriteAllText(Path.Combine(both, "index.html"), "");
+        var m1 = ArchitectureRegistry.Detect(both);
+        Check("分型：main.py 优先于网页入口",
+            m1?.Kind == "pyqt" && m1?.Entry == "main.py", m1?.Kind ?? "null");
+
+        string web = Path.Combine(tmp, "web");
+        Directory.CreateDirectory(web);
+        File.WriteAllText(Path.Combine(web, "index.html"), "");
+        var m2 = ArchitectureRegistry.Detect(web);
+        Check("分型：只有网页入口 → web 且带入口名",
+            m2?.Kind == "web" && m2?.Entry == "index.html", m2?.Kind ?? "null");
+
+        string andro = Path.Combine(tmp, "android");
+        Directory.CreateDirectory(Path.Combine(andro, "app", "src", "main", "res", "layout"));
+        File.WriteAllText(Path.Combine(andro, "settings.gradle"), "");
+        var m3 = ArchitectureRegistry.Detect(andro);
+        Check("分型：安卓仍由主壳兜底", m3?.Kind == "android", m3?.Kind ?? "null");
+
+        string none = Path.Combine(tmp, "empty");
+        Directory.CreateDirectory(none);
+        Check("分型：认不出时返回 null", ArchitectureRegistry.Detect(none) == null);
+
+        // ---- 包扫描器：只发现 + 校验，不加载程序集 ----
+        string root = Path.Combine(tmp, "plugins");
+        Directory.CreateDirectory(root);
+
+        string good = Path.Combine(root, "a.good");
+        Directory.CreateDirectory(good);
+        File.WriteAllText(Path.Combine(good, "arch.json"),
+            "{ \"id\": \"qscope.arch.good\", \"name\": \"好包\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"assembly\": \"Good.dll\" }}");
+        File.WriteAllText(Path.Combine(good, "Good.dll"), "");
+
+        string badApi = Path.Combine(root, "b.badapi");
+        Directory.CreateDirectory(badApi);
+        File.WriteAllText(Path.Combine(badApi, "arch.json"),
+            "{ \"id\": \"qscope.arch.badapi\", \"name\": \"旧包\", \"version\": \"0.9.0\", " +
+            "\"apiVersion\": 1, \"assembly\": \"Bad.dll\" }");
+        File.WriteAllText(Path.Combine(badApi, "Bad.dll"), "");
+
+        string noDll = Path.Combine(root, "c.nodll");
+        Directory.CreateDirectory(noDll);
+        File.WriteAllText(Path.Combine(noDll, "arch.json"),
+            "{ \"id\": \"qscope.arch.nodll\", \"name\": \"缺件包\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"assembly\": \"Missing.dll\" }}");
+
+        Directory.CreateDirectory(Path.Combine(root, "d.manifestless"));
+
+        var found = ArchitecturePackageScanner.Scan(root, ArchitectureApi.Version);
+        Check("扫描器：只列有 arch.json 的目录", found.Count == 3, $"实际 {found.Count}");
+        Check("扫描器：合法包判为可用",
+            found.Any(p => p.Ok && p.Manifest!.Id == "qscope.arch.good"));
+        Check("扫描器：接口版本不符给出原因",
+            found.Any(p => !p.Ok && p.Error!.Contains("接口版本")));
+        Check("扫描器：入口程序集缺失给出原因",
+            found.Any(p => !p.Ok && p.Error!.Contains("入口程序集")));
+        Check("扫描器：目录不存在时返回空",
+            ArchitecturePackageScanner.Scan(Path.Combine(tmp, "nope"), ArchitectureApi.Version).Count == 0);
+
+        // ---- minShellVersion：字段必须真的参与校验，而不是只显示 ----
+        string verRoot = Path.Combine(tmp, "verplugins");
+        string newer = Path.Combine(verRoot, "a.newer");
+        Directory.CreateDirectory(newer);
+        File.WriteAllText(Path.Combine(newer, "arch.json"),
+            "{ \"id\": \"qscope.arch.newer\", \"name\": \"新包\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"minShellVersion\": \"99.0.0\", " +
+            "\"assembly\": \"Newer.dll\" }");
+        File.WriteAllText(Path.Combine(newer, "Newer.dll"), "");
+
+        string badVer = Path.Combine(verRoot, "b.badver");
+        Directory.CreateDirectory(badVer);
+        File.WriteAllText(Path.Combine(badVer, "arch.json"),
+            "{ \"id\": \"qscope.arch.badver\", \"name\": \"怪版本\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"minShellVersion\": \"abc\", " +
+            "\"assembly\": \"BadVer.dll\" }");
+        File.WriteAllText(Path.Combine(badVer, "BadVer.dll"), "");
+
+        var scannedVer = ArchitecturePackageScanner.Scan(
+            verRoot, ArchitectureApi.Version, new Version(1, 3, 12));
+        Check("清单：minShellVersion 高于主壳被拒",
+            scannedVer.Any(p => !p.Ok && (p.Error ?? "").Contains("需要主壳")),
+            string.Join("；", scannedVer.Select(p => p.Error)));
+        Check("清单：minShellVersion 不是合法版本号被拒",
+            scannedVer.Any(p => !p.Ok && (p.Error ?? "").Contains("版本号")));
+
+        // ---- 反射加载：磁盘包 → 描述符；坏包只影响自己 ----
+        string loadRoot = Path.Combine(tmp, "loadplugins");
+        string pyqtDir = Path.Combine(loadRoot, "qscope.arch.pyqt");
+        Directory.CreateDirectory(pyqtDir);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "QScope.Arch.PyQt.dll"),
+            Path.Combine(pyqtDir, "QScope.Arch.PyQt.dll"), overwrite: true);
+        File.WriteAllText(Path.Combine(pyqtDir, "arch.json"),
+            "{ \"id\": \"qscope.arch.pyqt\", \"name\": \"桌面\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"assembly\": \"QScope.Arch.PyQt.dll\", " +
+            "\"kind\": \"pyqt\", \"badge\": \"PyQt\" }");
+
+        string brokenDir = Path.Combine(loadRoot, "x.broken");
+        Directory.CreateDirectory(brokenDir);
+        File.WriteAllText(Path.Combine(brokenDir, "arch.json"),
+            "{ \"id\": \"qscope.arch.broken\", \"name\": \"坏包\", \"version\": \"1.0.0\", " +
+            $"\"apiVersion\": {ArchitectureApi.Version}, \"assembly\": \"Missing.dll\" }}");
+
+        var loaded = ArchitectureRegistry.Load(loadRoot, Array.Empty<IArchitectureDescriptor>());
+        Check("反射：磁盘包能创建描述符",
+            loaded.Entries.Count == 1
+            && loaded.Entries[0].Source == ArchitectureSource.Disk
+            && loaded.Entries[0].Descriptor.Manifest.Id == "qscope.arch.pyqt"
+            && loaded.Entries[0].Descriptor.Prober.Priority > 0,
+            string.Join("；", loaded.Rejected.Select(r => r.Error)));
+        Check("反射：坏包被隔离到 Rejected，不影响好包",
+            loaded.Rejected.Count == 1 && (loaded.Rejected[0].Error ?? "").Contains("入口程序集"));
+
+        var withBuiltin = ArchitectureRegistry.Load(loadRoot,
+            new IArchitectureDescriptor[] { new PyQtArchitecture() });
+        Check("反射：同 id 以内置为准（避免加载第二份程序集）",
+            withBuiltin.Entries.Count == 1
+            && withBuiltin.Entries[0].Source == ArchitectureSource.Builtin);
+    }
+    finally
+    {
+        try { Directory.Delete(tmp, true); } catch { }
+    }
+
+    return ok;
+}
+
+/// <summary>功能包清单：解析、接口版本匹配、入口程序集存在性、坏 JSON 的可读报错。</summary>
+static bool RunArchManifestChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 功能包清单（arch.json）----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    string dir = Path.Combine(Path.GetTempPath(), "qscope_manifest_" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(dir);
+    try
+    {
+        File.WriteAllText(Path.Combine(dir, "arch.json"),
+            "{ \"id\": \"qscope.arch.demo\", \"name\": \"演示\", \"version\": \"1.0.0\", " +
+            "\"apiVersion\": 2, \"assembly\": \"Demo.dll\", \"badge\": \"DEMO\", \"badgeColor\": \"#123456\" }");
+        File.WriteAllText(Path.Combine(dir, "Demo.dll"), "");
+
+        var (m, err) = ArchitectureManifestReader.ReadPackage(dir, 2);
+        Check("清单：读取成功", m != null && err == null, err ?? "");
+        Check("清单：字段解析正确",
+            m?.Id == "qscope.arch.demo" && m?.Badge == "DEMO" && m?.BadgeColor == "#123456");
+
+        var (mBadApi, errBadApi) = ArchitectureManifestReader.ReadPackage(dir, 3);
+        Check("清单：接口版本不匹配被拒",
+            mBadApi == null && errBadApi != null && errBadApi.Contains("接口版本"), errBadApi ?? "");
+
+        File.Delete(Path.Combine(dir, "Demo.dll"));
+        var (mNoDll, errNoDll) = ArchitectureManifestReader.ReadPackage(dir, 2);
+        Check("清单：入口程序集缺失被拒",
+            mNoDll == null && errNoDll != null && errNoDll.Contains("入口程序集"), errNoDll ?? "");
+
+        File.WriteAllText(Path.Combine(dir, "arch.json"), "{ not json");
+        var (mBadJson, errBadJson) = ArchitectureManifestReader.ReadPackage(dir, 2);
+        Check("清单：坏 JSON 给出可读错误",
+            mBadJson == null && errBadJson != null && errBadJson.Contains("JSON"), errBadJson ?? "");
+
+        var (mMissing, errMissing) = ArchitectureManifestReader.ReadPackage(Path.Combine(dir, "nope"), 2);
+        Check("清单：目录不存在时报告缺清单",
+            mMissing == null && errMissing != null && errMissing.Contains("arch.json"), errMissing ?? "");
+    }
+    finally
+    {
+        try { Directory.Delete(dir, true); } catch { }
     }
     return ok;
 }

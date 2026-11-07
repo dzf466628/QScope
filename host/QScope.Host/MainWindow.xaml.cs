@@ -16,9 +16,9 @@ using QScope.Host.Services;
 
 namespace QScope.Host;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, IHostServices
 {
-    private readonly ProbeSession _session = new();
+    private readonly IProbeSession _session = ArchitectureRegistry.CreateProbeSession() ?? new OfflineProbeSession();
     private readonly ObservableCollection<UiNode> _rootList = new();
     private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
     private bool _showInternal = false;
@@ -40,7 +40,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<TextBox, string> _editorKeys = new();
     private bool _syncingFromProbe;
     /// <summary>树过滤：只看某类别的元素（null = 全部）。网页与 PyQt 共用这一个下拉。</summary>
-    private QScope.Host.Services.ElementCategory? _selectedCategory;
+    private ElementCategory? _selectedCategory;
     /// <summary>PyQt 模式的撤销栈：(控件 hexid, 属性名)。改动由探针记原值，
     /// 这里只记"改了哪个控件的哪个属性"的顺序，Ctrl+Z 时按序发 UNSET。</summary>
     private readonly List<(string Id, string Prop)> _pyqtUndo = new();
@@ -58,11 +58,11 @@ public partial class MainWindow : Window
     // 那几处永远为假，导致复制/粘贴样式与两个 MCP 写工具整段失效且不报错。
     // 新增判断请照抄 "pyqt"，别简写成 "qt"。
     private string _mode = "pyqt";
-    private readonly Web.WebModeController _web;
+    private readonly IWebModeController _web;
     /// <summary>程序改动拾取开关时置位：避免 Unchecked 里误发 PICK_OFF 到目标进程。</summary>
     private bool _suppressPickToggle;
     /// <summary>安卓工作区：真机树/截图/点击都走这里，但树与属性面板用的是主窗口这一套。</summary>
-    private readonly Services.AndroidWorkspace _android = new();
+    private readonly IAndroidWorkspace _android;
     // WebView2 打开无法取消；用完成序号确保旧打开在新打开之后返回时，会重新确认当前工程。
     private long _webOpenOperation;
     private long _webSettledOperation;
@@ -82,13 +82,6 @@ public partial class MainWindow : Window
     private int _changedCount;
     /// <summary>最近一次 PyQt 收树的规模，写进工程记录供首页卡片显示。</summary>
     private int _lastTreeWindows, _lastTreeWidgets;
-
-    /// <summary>
-    /// 内嵌浏览器（网页模式专属）。HwndHost 子窗口常驻可视树会在模式切换时
-    /// 留下黑色残影盖住 WPF 内容，因此按需挂载/移除，PyQt 模式彻底不在树中。
-    /// </summary>
-    private readonly Microsoft.Web.WebView2.Wpf.WebView2 _browser =
-        new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x20, 0x20, 0x24) };
 
     /// <summary>浏览器视口预设（Width=0 表示自适应列宽）。</summary>
     private sealed record ViewportOption(string Name, double Width, double Height);
@@ -165,7 +158,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         // 标题栏带上版本号：出问题时用户报的版本才可核实（csproj 的 <Version>）
         Title = $"QScope · UI 探测器  v{AppVersion()}";
-        _agentDir = ProbeSession.LocateAgentDir();
+        _agentDir = AgentLocator.LocateAgentDir();
         Tree.ItemsSource = _rootList;
         ProjectCards.ItemsSource = _cards;
         HistoryList.ItemsSource = _history;
@@ -229,7 +222,15 @@ public partial class MainWindow : Window
         });
 
         // ---- 网页模式控制器（复用同一棵树、同一属性面板，仅浏览器列专属） ----
-        _web = new Web.WebModeController(this, Tree, PropsScroll, PropsPanel, _browser);
+        _web = ArchitectureRegistry.CreateWebController(
+                   this, new EngineUi(this, Tree, PropsScroll, PropsPanel))
+               ?? new OfflineWebModeController();
+        _android = ArchitectureRegistry.CreateAndroidWorkspace(this) ?? new OfflineAndroidWorkspace();
+        // 「按网址打开」依赖 HTML 包的浏览器；包缺失（降级控制器）时干脆隐藏入口，
+        // 不显示一个点了会失败的菜单项。
+        MenuOpenUrl.Visibility = _web is Services.OfflineWebModeController
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         _web.Log += msg => Dispatcher.Invoke(() => AppendLog(msg));
         // 状态文字变化也同步一次按钮可用性：网页工程打开/失败/崩溃都会走这里，
         // 而「拾取 / 重抓」的可用性取决于网页工程是否已就绪。
@@ -301,10 +302,10 @@ public partial class MainWindow : Window
 
         // ---- 树的类别过滤下拉（网页与 PyQt 共用；类别由 ElementProfile 现算）----
         CmbCategory.Items.Add(new CategoryOption("全部类别", null));
-        foreach (var cat in Enum.GetValues<QScope.Host.Services.ElementCategory>()
-            .Where(c => c != QScope.Host.Services.ElementCategory.Unknown))
+        foreach (var cat in Enum.GetValues<ElementCategory>()
+            .Where(c => c != ElementCategory.Unknown))
             CmbCategory.Items.Add(new CategoryOption(
-                QScope.Host.Services.ElementProfile.CategoryLabel(cat), cat));
+                ElementProfile.CategoryLabel(cat), cat));
         CmbCategory.SelectedIndex = 0;
 
         // ---- 浏览器视口预设（常用比例 / 各端尺寸）——按钮组一击直达（OPT-054） ----
@@ -370,6 +371,9 @@ public partial class MainWindow : Window
 
         // 启动落在工程库首页，不自动打开上次的工程。
         RestoreHomeLayout();
+        // 先落一次闸门再进首页：ShowLibrary 是 async void，它的续体要等一次 await，
+        // 不能把"首页该收起会话栏、禁用运行/编辑"这件事押在异步时序上（否则会闪一下）。
+        SyncProjectGate();
         ShowLibrary();
     }
 
@@ -502,9 +506,13 @@ public partial class MainWindow : Window
         AddAndOpenProject(dlg.FolderName, kind, entry);
     }
 
-    /// <summary>工程分型：优先 PyQt（main.py），否则看网页入口，最后认 Android（统一走 EntryProbe）。</summary>
+    /// <summary>工程分型：交给功能包自己的分型器（PyQt 优先于网页，安卓兜底）。</summary>
     private static string? DetectKind(string folder, out string? entry)
-        => EntryProbe.Detect(folder, out entry);
+    {
+        var match = ArchitectureRegistry.Detect(folder);
+        entry = match?.Entry;
+        return match?.Kind;
+    }
 
     /// <summary>写进工程库（已存在则更新分型/入口）并打开。</summary>
     private void AddAndOpenProject(string folder, string kind, string? entry)
@@ -602,6 +610,7 @@ public partial class MainWindow : Window
             // 保险丝放行后，旧收尾可能仍在后台；若期间已打开新工程，不得再把它切回首页。
             if (generation != _projectGeneration) return;
             _inLibrary = true;
+            SyncProjectGate();   // 回首页：折叠会话栏，禁用依赖工程的菜单项
 
             LibraryRoot.Visibility = Visibility.Visible;
             MinWidth = HomeMinWidth;
@@ -651,8 +660,8 @@ public partial class MainWindow : Window
         try { _web.Detach(); } catch { /* ignore */ }
 
         // 浏览器是原生子窗口（HwndHost），不摘出可视树会盖住首页
-        BrowserHost.Children.Remove(_browser);
-        _browser.Visibility = Visibility.Collapsed;
+        BrowserHost.Children.Remove(_web.View);
+        _web.View.Visibility = Visibility.Collapsed;
         BrowserColDef.Width = new GridLength(0);
         BrowserColDef.MinWidth = 0;
         SplitterColDef.Width = new GridLength(0);
@@ -704,24 +713,12 @@ public partial class MainWindow : Window
             }
             else
             {
-                record.Stats.Nodes = CountWebNodes();
+                record.Stats.Nodes = _web.CountNodes();
             }
         }
         record.PythonExe = _pythonExe;
         record.LastOpened = DateTime.Now;
         ProjectStore.Save(record);
-    }
-
-    private int CountWebNodes()
-    {
-        int n = 0;
-        void Walk(Web.WebNode node)
-        {
-            n++;
-            foreach (var k in node.Kids) Walk(k);
-        }
-        foreach (var r in _web.RootList) Walk(r);
-        return n;
     }
 
     /// <summary>打开工程库里的一个工程。</summary>
@@ -735,19 +732,30 @@ public partial class MainWindow : Window
                 + "可能已被移动或删除。可以在卡片上右键「从库中移除（不删文件）」。");
             return;
         }
-        // Android 工程没有"工作区模式"这回事：它不需要启动注入、没有控件树面板，
-        // 全部操作都在「连接 Android 设备」窗口里。所以这里不切 _mode、不离开首页，
-        // 只把目录记下来（连接窗口会回填到「工程目录」）再把窗口打开。
-        if (rec.Kind == "android")
+        // 功能包缺失时明确告知，而不是打开一个空工作区让用户以为工程坏了。
+        // 检查放在离开当前工程之前：失败时用户还停在原来的工程里。
+        if (rec.Kind is "pyqt" or "web" or "android")
         {
-            rec.LastOpened = DateTime.Now;
-            rec.OpenCount++;
-            ProjectStore.Save(rec);
-            _settings.AndroidProject = rec.Path;
-            _settings.Save();
-            RefreshLibrary();          // 卡片上的"刚刚"要立刻更新
-            OpenAndroidWorkspace(rec);
-            return;
+            bool offline = rec.Kind switch
+            {
+                "web" => _web is Services.OfflineWebModeController,
+                "android" => _android is Services.OfflineAndroidWorkspace,
+                _ => _session is Services.OfflineProbeSession,
+            };
+            if (offline)
+            {
+                string label = rec.Kind switch
+                {
+                    "web" => "Web",
+                    "android" => "Android",
+                    _ => "PyQt",
+                };
+                Views.ThemedDialog.Error(this, $"QScope · {label}工程",
+                    label + "功能包未加载，无法打开该工程。\n\n"
+                    + Services.ArchitectureRegistry.MissingReason(rec.Kind)
+                    + "\n\n可在「工具 → 支持的架构…」查看所有包的状态。");
+                return;
+            }
         }
 
         // 已经打开着的就是它，不重复处理
@@ -763,6 +771,27 @@ public partial class MainWindow : Window
                 ObserveFault(leaving);
         }
 
+        // Android 工程没有"工作区模式"这回事：它不需要启动注入、没有控件树面板，
+        // 全部操作都在「连接 Android 设备」窗口里。所以这里不切 _mode，只把目录
+        // 记下来（连接窗口会回填到「工程目录」）再把窗口打开。
+        //
+        // 顺序有讲究：这条分支必须排在上面的收尾之后。以前它写在最前面直接 return，
+        // 于是"网页工程 → 打开工程…选 Android 工程"会跳过确认与收尾 —— 网页未保存
+        // 改动被 SetMode 里的 Detach 静默丢弃，PyQt 目标进程则继续在后台跑（之后
+        // 启动新工程会报"目标程序已在运行"）。工程切换的收尾只该有一条路，
+        // 任何工程分型都不许绕开它。
+        if (rec.Kind == "android")
+        {
+            rec.LastOpened = DateTime.Now;
+            rec.OpenCount++;
+            ProjectStore.Save(rec);
+            _settings.AndroidProject = rec.Path;
+            _settings.Save();
+            RefreshLibrary();          // 卡片上的"刚刚"要立刻更新
+            OpenAndroidWorkspace(rec);
+            return;
+        }
+
         var generation = InvalidateProjectOperations();
         _current = rec;
         _current.LastOpened = DateTime.Now;
@@ -771,6 +800,7 @@ public partial class MainWindow : Window
         _thumbPending = true;
         _changedCount = 0;
         ClearPyQtUndo();   // 换工程 = 新进程 + 新控件 id：旧撤销栈全部作废
+        SyncProjectGate(); // 进工程：显示会话栏，放开运行/编辑菜单
 
         // ---- 还原该工程自己的界面状态 ----
         _showInternal = rec.Ui.ShowInternal;
@@ -782,7 +812,7 @@ public partial class MainWindow : Window
         _expansion.Load(rec.Ui.TreeExpanded, rec.Ui.TreeExpandedKeys);
         _pythonExe = rec.Kind == "pyqt"
             ? (File.Exists(rec.PythonExe) ? rec.PythonExe
-               : FindVenvPython(rec.Path) ?? FindGlobalPython())
+               : PythonLocator.FindVenvPython(rec.Path) ?? PythonLocator.FindGlobalPython())
             : null;
 
         LibraryRoot.Visibility = Visibility.Collapsed;
@@ -1009,13 +1039,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MenuArchitectures_Click(object sender, RoutedEventArgs e)
+    {
+        Services.Telemetry.Track("打开支持的架构窗口");
+        Views.ArchitecturesDialog.Show(this);
+    }
+
     private void MenuMcp_Click(object sender, RoutedEventArgs e)
     {
         Services.Telemetry.Track("打开MCP接入窗口");
         // 把真实安装位置传进去：窗口里生成的启动命令与客户端配置必须是能直接用的
         // （旧版写死 `QScope.exe --mcp`，用户照抄必然连不上）。没有打开工程时
         // _pythonExe 为空，退回到自动探测到的全局解释器。
-        Views.McpDialog.Show(this, _agentDir, _pythonExe ?? FindGlobalPython());
+        Views.McpDialog.Show(this, AgentLocator.LocateMcpDir(), _pythonExe ?? PythonLocator.FindGlobalPython());
     }
 
     /// <summary>打开「工具」菜单时把勾选态与磁盘上的设置对齐（别让菜单说谎）。</summary>
@@ -1218,6 +1254,14 @@ public partial class MainWindow : Window
     /// </summary>
     private async void MenuOpenUrl_Click(object sender, RoutedEventArgs e)
     {
+        // 兜底：入口理论上已被禁用，防手滑（快捷键等）再拦一道
+        if (_web is Services.OfflineWebModeController)
+        {
+            Views.ThemedDialog.Warn(this, "按网址打开",
+                "HTML 功能包未安装，网页预览不可用。\n\n"
+                + "可在「工具 → 支持的架构…」安装 HTML 功能包后重试。");
+            return;
+        }
         Services.Telemetry.Track("按网址打开");
         var opened = Views.UrlOpenDialog.Show(this);
         if (opened == null) return;
@@ -1243,6 +1287,7 @@ public partial class MainWindow : Window
         _thumbPending = false;          // 网址会话不抓工程封面
         _changedCount = 0;
         ClearPyQtUndo();
+        SyncProjectGate();              // 网址会话同样是"工程态"（有树、能拾取、能改）
 
         LibraryRoot.Visibility = Visibility.Collapsed;
         TxtProjectName.Text = _current.DisplayName;
@@ -1396,9 +1441,9 @@ public partial class MainWindow : Window
         if (web)
         {
             AndroidScreenBorder.Visibility = Visibility.Collapsed;   // 安卓画面与网页互斥，同一列
-            if (!BrowserHost.Children.Contains(_browser))
-                BrowserHost.Children.Add(_browser);
-            _browser.Visibility = Visibility.Visible;
+            if (!BrowserHost.Children.Contains(_web.View))
+                BrowserHost.Children.Add(_web.View);
+            _web.View.Visibility = Visibility.Visible;
             BrowserColDef.MinWidth = 320;   // 拖动下限
             SplitterColDef.Width = new GridLength(6);
             BrowserSplitter.Visibility = Visibility.Visible;
@@ -1412,8 +1457,8 @@ public partial class MainWindow : Window
             // 卸载网页：只移出可视树不够，旧页面仍在后台跑并继续推送事件
             // （会覆盖状态栏统计、清空搜索框），渲染进程也一直占内存。
             _web.Detach();
-            BrowserHost.Children.Remove(_browser);   // 彻底移出可视树，根除黑色残影
-            _browser.Visibility = Visibility.Collapsed;
+            BrowserHost.Children.Remove(_web.View);   // 彻底移出可视树，根除黑色残影
+            _web.View.Visibility = Visibility.Collapsed;
             BrowserColDef.Width = new GridLength(0);
             BrowserColDef.MinWidth = 0;
             SplitterColDef.Width = new GridLength(0);
@@ -1632,6 +1677,106 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 首页 / 工程态的界面闸门。菜单栏现在首页也可见，但「运行 / 编辑」这类动作
+    /// 必须以"有没有打开的工程"为前提。
+    ///
+    /// 为什么不用 XAML 绑定：菜单子项活在 Popup 的独立可视树里，
+    /// RelativeSource AncestorType=Window 取不到宿主窗口，绑了也是静默失效。
+    /// 所以和 SyncModeButtons 一样，做成单一入口，在状态变化时统一刷。
+    ///
+    /// 顺带负责会话栏的显隐：首页只留菜单，工程内才显示 Logo / 启动 / 保存那一排。
+    /// 判断只认 _inLibrary + _current，避免出现"界面停在首页、按钮却能把目标程序拉起来"。
+    /// </summary>
+    private void SyncProjectGate()
+    {
+        bool inProject = !_inLibrary && _current != null;
+        SessionBar.Visibility = inProject ? Visibility.Visible : Visibility.Collapsed;
+        MenuRun.IsEnabled = inProject;
+        MenuEdit.IsEnabled = inProject;
+        MenuItemInternal.IsEnabled = inProject;
+        MenuItemHidden.IsEnabled = inProject;
+        MenuHomeItem.IsEnabled = inProject;
+    }
+
+    // ==================== IHostServices（功能包契约） ====================
+    // 功能包不引用宿主类型，弹窗/日志/快照都从这里走。显式实现是为了不把
+    // 这些方法混进主窗口自己的公开 API（避免和现有同名成员冲突）。
+
+    Window IHostServices.Owner => this;
+    Panel IHostServices.PropsPanel => PropsPanel;
+    ObservableCollection<UiNode> IHostServices.TreeRoots => _rootList;
+
+    void IHostServices.Log(string message) => AppendLog(message);
+
+    void IHostServices.SetStatus(string text, bool ok)
+    {
+        TxtState.Text = text;
+        DotState.Fill = ok ? OkBrush : (Brush)FindResource("TextDimBrush");
+    }
+
+    string? IHostServices.AndroidProjectPath
+    {
+        get => _settings.AndroidProject;
+        set => _settings.AndroidProject = value;
+    }
+
+    string? IHostServices.AndroidLastHost
+    {
+        get => _settings.AndroidLastHost;
+        set => _settings.AndroidLastHost = value;
+    }
+
+    void IHostServices.SaveSettings() => _settings.Save();
+
+    bool IHostServices.Confirm(string title, string message, string okText, bool danger)
+        => Views.ThemedDialog.Confirm(this, title, message, okText: okText, danger: danger);
+
+    void IHostServices.Info(string title, string message)
+        => Views.ThemedDialog.Info(this, title, message);
+
+    void IHostServices.Warn(string title, string message)
+        => Views.ThemedDialog.Warn(this, title, message);
+
+    void IHostServices.Error(string title, string message, string? detail)
+        => Views.ThemedDialog.Error(this, title, message, detail);
+
+    AskResult IHostServices.Ask(string title, string message, string? detail, params AskOption[] options)
+    {
+        var buttons = options
+            .Select(o => (o.Text, o.Result switch
+            {
+                AskResult.Yes => Views.DialogChoice.Yes,
+                AskResult.No => Views.DialogChoice.No,
+                _ => Views.DialogChoice.Cancel,
+            }, o.IsDefault))
+            .ToArray();
+        var choice = Views.ThemedDialog.Ask(this, title, message,
+            Views.DialogKind.Warn, detail, buttons);
+        return choice switch
+        {
+            Views.DialogChoice.Yes or Views.DialogChoice.Ok => AskResult.Yes,
+            Views.DialogChoice.No => AskResult.No,
+            _ => AskResult.Cancel,
+        };
+    }
+
+    void IHostServices.ExportMcpSnapshot(object tree, string page, string title)
+        => ExportMcpWebSnapshot(tree, page, title);
+
+    System.Windows.Media.Color? IHostServices.PickColor(System.Windows.Media.Color initial)
+    {
+        var dlg = new Views.ColorPickerDialog(initial) { Owner = this };
+        return dlg.ShowDialog() == true ? dlg.Selected : null;
+    }
+
+    (bool Ok, string Message) IHostServices.ApplyWithHistory(
+        string projectPath, string source,
+        IReadOnlyList<(string File, List<ChangeEdit> Edits)> files,
+        Func<(bool Ok, string Message)> write,
+        IReadOnlyList<string>? skipped)
+        => ChangeHistory.ApplyWithHistory(projectPath, source, files, write, skipped);
+
+    /// <summary>
     /// 「保存修改」按钮文案 + 启用状态（随模式语义不同）：
     /// 网页模式 = 有未保存改动即可保存（由 WebModeController 的 ChangesChanged 驱动）；
     /// PyQt 模式 = 有选中控件即可保存（由树选中事件驱动，这里不动 IsEnabled）。
@@ -1669,26 +1814,25 @@ public partial class MainWindow : Window
         if (_mode != "web") return;
         if (_viewportIndex < 0 || _viewportIndex >= Viewports.Count) return;
         var opt = Viewports[_viewportIndex];
-        var core = _browser.CoreWebView2;
-        if (core == null) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
+        if (!_web.IsBrowserReady) return;   // 浏览器未就绪：PageReady / 布局变化时会再次触发
 
         // 缩放组合必须与 ViewportSmoke 验证过的一致：ZoomFactor = scale 且
         // width = 预设 × scale。两个文件的注释曾经互相矛盾，这里统一成实测结论：
         // · width=预设 + ZoomFactor=scale   → 布局 = 预设/scale（1280 按 3919px 排版，坏）
         // · width=预设×scale + ZoomFactor=1 → 布局 = 预设×scale（375 在窄预览区变 350，坏）
         // · width=预设×scale + ZoomFactor=scale → 布局 = 预设 ✓（ViewportSmoke 实测）
-        double scale = Web.WebViewport.ComputeZoom(BrowserHost.ActualWidth, opt.Width);
-        try { _browser.ZoomFactor = scale; } catch { /* 未就绪忽略 */ }
+        double scale = WebViewport.ComputeZoom(BrowserHost.ActualWidth, opt.Width);
+        _web.SetZoom(scale);
 
-        if (Web.WebViewport.ZoomClampedLow(BrowserHost.ActualWidth, opt.Width))
+        if (WebViewport.ZoomClampedLow(BrowserHost.ActualWidth, opt.Width))
             AppendLog($"预览区太窄（{BrowserHost.ActualWidth:F0}px），" +
                       $"「{opt.Name}」已被压到最小缩放，右侧会看不全。把浏览器列拖宽一些即可。");
 
         // CDP 设备模拟：改真正的布局视口（media query / vw / 响应式断点真实响应），
         // 并用 scale 把整幅模拟视口缩放到预览区宽度。
         // 0 宽 = 清除覆盖恢复自适应
-        string json = Web.WebViewport.BuildDeviceMetricsJson(opt.Width, opt.Height, scale);
-        _ = core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride", json)
+        string json = WebViewport.BuildDeviceMetricsJson(opt.Width, opt.Height, scale);
+        _ = _web.ApplyDeviceMetricsAsync(json)
             .ContinueWith(t =>
             {
                 if (t.IsFaulted)
@@ -1706,7 +1850,17 @@ public partial class MainWindow : Window
         // 启动流程现在跨 await（后台线程跑语法检查 / 清理 / 注入），
         // 必须挡住在途期间的重复点击，否则会并发走两次 Start。
         if (_starting) return;
+        // 界面停在工程库时不允许拉起目标程序：_current 在离开工程后仍保留引用，
+        // 只判 _current 会让"首页 → 启动注入"把程序启动在用户看不见的地方。
+        if (_inLibrary) return;
         if (_mode != "pyqt" || _current == null) return;
+        if (_session is OfflineProbeSession)
+        {
+            Views.ThemedDialog.Error(this, "QScope · 启动注入",
+                "PyQt 功能包未加载，无法启动注入。\n\n"
+                + Services.ArchitectureRegistry.MissingReason("pyqt"));
+            return;
+        }
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
         {
             Views.ThemedDialog.Info(this, "QScope", "请先选择工程文件夹");
@@ -1721,8 +1875,8 @@ public partial class MainWindow : Window
         {
             Views.ThemedDialog.Error(this, "QScope · 启动注入",
                 "agent 探针目录缺失，无法注入。\n\n"
-                + "如果是自己拷贝出来的版本，请确认 exe 旁边（或上几层目录）有 agent\\sitecustomize.py；"
-                + "用 start.bat publish 生成的目录会自动带上它。");
+                + "探针随 PyQt 功能包发布，请确认 plugins\\qscope.arch.pyqt\\agent\\sitecustomize.py 存在"
+                + "（功能包是否已安装）；用 start.bat publish 生成的目录会自动带上它。");
             return;
         }
         // 跨 await 的启动流必须只使用此刻的工程快照，不能在恢复后重新读取全局字段。
@@ -1771,7 +1925,7 @@ public partial class MainWindow : Window
             // 依赖自检：解释器里 import 不到 PyQt6 时，目标程序会在 import 阶段一闪而过，
             // 只留一行 stderr——用户很难自己连到「环境装错位置」。先问一次再启动。
             // 不硬拦：给「仍要启动」的出口（有些工程用 .pth / 自建加载器装 Qt，探不出来）。
-            var (pyOk, pyDetail) = await ProbePyQtAsync(pythonExe);
+            var (pyOk, pyDetail) = await PythonLocator.ProbePyQtAsync(pythonExe);
             if (!CanContinueStart(startGeneration, startProject)) return;
             if (!pyOk)
             {
@@ -2519,19 +2673,19 @@ public partial class MainWindow : Window
     }
 
     /// <summary>类别下拉的选项：显示名 + 可空类别（null = 全部类别）。</summary>
-    private sealed record CategoryOption(string Label, QScope.Host.Services.ElementCategory? Value)
+    private sealed record CategoryOption(string Label, ElementCategory? Value)
     {
         public override string ToString() => Label;   // ComboBox 直接显示它
     }
 
     private void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        // 网页模式：同一棵树选中 DOM 节点 → 控制器渲染属性并定位页面
+        // 网页模式：同一棵树选中 DOM 节点 → 控制器渲染属性并定位页面。
+        // 这里只把选中项原样交给控制器，不判具体节点类型——树控件的路由
+        // 不该认识 WebNode，否则网页功能包搬出去时这段要改。
         if (_mode == "web")
         {
-            if (Tree.SelectedItem is Web.WebNode wnode)
-                _web.SelectNode(wnode);
-            else
+            if (!_web.TrySelect(Tree.SelectedItem))
                 // 选中被清空（例如重抓后该元素已从 DOM 消失）：属性面板与预览必须一起清掉，
                 // 否则面板会一直显示一个已经不存在元素的内容，和「树里没有选中」自相矛盾。
                 _web.ClearSelection();
@@ -2540,6 +2694,13 @@ public partial class MainWindow : Window
         if (Tree.SelectedItem is not UiNode node)
         {
             PreviewBorder.Visibility = Visibility.Collapsed;
+            // 安卓：树里没有选中时，真机画面上的标记框也必须消失，
+            // 否则会一直框着上一个节点，和"没选中"自相矛盾。
+            if (_mode == "android")
+            {
+                _selected = null;
+                ShowAndroidMark(null);
+            }
             return;
         }
         // 安卓：选中真机节点 → 同一套属性面板（只读 + 回写入口）。
@@ -2846,7 +3007,7 @@ public partial class MainWindow : Window
 
         // 只有真的有东西要收尾才走异步：目标程序在跑，或内嵌浏览器真的挂在可视树上。
         // 不能只看 _mode —— 回首页不会重置它，从网页工程回到库再关窗口会白白走一遍收尾。
-        bool browserLive = _browser.CoreWebView2 != null && BrowserHost.Children.Contains(_browser);
+        bool browserLive = _web.IsBrowserReady && BrowserHost.Children.Contains(_web.View);
         bool mustWait = _session.IsRunning || browserLive;
         if (!mustWait)
         {

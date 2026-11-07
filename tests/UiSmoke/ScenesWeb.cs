@@ -8,10 +8,10 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using QScope.Host;
-using QScope.Host.Models;
+using QScope.Sdk;
 using QScope.Host.Services;
 using QScope.Host.Views;
-using QScope.Host.Web;
+using QScope.Arch.Html;
 
 internal static class ScenesWeb
 {
@@ -218,13 +218,64 @@ internal static class ScenesWeb
                 },
                 Skipped = new List<string> { "body > div:nth-of-type(9)：源码里找不到（脚本生成的）" },
             };
-            var wd = new WebPatchDialog(patch, @"C:/proj");
+            var wd = new WebPatchDialog(Ctx.Win, patch, @"C:/proj");
             Ctx.WindowShot("dlg-09-回写预览", wd, 760, 520);
             Ctx.Check("回写预览：显示改动与跳过项",
                 Ctx.HasText((DependencyObject)wd.Content, "index.html")
                 || Ctx.Count<ListBoxItem>((DependencyObject)wd.Content) > 0);
         }
         catch (Exception ex) { Ctx.Check("回写预览：可离屏渲染", false, ex.Message); }
+
+        // ---------- 支持的架构（读注册表清单） ----------
+        try
+        {
+            var ad = ArchitecturesDialog.Build(Ctx.Win);
+            Ctx.WindowShot("dlg-16-支持的架构", ad, 620, 620);
+            Ctx.Check("支持的架构：列出三个功能包与清单字段",
+                Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.html")
+                && Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.pyqt")
+                && Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.android")
+                && Ctx.HasText((DependencyObject)ad.Content, "接口 v8"));
+
+            var dlgButtons = Ctx.All<Button>((DependencyObject)ad.Content)
+                .Select(b => b.Content as string ?? "").ToList();
+            Ctx.Check("支持的架构：卡片带卸载、无本地安装按钮、有打开目录",
+                dlgButtons.Count(x => x.Contains("卸载")) >= 3
+                && dlgButtons.Any(x => x.Contains("打开插件目录"))
+                && !dlgButtons.Any(x => x.Contains("安装功能包")),
+                string.Join(" / ", dlgButtons));
+        }
+        catch (Exception ex) { Ctx.Check("支持的架构：可离屏渲染", false, ex.Message); }
+
+        // ---------- 注册表：PyQt 探针不再静态引用，从 plugins 目录反射创建 ----------
+        try
+        {
+            var probe = ArchitectureRegistry.CreateProbeSession();
+            Ctx.Check("架构：PyQt 探针可从 plugins 目录创建", probe != null);
+            Ctx.Check("架构：PyQt 描述符来自磁盘（内置已移除）",
+                ArchitectureRegistry.Entries.Any(e =>
+                    e.Descriptor.Manifest.Kind == "pyqt"
+                    && e.Source == ArchitectureSource.Disk));
+
+            // 主壳字段的实际实现类型：证明两个会话引擎都是反射创建，而不是内置类型
+            static object Field(object target, string name)
+                => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(target);
+
+            var webImpl = Field(Ctx.Win, "_web");
+            var probeImpl = Field(Ctx.Win, "_session");
+            Ctx.Check("架构：网页控制器由 HTML 包提供",
+                webImpl?.GetType().FullName == "QScope.Arch.Html.WebModeController",
+                webImpl?.GetType().FullName ?? "null");
+            Ctx.Check("架构：探针会话由 PyQt 包提供",
+                probeImpl?.GetType().FullName == "QScope.Arch.PyQt.ProbeSession",
+                probeImpl?.GetType().FullName ?? "null");
+            Ctx.Check("架构：三个包都可用（缺失原因应为空）",
+                ArchitectureRegistry.MissingReason("web") == ""
+                && ArchitectureRegistry.MissingReason("pyqt") == ""
+                && ArchitectureRegistry.MissingReason("android") == "",
+                ArchitectureRegistry.MissingReason("web") + " / " + ArchitectureRegistry.MissingReason("pyqt"));
+        }
+        catch (Exception ex) { Ctx.Check("架构：探针可创建", false, ex.Message); }
     }
 
     static void ShotDialog(string name, ThemedDialogWindow dlg, double width)
@@ -245,7 +296,22 @@ internal static class ScenesWeb
             && Ctx.HasText((DependencyObject)Ctx.Win.Content, "添加工程"));
 
         var libraryRoot = (FrameworkElement)Ctx.Field(Ctx.Win, "LibraryRoot");
+        // 首页也要有菜单栏：LibraryRoot 只从第 1 行开始盖，第 0 行留给菜单。
+        Ctx.Check("首页：菜单栏不被工程库盖住（LibraryRoot 从第 1 行开始）",
+            Grid.GetRow(libraryRoot) == 1, "Row=" + Grid.GetRow(libraryRoot));
+        Ctx.Check("首页：运行/编辑菜单禁用（还没有打开的工程）",
+            !((MenuItem)Ctx.Field(Ctx.Win, "MenuRun")).IsEnabled
+            && !((MenuItem)Ctx.Field(Ctx.Win, "MenuEdit")).IsEnabled);
+
+        var sessionBar = (FrameworkElement)Ctx.Field(Ctx.Win, "SessionBar");
+        Ctx.Check("首页：会话栏折叠（只留菜单）",
+            sessionBar.Visibility != Visibility.Visible);
+
         libraryRoot.Visibility = Visibility.Collapsed;
+        // 工程态的会话栏由 MainWindow.SyncProjectGate() 显示；离屏场景不跑完整切工程流程，
+        // 这里手动对齐，否则截出来的"工作区"少了一整条 Logo/启动/保存栏。
+        sessionBar.Visibility = Visibility.Visible;
+        Ctx.Check("工程态：会话栏显示", sessionBar.Visibility == Visibility.Visible);
         Ctx.WindowShot("main-02-工作区空态", Ctx.Win, 1500, 980);
         Ctx.Check("工作区：空态提示（先选工程再注入）",
             Ctx.HasText((DependencyObject)Ctx.Win.Content, "启动注入"));
@@ -257,6 +323,7 @@ internal static class ScenesWeb
             Ctx.All<ComboBox>((DependencyObject)Ctx.Win.Content).Any(c => c.Name == "CmbCategory"));
 
         libraryRoot.Visibility = Visibility.Visible;
+        sessionBar.Visibility = Visibility.Collapsed;   // 回到首页：会话栏收起，菜单仍可见
 
         CheckMenuAndWindows();
     }
@@ -297,8 +364,8 @@ internal static class ScenesWeb
 
         var mcp = QScope.Host.Views.McpDialog.Build(Ctx.Win);
         Ctx.Element("dlg-11-MCP", (FrameworkElement)mcp.Content, 560);
-        Ctx.Check("MCP 窗口：16 个工具已实现，工具清单里含 screenshot 与设计系统",
-            Ctx.HasText((DependencyObject)mcp.Content, "16 个工具已实现")
+        Ctx.Check("MCP 窗口：17 个工具已实现，工具清单里含 screenshot 与设计系统",
+            Ctx.HasText((DependencyObject)mcp.Content, "17 个工具已实现")
             && Ctx.HasText((DependencyObject)mcp.Content, "screenshot")
             && Ctx.HasText((DependencyObject)mcp.Content, "find_nodes"));
         Ctx.Check("MCP 窗口：配置模板指向随包分发的 mcp_server.py",
@@ -317,7 +384,7 @@ internal static class ScenesWeb
 
         // Android 连接窗：不需要真机也要能构造出来——这里最容易犯的错是
         // 「按钮的回调拿不到窗口实例」导致关闭按钮点了没反应，构造阶段就该暴露。
-        var android = QScope.Host.Views.AndroidConnectDialog.Build(Ctx.Win);
+        var android = AndroidConnectDialog.Build(Ctx.Win, (IHostServices)Ctx.Win);
         Ctx.Element("dlg-13-Android", (FrameworkElement)android.Content, 620);
         Ctx.Check("Android 窗口：点明配对端口与连接端口不是同一个（最容易填错的地方）",
             Ctx.HasText((DependencyObject)android.Content, "配对端口")
@@ -404,7 +471,7 @@ internal static class ScenesWeb
                 "    <Button android:id=\"@+id/btn_primary\" android:text=\"主按钮\" android:textSize=\"15sp\" />\n" +
                 "</LinearLayout>\n");
             var layoutIndex = AndroidLayoutIndex.Build(layoutRoot, out _);
-            var propsDlg = QScope.Host.Views.AndroidPropsDialog.Build(Ctx.Win, "btn_primary", layoutIndex, null, null);
+            var propsDlg = AndroidPropsDialog.Build(Ctx.Win, "btn_primary", layoutIndex, null, null);
             Ctx.Element("dlg-14-改属性", (FrameworkElement)propsDlg.Content, 600);
             Ctx.Check("改属性窗口：属性表带出 XML 当前值（text=主按钮 / textSize=15sp）",
                 Ctx.All<TextBox>((DependencyObject)propsDlg.Content).Any(t => (t.Text ?? "") == "主按钮")
@@ -595,8 +662,8 @@ internal static class ScenesWeb
             badgeWeb == "#FF1F7A5A", "实际 " + badgeWeb);
         Ctx.Check("首页徽章：安卓蓝紫实色底（#2F5FA8）",
             badgeAndroid == "#FF2F5FA8", "实际 " + badgeAndroid);
-        Ctx.Check("首页徽章：安卓卡片显示「安卓」而不是 PyQt",
-            android.KindLabel == "安卓", "实际 " + android.KindLabel);
+        Ctx.Check("首页徽章：Android 卡片显示 Android 而不是 PyQt",
+            android.KindLabel == "Android", "实际 " + android.KindLabel);
 
         Ctx.Element("card-badges", bg, 1160);
     }

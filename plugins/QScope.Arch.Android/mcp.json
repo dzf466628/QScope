@@ -1,0 +1,16 @@
+{
+  "tools": [
+    {
+      "name": "android_tap",
+      "description": "在已连接的安卓设备上点击控件。传 id（来自 get_android_tree 的节点 id）或屏幕坐标 x/y；点击后如需最新界面，再调 android_grab。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "节点 id，来自 get_android_tree" },
+          "x": { "type": "integer", "description": "屏幕横坐标（与 id 二选一）" },
+          "y": { "type": "integer", "description": "屏幕纵坐标（与 id 二选一）" }
+        }
+      }
+    }
+  ]
+}

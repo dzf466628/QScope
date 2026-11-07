@@ -32,7 +32,7 @@ public partial class MainWindow : Window
     /// </summary>
     // 令牌放在 McpSession 里共用：安卓模式写快照时也要带上同一个，
     // 否则两个模式各持一套，命令会被对方的令牌判成"上一会话的残留"。
-    private string _mcpToken => Services.McpSession.Token;
+    private string _mcpToken => McpSession.Token;
 
     // ---- MCP 开关的快照缓存 ----
     private DateTime _mcpFlagStamp = DateTime.MinValue;
@@ -106,8 +106,13 @@ public partial class MainWindow : Window
         catch (Exception ex) { WarnMcp("export-qt", "导出 Qt 树快照失败：" + ex.Message); }
     }
 
-    /// <summary>网页模式的树快照（同一个 tree.json，mode=web 区分 schema）。</summary>
-    internal void ExportMcpWebSnapshot(Web.WebNode tree, string page, string title)
+    /// <summary>
+    /// 网页模式的树快照（同一个 tree.json，mode=web 区分 schema）。
+    ///
+    /// 参数是 <see cref="object"/> 而不是 WebNode：快照只做反射序列化，主壳不需要
+    /// 认识具体节点类型。这样把 HTML 拆成独立程序集时，这行不用跟着改。
+    /// </summary>
+    internal void ExportMcpWebSnapshot(object tree, string page, string title)
     {
         try
         {
@@ -213,7 +218,11 @@ public partial class MainWindow : Window
                             "stop_app" => McpStopApp(),
                             "open_in_editor" => McpOpenInEditor(cmd.Args),
                             "android_tree" => McpAndroidTree(cmd.Args),
-                            _ => $"未知工具：{cmd.Tool}",
+                            // 包自带工具：主壳不认识工具名，交给实现了 IMcpCommandHandler 的包
+                            _ => ArchitectureRegistry.HandleMcpTool(
+                                     cmd.Tool, cmd.Args.ValueKind == System.Text.Json.JsonValueKind.Undefined
+                                         ? "{}" : cmd.Args.GetRawText())
+                                 ?? $"未知工具：{cmd.Tool}",
                         };
                     }
                     catch (Exception ex) { result = "执行失败：" + ex.Message; }
@@ -341,19 +350,7 @@ public partial class MainWindow : Window
                 ? el.GetString()
                 : null;
 
-        string? adb = AndroidBridge.LocateAdb();
-        if (adb == null)
-            return "执行失败：没找到 adb.exe。请安装 Android SDK，或把 platform-tools 所在目录加进 PATH。";
-
-        string? serial = Get("serial");
-        var (xml, message) = AndroidUiDump.Dump(adb, serial, 10000);
-        if (xml == null) return "执行失败：" + message;
-
-        var roots = AndroidUiDump.Parse(xml);
-        int count = AndroidMcpBridge.WriteSnapshot(serial, Get("package"), roots, _mcpToken);
-        return count == 0
-            ? "抓到了 XML 但解析出 0 个节点：屏幕可能是空的，或这台设备的 ROM 限制了 uiautomator。"
-            : $"ok：{count} 个节点（{(string.IsNullOrWhiteSpace(serial) ? "默认设备" : serial)}）。用 get_android_tree 读取。";
+        return _android.WriteMcpTree(Get("serial"), Get("package"), _mcpToken);
     }
 
     private string McpUndo()
@@ -373,6 +370,8 @@ public partial class MainWindow : Window
 
     private string McpStartApp()
     {
+        // 与按钮同一条闸门：停在工程库时不能启动（_current 会保留上一个工程的引用）。
+        if (_inLibrary || _current == null) return "请先打开一个工程";
         if (_session.IsRunning) return "目标程序已在运行";
         if (_mode == "web") return "网页模式没有「启动」概念，打开工程即加载";
         BtnStart_Click(this, new RoutedEventArgs());

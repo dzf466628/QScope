@@ -45,7 +45,7 @@ public partial class MainWindow
         if (_designIndex != null) return _designIndex;
         try
         {
-            var path = Path.Combine(_agentDir ?? "", "design-md", "index.json");
+            var path = Path.Combine(AgentLocator.LocateDesignDir() ?? "", "index.json");
             if (!File.Exists(path))
             {
                 AppendLog("设计参考不可用：随包索引缺失（" + path + "）");
@@ -528,7 +528,7 @@ public partial class MainWindow
             body.Children.Add(link);
         }
 
-        body.Children.Add(Views.ModalShell.Section("配色与字体"));
+        body.Children.Add(ModalShell.Section("配色与字体"));
         var swatchRow = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var hex in item.Colors)
         {
@@ -561,7 +561,7 @@ public partial class MainWindow
 
         if (item.Dos.Count > 0)
         {
-            body.Children.Add(Views.ModalShell.Section("Do's & Don'ts（节选）"));
+            body.Children.Add(ModalShell.Section("Do's & Don'ts（节选）"));
             foreach (var line in item.Dos)
             {
                 body.Children.Add(new TextBlock
@@ -609,12 +609,12 @@ public partial class MainWindow
 
         // 关闭按钮的窗口引用晚绑（回调定义在 Create 之前）
         Window? dlg = null;
-        panel.Children.Add(Views.ModalShell.Buttons(
+        panel.Children.Add(ModalShell.Buttons(
             ("复制（不带 MCP）", false, () => CopyToClipboard(promptPlain, "提示词已复制（可直接粘贴给任意 AI）")),
             ("复制（带 MCP）", false, () => CopyToClipboard(promptWithMcp, "提示词已复制（AI 会自己调 get_design_system 取规则）")),
             ("关闭", true, () => dlg?.Close())));
 
-        dlg = Views.ModalShell.Create(this, "设计参考 · " + item.Name, 660, panel);
+        dlg = ModalShell.Create(this, "设计参考 · " + item.Name, 660, panel);
         dlg.ShowDialog();
     }
 

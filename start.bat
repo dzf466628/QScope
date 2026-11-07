@@ -20,7 +20,8 @@ set "UI_SMOKE_PROJ=tests\UiSmoke\UiSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
-rem start.bat                    launch the QScope host (default)
+rem start.bat                    launch the existing build (no rebuild)
+rem start.bat build              rebuild, then launch
 rem start.bat test               run all Python regression scripts
 rem start.bat e2e                run the injection end-to-end test
 rem start.bat wtest              run the multi-dialog probe regression (smoke_windows.py)
@@ -60,15 +61,16 @@ if /i "%~1"=="--open-tests" goto :open_tests
 if /i "%~1"=="help" goto :help
 if /i "%~1"=="--help" goto :help
 
-rem ---- Args: --no-build launches directly; --build (or build) forces a rebuild ----
-set "SKIP_BUILD=0"
-set "FORCE_BUILD=0"
+rem ---- Args: default launches the existing build; build / --build rebuilds first ----
+rem Default does NOT build: rebuilding on every launch is slow, and ArchPacks.targets
+rem would copy uninstalled pack folders back into plugins/.
+set "SKIP_BUILD=1"
+if /i "%~1"=="--build" set "SKIP_BUILD=0"
+if /i "%~1"=="build" set "SKIP_BUILD=0"
 if /i "%~1"=="--no-build" set "SKIP_BUILD=1"
-if /i "%~1"=="--build" set "FORCE_BUILD=1"
-if /i "%~1"=="build" set "FORCE_BUILD=1"
+if not exist "%EXE%" set "SKIP_BUILD=0"
 
 if "%SKIP_BUILD%"=="1" goto :run
-if not exist "%EXE%" set "FORCE_BUILD=1"
 
 rem ---- Locate dotnet: PATH, then Program Files, Program Files (x86), per-user install ----
 set "DOTNET="
@@ -419,12 +421,30 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+rem Probe now ships inside the PyQt pack: keep only the MCP server in host agent\.
+if exist "%OUTDIR%\agent\qscope_probe" rmdir /S /Q "%OUTDIR%\agent\qscope_probe"
+if exist "%OUTDIR%\agent\sitecustomize.py" del /Q "%OUTDIR%\agent\sitecustomize.py"
 rem Do not ship byte-code caches: stale .pyc from another Python version can
 rem shadow sitecustomize.py on the target machine.
 if exist "%OUTDIR%\agent\__pycache__" rmdir /S /Q "%OUTDIR%\agent\__pycache__"
-if exist "%OUTDIR%\agent\qscope_probe\__pycache__" rmdir /S /Q "%OUTDIR%\agent\qscope_probe\__pycache__"
-if not exist "%OUTDIR%\agent\sitecustomize.py" (
-    echo [QScope] agent\sitecustomize.py is missing in the output. Aborting.
+if not exist "%OUTDIR%\agent\mcp_server.py" (
+    echo [QScope] agent\mcp_server.py is missing in the output. Aborting.
+    pause
+    exit /b 1
+)
+if not exist "%OUTDIR%\plugins\qscope.arch.pyqt\agent\sitecustomize.py" (
+    echo [QScope] PyQt pack is missing its Python probe ^(plugins\qscope.arch.pyqt\agent^). Aborting.
+    pause
+    exit /b 1
+)
+rem Design library is an optional resource folder (not an architecture pack).
+if exist "%OUTDIR%\agent\design-md" (
+    if not exist "%OUTDIR%\plugins\qscope.design-md\design-md" mkdir "%OUTDIR%\plugins\qscope.design-md\design-md"
+    xcopy "%OUTDIR%\agent\design-md" "%OUTDIR%\plugins\qscope.design-md\design-md\" /E /I /Y /Q >nul
+    rmdir /S /Q "%OUTDIR%\agent\design-md"
+)
+if not exist "%OUTDIR%\plugins\qscope.design-md\design-md\index.json" (
+    echo [QScope] Design library is missing ^(plugins\qscope.design-md\design-md^). Aborting.
     pause
     exit /b 1
 )
@@ -478,9 +498,9 @@ exit /b 0
 echo.
 echo QScope launcher
 echo.
-echo   start.bat              Build and launch the QScope host
-echo   start.bat --no-build   Launch the existing host build
-echo   start.bat --build      Force a host rebuild, then launch
+echo   start.bat              Launch the existing host build (no rebuild)
+echo   start.bat build        Rebuild the host, then launch
+echo   start.bat --no-build   Same as default (kept for old habits)
 echo   start.bat test        Run all Python regression scripts
 echo   start.bat e2e         Run the injection end-to-end test
 echo   start.bat wtest       Run the multi-dialog probe regression

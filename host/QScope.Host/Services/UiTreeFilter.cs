@@ -3,8 +3,6 @@
 using System.Collections.Generic;
 using System.Windows;
 
-using QScope.Host.Models;
-
 namespace QScope.Host.Services;
 
 /// <summary>

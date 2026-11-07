@@ -20,9 +20,6 @@ public partial class MainWindow : Window
 {
     /// <summary>最近一次真机截图（点截图反查控件要按它的像素尺寸换算坐标）。</summary>
     private BitmapSource? _androidShot;
-    /// <summary>真机触摸监听：手机上点哪儿，树就跳到哪个控件。</summary>
-    private readonly Services.AndroidTouchPick _touchPick = new();
-    private bool _touchPickWired;
 
     /// <summary>把连接状态同步到底部指示器与按钮可用性（连上后"未连接"一直不改是之前的 bug）。</summary>
     private void UpdateAndroidState()
@@ -62,25 +59,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_touchPickWired)
-        {
-            _touchPick.Tapped += (x, y) => Dispatcher.BeginInvoke(new Action(() => OnAndroidTapped(x, y)));
-            _touchPick.Stopped += message => Dispatcher.BeginInvoke(new Action(() =>
+        var (ok, msg) = _android.StartTouchPick(
+            _androidShot.PixelWidth, _androidShot.PixelHeight,
+            (x, y) => Dispatcher.BeginInvoke(new Action(() => OnAndroidTapped(x, y))),
+            message => Dispatcher.BeginInvoke(new Action(() =>
             {
                 AppendLog(message);
                 if (BtnPick.IsChecked == true) BtnPick.IsChecked = false;
-            }));
-            _touchPickWired = true;
-        }
-
-        var (ok, msg) = _touchPick.Start(_android.Adb!, _android.Serial!,
-            _androidShot.PixelWidth, _androidShot.PixelHeight);
+            })));
         AppendLog(ok ? msg : "拾取启动失败：" + msg);
         if (!ok) { BtnPick.IsChecked = false; return; }
         AppendLog("拾取已开：直接在手机上点任意控件，树会自动跳过去（点完会自动重抓）。");
     }
 
-    private void StopAndroidTouchPick() => _touchPick.Stop();
+    private void StopAndroidTouchPick() => _android.StopTouchPick();
 
     /// <summary>
     /// 手机上点了一下：先重抓（点击可能已经让界面变了），再按坐标命中控件并选中。
@@ -119,7 +111,9 @@ public partial class MainWindow : Window
         _current = rec;
         _inLibrary = false;
         _thumbPending = false;
+        _changedCount = 0;          // 上一个工程留下的未保存计数在这里没有意义
         ClearPyQtUndo();
+        SyncProjectGate();          // 安卓也是工程态：显示会话栏，放开运行/编辑菜单
 
         _settings.AndroidProject = rec.Path;
         _settings.Save();
@@ -133,7 +127,7 @@ public partial class MainWindow : Window
         SetMode("android", force: true);
         RefreshGitStatus(rec, generation);
 
-        Views.AndroidConnectDialog.Show(this, _android);
+        _android.ShowConnectDialog(this);
 
         // 连接窗口负责把设备和工程交接过来，但底部的连接状态是主窗口的，
         // 必须在这里刷一次——否则连上了还一直显示「未连接」（用户报过这个）。

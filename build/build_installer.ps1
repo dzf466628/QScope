@@ -51,11 +51,31 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败。" }
 $agentDest = Join-Path $Dist "agent"
 if (Test-Path $agentDest) { Remove-Item $agentDest -Recurse -Force }
 Copy-Item (Join-Path $Root "agent") $agentDest -Recurse -Force
+# 探针随 PyQt 包发布：宿主的 agent\ 只留 MCP 服务端与设计库，不再带 qscope_probe
+Remove-Item (Join-Path $agentDest "qscope_probe") -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $agentDest "sitecustomize.py") -Force -ErrorAction SilentlyContinue
 # 不带字节码缓存出货：别的 Python 版本留下的陈旧 .pyc 会遮住 sitecustomize.py
 Get-ChildItem $agentDest -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
-if (-not (Test-Path (Join-Path $Dist "agent\sitecustomize.py"))) {
-    throw "agent\sitecustomize.py 没进发布目录——纯 publish 的包 PyQt 模式是死的，禁止出货。"
+if (-not (Test-Path (Join-Path $Dist "agent\mcp_server.py"))) {
+    throw "agent\mcp_server.py 没进发布目录，MCP 功能不可用，禁止出货。"
 }
+if (-not (Test-Path (Join-Path $Dist "plugins\qscope.arch.pyqt\agent\sitecustomize.py"))) {
+    throw "PyQt 包没有带上 Python 探针（plugins\qscope.arch.pyqt\agent\sitecustomize.py 缺失）。"
+}
+# 设计库是可选资源包：放在 plugins\qscope.design-md\，宿主 agent\ 不再携带
+$designSrc = Join-Path $agentDest "design-md"
+if (Test-Path $designSrc) {
+    $designDest = Join-Path $Dist "plugins\qscope.design-md\design-md"
+    New-Item -ItemType Directory -Path $designDest -Force | Out-Null
+    Copy-Item (Join-Path $designSrc "*") $designDest -Recurse -Force
+    Remove-Item $designSrc -Recurse -Force
+}
+if (-not (Test-Path (Join-Path $Dist "plugins\qscope.design-md\design-md\index.json"))) {
+    throw "设计库没有进发布目录（plugins\qscope.design-md\design-md\index.json 缺失）。"
+}
+# VERSION 必须进发布目录：mcp_server.py 靠它报版本，缺失会退化成 0.0.0-dev
+Copy-Item (Join-Path $Root "VERSION") (Join-Path $Dist "VERSION") -Force
+if (-not (Test-Path (Join-Path $Dist "VERSION"))) { throw "VERSION 没拷进发布目录。" }
 
 # ---- 5) ISCC 编译安装包 ----
 Write-Host "[QScope] 编译安装包（Inno Setup）…"

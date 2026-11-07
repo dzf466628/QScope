@@ -24,13 +24,13 @@ public sealed class ProjectCard
 
     public string Name => Record.DisplayName;
 
-    /// <summary>"PyQt" / "HTML" / "安卓"，用于卡片左上角的类型徽章。</summary>
-    public string KindLabel => Record.Kind switch
-    {
-        "web" => "HTML",
-        "android" => "安卓",
-        _ => "PyQt",
-    };
+    /// <summary>
+    /// 卡片左上角的类型徽章。文字来自功能包清单（`arch.json` 的 badge），
+    /// 新增架构包不需要回来加 case；只有安卓还没成包，暂时由主壳兜底。
+    /// </summary>
+    public string KindLabel => ArchitectureRegistry.BadgeFor(Record.Kind)
+        ?? (Record.Kind == "android" ? "Android"
+            : string.IsNullOrEmpty(Record.Kind) ? "PyQt" : Record.Kind);
 
     public string PathText => Record.Path;
 

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 契约里带 FrameworkElement / Panel（SidePanel、属性面板容器），所以需要 WPF -->
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Sdk</RootNamespace>
+    <AssemblyName>QScope.Sdk</AssemblyName>
+    <Description>QScope 功能包契约：共享节点模型 / 工程记录 / 宿主服务接口</Description>
+  </PropertyGroup>
+
+</Project>
