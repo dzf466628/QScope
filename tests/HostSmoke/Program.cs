@@ -2432,6 +2432,16 @@ static bool RunArchitecturePortChecks()
         pyqtSession?.GetType().FullName?.Contains("QScope.Arch.PyQt", StringComparison.Ordinal) == true,
         pyqtSession?.GetType().FullName ?? "null");
     Check("会话选择：未知 kind 不顶替", ArchitectureRegistry.CreateProbeSession("no_such_kind") == null);
+
+    // 修复回归：agent 必须从“包目录”找，不是宿主 bin（曾导致包内探针缺失）
+    var findAgent = wpfSession?.GetType().GetMethod("FindAgentDir",
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+    string? agentDir = findAgent?.Invoke(null, null) as string;
+    Check("WPF 会话能找到包内 agent",
+        agentDir != null
+        && File.Exists(Path.Combine(agentDir, "hooks", "QScope.Arch.Wpf.Hook.dll"))
+        && File.Exists(Path.Combine(agentDir, "probe", "QScope.Arch.Wpf.Probe.dll")),
+        agentDir ?? "null");
     (wpfSession as IDisposable)?.Dispose();
     (pyqtSession as IDisposable)?.Dispose();
     Check("MCP：未知工具返回 null",

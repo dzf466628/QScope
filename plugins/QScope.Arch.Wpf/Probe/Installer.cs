@@ -146,7 +146,7 @@ public static class Installer
         catch { /* 未布局/不在树上 */ }
 
         if (string.IsNullOrEmpty(node.Name))
-            node.Name = fe.Name;
+            node.Name = fe.Name ?? "";
 
         int count = VisualTreeHelper.GetChildrenCount(fe);
         for (int i = 0; i < count; i++)

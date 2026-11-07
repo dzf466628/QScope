@@ -81,12 +81,14 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             string? exe = FindExe(project) ?? BuildProject(project);
             if (exe == null) { Log("构建后仍找不到可执行文件，请手动构建一次"); return false; }
 
-            string agent = Path.Combine(AppContext.BaseDirectory, "agent");
-            string hook = Path.Combine(agent, "hooks", "QScope.Arch.Wpf.Hook.dll");
-            string probe = Path.Combine(agent, "probe", "QScope.Arch.Wpf.Probe.dll");
-            if (!File.Exists(hook) || !File.Exists(probe))
+            // agent 随“包”发布，不在宿主 bin 下：必须从本程序集所在目录找。
+            // （之前用 AppContext.BaseDirectory，宿主里指向 bin\Debug\net8.0-windows\agent，必然缺失）
+            string? agent = FindAgentDir();
+            string hook = Path.Combine(agent ?? "", "hooks", "QScope.Arch.Wpf.Hook.dll");
+            string probe = Path.Combine(agent ?? "", "probe", "QScope.Arch.Wpf.Probe.dll");
+            if (agent == null || !File.Exists(hook) || !File.Exists(probe))
             {
-                Log($"包内探针缺失：{hook} / {probe}");
+                Log($"包内探针缺失：{hook} / {probe}（查找目录：包目录\\agent、宿主目录\\agent）");
                 return false;
             }
 
@@ -476,6 +478,26 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     public void Dispose() => Stop();
 
     // ---------------- 工程 / 产物 / 树 ----------------
+
+    /// <summary>
+    /// 找包内 agent 目录：优先本程序集旁（宿主 plugins\qscope.arch.wpf\agent、冒烟输出\agent），
+    /// 再退回宿主/测试输出根（老布局）。两者都没有才返回 null。
+    /// </summary>
+    private static string? FindAgentDir()
+    {
+        var candidates = new List<string>();
+        string? asmDir = Path.GetDirectoryName(typeof(WpfProbeSession).Assembly.Location);
+        if (!string.IsNullOrEmpty(asmDir)) candidates.Add(Path.Combine(asmDir, "agent"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "agent"));
+
+        foreach (string dir in candidates)
+        {
+            if (File.Exists(Path.Combine(dir, "hooks", "QScope.Arch.Wpf.Hook.dll"))
+                && File.Exists(Path.Combine(dir, "probe", "QScope.Arch.Wpf.Probe.dll")))
+                return dir;
+        }
+        return null;
+    }
 
     private static string? ResolveProject(string workdir, string entry)
     {

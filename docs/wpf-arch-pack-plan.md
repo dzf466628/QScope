@@ -216,6 +216,17 @@ PyQt 会话，`RuntimePath` 为空 → `ProcessStartInfo.FileName` 为空 → �
 4. 回归：HostSmoke 新增 3 条会话选择断言；UiSmoke 改为断言“首页 Offline + pyqt/wpf 分别创建对应会话”。
    全量：0 警告、HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、Python 27。
 
+## 5.12 包内探针路径修复（2026-11-07）
+
+现象：启动报“包内探针缺失：host\...\bin\Debug\net8.0-windows\agent\hooks\...”。
+
+根因：`WpfProbeSession` 用 `AppContext.BaseDirectory` 找 `agent`，指向**宿主**输出目录；而 agent 随包
+发布在 `plugins\qscope.arch.wpf\agent\`。WpfSmoke 恰好把 agent 拷到自己输出根，所以测试没暴露。
+
+修复：`FindAgentDir()` 先找 `typeof(WpfProbeSession).Assembly.Location` 同级的 `agent\`（包目录 /
+冒烟输出），再退回 `AppContext.BaseDirectory\agent`。HostSmoke 增加“WPF 会话能找到包内 agent”回归
+（反射调用 `FindAgentDir`，校验 hooks/probe 两个文件都在）。
+
 ## 六、测试计划
 
 | 层 | 内容 |
