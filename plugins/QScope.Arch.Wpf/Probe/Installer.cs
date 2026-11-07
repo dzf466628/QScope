@@ -27,6 +27,8 @@ public static class Installer
     private static readonly List<Action> _undo = new();
     /// 宿主撤销用：同一个 (id, prop) 只记第一次改动前的值（UNSET 时还原）
     private static readonly Dictionary<string, string> _orig = new();
+    /// 尚未写回源码的改动（id|prop → 原值/新值）；PATCH_ALL 时由此生成 XAML 补丁
+    private static readonly Dictionary<string, DiffEntry> _diff = new();
 
     public static void Install()
     {
@@ -210,6 +212,14 @@ public static class Installer
                     DumpTree();
                     return;
                 }
+                if (cmd.Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
+                {
+                    _undo.Clear();
+                    _orig.Clear();
+                    _diff.Clear();
+                    try { File.Delete(DiffPath()); } catch { }
+                    return;
+                }
                 if (cmd.StartsWith("UNSET|", StringComparison.Ordinal))
                 {
                     var parts = cmd.Split('|', 3);
@@ -220,6 +230,8 @@ public static class Installer
                         {
                             Apply(parts[1], fe, parts[2], old, record: false);
                             _orig.Remove(key);
+                            _diff.Remove(key);
+                            WriteDiff();
                         }
                     }
                     DumpTree();
@@ -346,6 +358,14 @@ public static class Installer
             }
             if (record && old != null)
             {
+                _diff[id + "|" + prop] = new DiffEntry
+                {
+                    Id = id,
+                    Prop = prop,
+                    Old = _orig.TryGetValue(id + "|" + prop, out var keepOld) ? keepOld : old,
+                    New = value,
+                };
+                WriteDiff();
                 _undo.Add(() => Apply(id, fe, prop, old, false));
                 if (_undo.Count > 50) _undo.RemoveAt(0);
             }
@@ -421,6 +441,27 @@ public static class Installer
     {
         if (fe is Control c) c.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
         else if (fe is TextBlock t) t.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
+    }
+
+    private static string DiffPath()
+        => Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
+
+    private static void WriteDiff()
+    {
+        try
+        {
+            File.WriteAllText(DiffPath(), JsonSerializer.Serialize(_diff.Values,
+                new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) { Log("diff write failed: " + ex.Message); }
+    }
+
+    public sealed class DiffEntry
+    {
+        public string Id { get; set; } = "";
+        public string Prop { get; set; } = "";
+        public string Old { get; set; } = "";
+        public string New { get; set; } = "";
     }
 
     private static void Undo()

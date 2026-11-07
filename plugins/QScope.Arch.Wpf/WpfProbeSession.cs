@@ -23,7 +23,12 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private long _treeStamp;
     /// 最近一次树的 id 集合（宿主发 SET 时会去掉 id 首字符，这里负责还原）
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
+    private TreeSnapshot? _lastTree;
     private long _cmdSeq;
+    private string _diffFile = "";
+    private string? _dataDir;
+    private readonly List<XamlPatcher.Op> _ops = new();
+    private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
     private int? _pid;
     private DateTime? _startTime;
 
@@ -64,6 +69,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _workdir = context.WorkDir;
             _treeFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_tree_" + _sid + ".json");
             _cmdFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_cmd_" + _sid + ".txt");
+            _diffFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
+            _dataDir = context.DataDir;
 
             string? project = ResolveProject(context.WorkDir, context.Entry);
             if (project == null) { Log("找不到 WPF 工程文件（.csproj）"); return false; }
@@ -148,6 +155,16 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             {
                 wire = "UNDO";
             }
+            else if (cmd.Trim().Equals("PATCH_ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                BuildPatches();
+                return;
+            }
+            else if (cmd.Trim().Equals("APPLY", StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyPatches();
+                return;
+            }
             else if (cmd.StartsWith("UNSET:", StringComparison.Ordinal))
             {
                 var parts = cmd.Split(':', 3);
@@ -195,7 +212,144 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         => Task.FromResult(false);   // M4：RenderTargetBitmap
 
     public Task<string?> WaitForLogAsync(string prefix, int timeoutMs = 5000)
-        => Task.FromResult<string?>(null);
+    {
+        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_logWaiters) _logWaiters.Add((prefix, tcs));
+        _ = Task.Delay(timeoutMs).ContinueWith(_ =>
+        {
+            lock (_logWaiters) _logWaiters.RemoveAll(w => ReferenceEquals(w.Tcs, tcs));
+            tcs.TrySetResult("");
+        });
+        return tcs.Task!;
+    }
+
+    /// <summary>把探针记录的未写回改动映射成 XAML 文本补丁，交给宿主预览。</summary>
+    private void BuildPatches()
+    {
+        _ops.Clear();
+        var skipped = new List<string>();
+        try
+        {
+            if (!File.Exists(_diffFile)) { Log("PATCH_ALL: 0 处改动"); return; }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(_diffFile));
+            var nodes = new Dictionary<string, UiNode>(StringComparer.Ordinal);
+            void Collect(UiNode n)
+            {
+                nodes[n.Id] = n;
+                foreach (var c in n.Children ?? new()) Collect(c);
+            }
+            foreach (var w in _lastTree?.Windows ?? new()) Collect(w);
+
+            var byFile = new Dictionary<string, List<XamlPatcher.Op>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in doc.RootElement.EnumerateArray())
+            {
+                string id = e.TryGetProperty("Id", out var idEl) ? idEl.GetString() ?? "" : "";
+                string prop = e.TryGetProperty("Prop", out var pEl) ? pEl.GetString() ?? "" : "";
+                string val = e.TryGetProperty("New", out var nEl) ? nEl.GetString() ?? "" : "";
+                if (!nodes.TryGetValue(id, out var node)) { skipped.Add($"{id}.{prop}：节点已消失"); continue; }
+                if (string.IsNullOrEmpty(node.ObjectName)) { skipped.Add($"{node.Cls}.{prop}：未命名控件不支持回写"); continue; }
+
+                UiNode root = node;
+                while (root.Parent != null) root = root.Parent;
+                string? file = FindXamlFile(_workdir, root.Cls);
+                if (file == null) { skipped.Add($"{node.ObjectName}：找不到对应的 XAML 文件"); continue; }
+
+                var op = XamlPatcher.Build(file, node.ObjectName, node.Cls, prop, val, out string why);
+                if (op == null) { skipped.Add(why); continue; }
+                if (!byFile.TryGetValue(file, out var list)) byFile[file] = list = new List<XamlPatcher.Op>();
+                list.Add(op);
+                _ops.Add(op);
+            }
+
+            var multi = byFile.Select(kv => new MultiFilePatch
+            {
+                File = kv.Key,
+                Edits = kv.Value.Select(o => new PatchEdit
+                {
+                    Line = o.Line,
+                    Old = o.OldSnippet,
+                    New = o.NewSnippet,
+                }).ToList(),
+            }).ToList();
+
+            if (multi.Count > 0)
+            {
+                OnPatch?.Invoke(new SourcePatch
+                {
+                    Id = "wpf",
+                    File = multi[0].File,
+                    Widget = "WPF",
+                    MultiFiles = multi,
+                    Skipped = skipped,
+                });
+            }
+            Log($"PATCH_ALL: {_ops.Count} 处改动，{multi.Count} 个文件，跳过 {skipped.Count}");
+        }
+        catch (Exception ex)
+        {
+            Log("PATCH_ALL 失败：" + ex.Message);
+        }
+    }
+
+    private void ApplyPatches()
+    {
+        int files = 0;
+        try
+        {
+            foreach (var group in _ops.GroupBy(o => o.File, StringComparer.OrdinalIgnoreCase))
+            {
+                string path = group.Key;
+                string text = File.ReadAllText(path);
+                Backup(path);
+                foreach (var op in group.OrderByDescending(o => o.Offset))
+                {
+                    text = op.Length > 0
+                        ? text.Remove(op.Offset, op.Length).Insert(op.Offset, op.NewValue)
+                        : text.Insert(op.Offset, $" {op.Attribute}=\"{op.NewValue}\"");
+                }
+                File.WriteAllText(path, text);
+                files++;
+            }
+            Log($"APPLY_OK：写入 {files} 个文件，{_ops.Count} 处改动");
+            _ops.Clear();
+            File.WriteAllText(_cmdFile, "CLEAR\n#" + (++_cmdSeq));
+        }
+        catch (Exception ex)
+        {
+            Log("APPLY 失败：" + ex.Message);
+        }
+    }
+
+    private void Backup(string path)
+    {
+        try
+        {
+            string dir = Path.Combine(_dataDir ?? Path.Combine(Path.GetTempPath(), "qscope-wpf"),
+                "backups", "xaml");
+            Directory.CreateDirectory(dir);
+            string name = Path.GetFileName(path) + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".bak";
+            File.Copy(path, Path.Combine(dir, name), overwrite: true);
+        }
+        catch { }
+    }
+
+    private static string? FindXamlFile(string root, string windowClass)
+    {
+        try
+        {
+            var files = Directory.GetFiles(root, "*.xaml", SearchOption.AllDirectories)
+                .Where(p => !p.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)
+                         && !p.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
+                .ToList();
+            string exact = Path.Combine(root, windowClass + ".xaml");
+            if (File.Exists(exact)) return exact;
+            return files.FirstOrDefault(p => File.ReadAllText(p).Contains("x:Class=\"" + windowClass, StringComparison.Ordinal))
+                ?? files.FirstOrDefault(p => Path.GetFileNameWithoutExtension(p)
+                    .Equals(windowClass, StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return null; }
+    }
 
     public void Stop()
     {
@@ -341,6 +495,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                     wi++;
                 }
             }
+            _lastTree = snap;
             snap.Count = snap.Windows.Sum(CountOf);
             _ids.Clear();
             void Collect(UiNode n)
@@ -426,5 +581,19 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         catch { }
     }
 
-    private void Log(string msg) => OnLog?.Invoke(msg);
+    private void Log(string msg)
+    {
+        OnLog?.Invoke(msg);
+        List<(string Prefix, TaskCompletionSource<string> Tcs)>? done = null;
+        lock (_logWaiters)
+        {
+            foreach (var w in _logWaiters.Where(w => msg.Contains(w.Prefix, StringComparison.Ordinal)).ToList())
+            {
+                (done ??= new()).Add(w);
+                _logWaiters.Remove(w);
+            }
+        }
+        if (done == null) return;
+        foreach (var w in done) w.Tcs.TrySetResult(msg);
+    }
 }

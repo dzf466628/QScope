@@ -161,6 +161,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 包内 agent 资源被打进宿主输出 | 钩子/探针别用 Content；由包自身 Build target 拷进 `agent\`，打包脚本再收进 `.qs` |
 | 重复 TREE / UNDO 没有反应 | 命令文件按内容去重会把第二次相同命令吃掉；命令要带序号（`#n`）或每次唯一 |
 | 宿主撤销没生效 | 宿主走的是 `UNSET:<id 去首字符>:prop`（不是 `UNDO`）；探针要按 (id, prop) 记录首次改动前的值 |
+| XAML 回写把文件重排了 | 不要用 XDocument 重写；按起始标签做文本替换（保留注释/空白/属性顺序），写前备份 |
+| 回写补丁行号对不上 | 补丁按原文件偏移生成、按偏移倒序应用；行号只用于预览展示，不要拿它做写入定位 |
 
 ---
 

@@ -167,6 +167,19 @@ M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
 
 已知限制（M3 处理）：绑定属性被本地值覆盖暂无 UI 提示（只写探针日志）；不支持属性会拒绝并留日志；模板内元素仍不可改。
 
+## 5.8 M3 XAML 回写（2026-11-07 已完成 v1）
+
+| 能力 | 实现 |
+|---|---|
+| 变更记录 | 探针把未写回改动落到 `%TEMP%\QSCOPE_wpf_diff_<sid>.json`（id / prop / 原值 / 新值）；UNSET 会移除，CLEAR 清空 |
+| 补丁生成 | `PATCH_ALL`：会话读 diff → 按 `x:Name` 定位 XAML 元素 → 文本级替换/插入属性 → `SourcePatch.MultiFiles` |
+| 定位策略 | 只支持**直接写在 XAML 里的命名元素**；未命名控件、模板/子控件内元素记为 `Skipped` 并说明原因 |
+| 写回 | `APPLY`：按偏移倒序替换（保留原排版），写前备份到 `数据目录\backups\xaml\`，完成后清空 diff |
+| 属性映射 | text→Text/Content/Title/Password、fontSize、fontFamily、bold→FontWeight、italic→FontStyle、underline→TextDecorations、toolTip、opacity、visible→Visibility、enabled→IsEnabled、value、宽高与最小最大 |
+| 测试 | WpfSmoke **32 项**：补丁事件/文件归属/新值/未命名跳过/PATCH_ALL 日志/APPLY_OK/文件内容/备份存在 |
+
+已知限制：①未命名元素 v1 不回写（符合“名字不是用户设置项”的约定，但会降低命中率，M3.1 可加树路径回退）；②XAML 里没有对应属性时采用“插入属性”，不处理属性元素语法（`<Button.Content>`）；③绑定属性会被本地值覆盖，UI 提示待补。
+
 ## 六、测试计划
 
 | 层 | 内容 |

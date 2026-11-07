@@ -1,0 +1,159 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace QScope.Arch.Wpf;
+
+/// <summary>
+/// XAML 文本补丁器（M3 v1）：只改直接写在 XAML 里的命名元素。
+///
+/// 为什么不用 XDocument 重写：会丢掉注释、空白与属性顺序，用户看到的 diff 会变成整文件重排。
+/// 这里按起始标签做文本级替换，保留原排版；定位锚点优先 x:Name（用户明确命名过的元素）。
+/// </summary>
+public static class XamlPatcher
+{
+    public sealed class Op
+    {
+        public string File { get; init; } = "";
+        public string Element { get; init; } = "";
+        public string Attribute { get; init; } = "";
+        public string OldValue { get; init; } = "";
+        public string NewValue { get; init; } = "";
+        public int Offset { get; init; }
+        public int Length { get; init; }
+        public string OldSnippet { get; init; } = "";
+        public string NewSnippet { get; init; } = "";
+        public int Line { get; init; }
+    }
+
+    /// <summary>属性名 → XAML 属性名；控制不了的属性返回 null（调用方记为 skipped）。</summary>
+    public static string? AttributeFor(string cls, string prop) => prop switch
+    {
+        "text" => cls switch
+        {
+            "Window" => "Title",
+            "TextBlock" => "Text",
+            "TextBox" => "Text",
+            "PasswordBox" => "Password",
+            "Button" or "CheckBox" or "RadioButton" or "Label" or "ContentControl" => "Content",
+            _ => null,
+        },
+        "windowTitle" => "Title",
+        "toolTip" => "ToolTip",
+        "opacity" => "Opacity",
+        "visible" => "Visibility",
+        "enabled" => "IsEnabled",
+        "fontSize" => "FontSize",
+        "fontFamily" => "FontFamily",
+        "bold" => "FontWeight",
+        "italic" => "FontStyle",
+        "underline" => "TextDecorations",
+        "value" => "Value",
+        "width" => "Width",
+        "height" => "Height",
+        "minWidth" => "MinWidth",
+        "minHeight" => "MinHeight",
+        "maxWidth" => "MaxWidth",
+        "maxHeight" => "MaxHeight",
+        _ => null,
+    };
+
+    public static string FormatValue(string prop, string value) => prop switch
+    {
+        "visible" => value is "1" or "true" ? "Visible" : "Collapsed",
+        "enabled" => value is "1" or "true" ? "True" : "False",
+        "bold" => value is "1" or "true" ? "Bold" : "Normal",
+        "italic" => value is "1" or "true" ? "Italic" : "Normal",
+        "underline" => value is "1" or "true" ? "Underline" : "None",
+        _ => value,
+    };
+
+    /// <summary>
+    /// 在 XAML 里定位一个命名元素并生成补丁。返回值 null = 定位失败（原因写入 skipped）。
+    /// </summary>
+    public static Op? Build(string file, string elementName, string cls, string prop, string newValue, out string skip)
+    {
+        skip = "";
+        string? attr = AttributeFor(cls, prop);
+        if (attr == null) { skip = $"{elementName}.{prop}：XAML 不支持的属性"; return null; }
+
+        string text;
+        try { text = File.ReadAllText(file); }
+        catch (Exception ex) { skip = $"{elementName}：读不到 {Path.GetFileName(file)}（{ex.Message}）"; return null; }
+
+        int nameIndex = FindNameIndex(text, elementName);
+        if (nameIndex < 0) { skip = $"{elementName}：XAML 里找不到 x:Name（可能在模板/子控件里）"; return null; }
+
+        int tagStart = text.LastIndexOf('<', nameIndex);
+        int tagEnd = FindTagEnd(text, nameIndex);
+        if (tagStart < 0 || tagEnd < 0) { skip = $"{elementName}：标签范围解析失败"; return null; }
+
+        string tag = text[tagStart..(tagEnd + 1)];
+        string value = XmlEscape(FormatValue(prop, newValue));
+        var existing = Regex.Match(tag, @"\b" + Regex.Escape(attr) + @"\s*=\s*""(?<v>[^""]*)""");
+        int line = 1 + text.AsSpan(0, tagStart).Count('\n');
+
+        if (existing.Success)
+        {
+            var g = existing.Groups["v"];
+            int abs = tagStart + g.Index;
+            return new Op
+            {
+                File = file,
+                Element = elementName,
+                Attribute = attr,
+                OldValue = g.Value,
+                NewValue = value,
+                Offset = abs,
+                Length = g.Length,
+                OldSnippet = existing.Value,
+                NewSnippet = $"{attr}=\"{value}\"",
+                Line = line,
+            };
+        }
+
+        int insertAt = tag.EndsWith("/>", StringComparison.Ordinal)
+            ? tagStart + tag.Length - 2
+            : tagStart + tag.Length - 1;
+        string added = $" {attr}=\"{value}\"";
+        return new Op
+        {
+            File = file,
+            Element = elementName,
+            Attribute = attr,
+            OldValue = "",
+            NewValue = value,
+            Offset = insertAt,
+            Length = 0,
+            OldSnippet = tag.Length > 120 ? tag[..120] + "…" : tag,
+            NewSnippet = (tag[..(insertAt - tagStart)] + added + tag[(insertAt - tagStart)..]).Trim(),
+            Line = line,
+        };
+    }
+
+    private static int FindNameIndex(string text, string name)
+    {
+        foreach (Match m in Regex.Matches(text, @"(?:x:Name|Name)\s*=\s*""(?<n>[^""]+)"""))
+        {
+            if (string.Equals(m.Groups["n"].Value, name, StringComparison.Ordinal)) return m.Index;
+        }
+        return -1;
+    }
+
+    /// <summary>从 name 位置向后找标签结束的 '>'（跳过引号内的 '>'）。</summary>
+    private static int FindTagEnd(string text, int from)
+    {
+        bool inQuote = false;
+        for (int i = from; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '"') inQuote = !inQuote;
+            else if (c == '>' && !inQuote) return i;
+        }
+        return -1;
+    }
+
+    private static string XmlEscape(string s)
+        => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+}

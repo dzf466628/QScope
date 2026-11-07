@@ -130,6 +130,72 @@ internal static class Program
 
         session.Stop();
         Check("停止后不在运行", !session.IsRunning);
+
+        // ---- M3：XAML 回写（在 fixture 副本上做，绝不改仓库文件） ----
+        string tempRoot = Path.Combine(Path.GetTempPath(), "wpf-wb-" + Guid.NewGuid().ToString("N")[..8]);
+        string tempData = Path.Combine(Path.GetTempPath(), "wpf-wb-data-" + Guid.NewGuid().ToString("N")[..8]);
+        CopyDir(fixture, tempRoot);
+        try
+        {
+            using var wb = new WpfProbeSession();
+            var treeTcs = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            wb.OnTree += snap => treeTcs.TrySetResult(snap);
+            wb.OnLog += msg => Console.WriteLine("  [wb] " + msg);
+
+            bool started2 = wb.Start(new ProbeLaunchContext
+            {
+                WorkDir = tempRoot,
+                Entry = "WpfDemo.csproj",
+                DataDir = tempData,
+            });
+            Check("写回：副本启动成功", started2);
+
+            var wbSnap = started2 && treeTcs.Task.Wait(TimeSpan.FromSeconds(15)) ? treeTcs.Task.Result : null;
+            Check("写回：收到副本树", wbSnap != null);
+            if (wbSnap != null)
+            {
+                var wbNodes = Flatten(wbSnap).ToList();
+                var wbTitle = wbNodes.First(n => n.ObjectName == "TxtTitle");
+                var wbUnnamed = wbNodes.First(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+
+                SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:text:回写测试");
+                SendAndWait(wb, $"SET:{wbUnnamed.Id[1..]}:text:未命名不该回写");
+
+                var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
+                wb.OnPatch += p => patchTcs.TrySetResult(p);
+                var patchLog = wb.WaitForLogAsync("PATCH_ALL:", 8000);
+                wb.SendCommand("PATCH_ALL");
+                bool gotLog = patchLog.Wait(TimeSpan.FromSeconds(9)) && patchLog.Result.Contains("PATCH_ALL:");
+                var patch = patchTcs.Task.Wait(TimeSpan.FromSeconds(5)) ? patchTcs.Task.Result : null;
+
+                Check("写回：生成补丁事件", patch != null);
+                Check("写回：补丁指向 MainWindow.xaml",
+                    patch?.MultiFiles?.Any(f => f.File.EndsWith("MainWindow.xaml", StringComparison.OrdinalIgnoreCase)) == true,
+                    string.Join(",", patch?.MultiFiles?.Select(f => f.File) ?? new List<string>()));
+                Check("写回：新值进入补丁",
+                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e => e.New.Contains("回写测试")) == true) == true);
+                Check("写回：未命名控件被跳过",
+                    patch?.Skipped?.Any(x => x.Contains("未命名")) == true,
+                    string.Join("；", patch?.Skipped ?? new List<string>()));
+                Check("写回：PATCH_ALL 有日志", gotLog);
+
+                var applyLog = wb.WaitForLogAsync("APPLY_", 8000);
+                wb.SendCommand("APPLY");
+                bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result.Contains("APPLY_OK");
+                Check("写回：APPLY 成功", applied);
+                Check("写回：XAML 文件已更新",
+                    File.ReadAllText(Path.Combine(tempRoot, "MainWindow.xaml")).Contains("Text=\"回写测试\""));
+                Check("写回：备份已生成",
+                    Directory.Exists(Path.Combine(tempData, "backups", "xaml")) &&
+                    Directory.GetFiles(Path.Combine(tempData, "backups", "xaml")).Length > 0);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+            try { Directory.Delete(tempData, true); } catch { }
+        }
+
         return Finish();
     }
 
@@ -156,6 +222,19 @@ internal static class Program
             return tcs.Task.Wait(TimeSpan.FromSeconds(8)) ? tcs.Task.Result : null;
         }
         finally { session.OnTree -= OnTree; }
+    }
+
+    private static void CopyDir(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string dir in Directory.GetDirectories(src, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(dir.Replace(src, dst));
+        foreach (string file in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
+        {
+            string target = file.Replace(src, dst);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
     }
 
     private static void Check(string name, bool ok, string detail = "")
