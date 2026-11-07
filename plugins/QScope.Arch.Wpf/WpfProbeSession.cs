@@ -33,6 +33,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private string _pickFile = "";
     private CancellationTokenSource? _pickPoll;
     private string _previewPath = "";
+    private string _noticeFile = "";
+    private int _noticeSeen;
     private string _selectedId = "";
     private int? _pid;
     private DateTime? _startTime;
@@ -77,6 +79,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _diffFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
             _pickFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json");
             _previewPath = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_preview_" + _sid + ".png");
+            _noticeFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_notice_" + _sid + ".txt");
+            _noticeSeen = 0;
             _dataDir = context.DataDir;
 
             string? project = ResolveProject(context.WorkDir, context.Entry);
@@ -121,7 +125,14 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             TryKillLast(context.LastPid, context.LastStartTime);
 
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            proc.OutputDataReceived += (_, e) => { if (e.Data != null) Log("[stdout] " + e.Data); };
+            proc.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data == null) return;
+                if (e.Data.StartsWith("QSCOPE_NOTE:", StringComparison.Ordinal))
+                    Log(e.Data["QSCOPE_NOTE:".Length..]);   // 探针提示直接进宿主日志，不加 [stdout] 噪音
+                else
+                    Log("[stdout] " + e.Data);
+            };
             proc.ErrorDataReceived += (_, e) => { if (e.Data != null) Log("[stderr] " + e.Data); };
             proc.Exited += (_, _) => OnStateChanged?.Invoke(false);
             if (!proc.Start()) { Log("进程启动失败"); return false; }
@@ -408,6 +419,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             foreach (var w in _lastTree?.Windows ?? new()) Collect(w);
 
             var byFile = new Dictionary<string, List<XamlPatcher.Op>>(StringComparer.OrdinalIgnoreCase);
+            var entries = new List<(string Id, string Prop, string Val, UiNode Node, string File)>();
             foreach (var e in doc.RootElement.EnumerateArray())
             {
                 string id = e.TryGetProperty("Id", out var idEl) ? idEl.GetString() ?? "" : "";
@@ -420,11 +432,23 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 while (root.Parent != null) root = root.Parent;
                 string? file = FindXamlFile(_workdir, root.Cls);
                 if (file == null) { skipped.Add($"{node.ObjectName}：找不到对应的 XAML 文件"); continue; }
+                entries.Add((id, prop, val, node, file));
+            }
 
-                var op = XamlPatcher.Build(file, node.ObjectName, node.Cls, prop, val, out string why);
+            // 每个控件只生成“一个最终标签”补丁：多属性同时插入时按偏移打补丁会互相覆盖。
+            foreach (var group in entries.GroupBy(x => x.Id, StringComparer.Ordinal))
+            {
+                var list0 = group.ToList();
+                var first = list0[0];
+                var changes = list0.GroupBy(x => x.Prop)
+                    .ToDictionary(g => g.Key, g => g.Last().Val);
+                var op = XamlPatcher.BuildMerged(first.File, first.Node.ObjectName, first.Node.Cls,
+                    changes, out string why, out var ignored);
+                skipped.AddRange(ignored);
                 if (op == null) { skipped.Add(why); continue; }
-                if (!byFile.TryGetValue(file, out var list)) byFile[file] = list = new List<XamlPatcher.Op>();
-                list.Add(op);
+                if (!byFile.TryGetValue(first.File, out var lb))
+                    byFile[first.File] = lb = new List<XamlPatcher.Op>();
+                lb.Add(op);
                 _ops.Add(op);
             }
 
@@ -472,9 +496,12 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 Backup(path);
                 foreach (var op in group.OrderByDescending(o => o.Offset))
                 {
-                    text = op.Length > 0
-                        ? text.Remove(op.Offset, op.Length).Insert(op.Offset, op.NewValue)
-                        : text.Insert(op.Offset, $" {op.Attribute}=\"{op.NewValue}\"");
+                    if (op.Replacement != null)
+                        text = text.Remove(op.Offset, op.Length).Insert(op.Offset, op.Replacement);
+                    else if (op.Length > 0)
+                        text = text.Remove(op.Offset, op.Length).Insert(op.Offset, op.NewValue);
+                    else
+                        text = text.Insert(op.Offset, $" {op.Attribute}=\"{op.NewValue}\"");
                 }
                 File.WriteAllText(path, text, new System.Text.UTF8Encoding(bom));
                 files++;
@@ -538,7 +565,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _proc = null;
             _pid = null;
             _startTime = null;
-            foreach (string f in new[] { _cmdFile, _diffFile, _pickFile, _previewPath, _treeFile })
+            foreach (string f in new[] { _cmdFile, _diffFile, _pickFile, _previewPath, _treeFile, _noticeFile })
             {
                 try { if (File.Exists(f)) File.Delete(f); } catch { }
             }
@@ -708,6 +735,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _lastTree = snap;
             snap.Count = snap.Windows.Sum(CountOf);
             UpdateChangedCount();
+            DrainNotices();
             _ids.Clear();
             void Collect(UiNode n)
             {
@@ -805,6 +833,23 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             if (start is DateTime t && Math.Abs((p.StartTime - t).TotalSeconds) > 5) return;
             p.Kill(entireProcessTree: true);
             Log($"已清理上次残留进程 {id}");
+        }
+        catch { }
+    }
+
+    /// <summary>把探针的提示（绑定覆盖等）转成宿主日志，每行只报一次。</summary>
+    private void DrainNotices()
+    {
+        try
+        {
+            if (!File.Exists(_noticeFile)) return;
+            string[] lines = File.ReadAllLines(_noticeFile);
+            for (int i = _noticeSeen; i < lines.Length; i++)
+            {
+                string msg = lines[i].Trim();
+                if (msg.Length > 0) Log(msg);
+            }
+            _noticeSeen = lines.Length;
         }
         catch { }
     }

@@ -174,6 +174,36 @@ internal static class Program
         session.OnTree -= OnSecond;
         Check("第二条 TREE 能刷新", refreshed);
 
+        // ---- TextBlock 背景：运行时包 Border（不改名、不改 id），源码层也包 Border ----
+        string titleIdBefore = titleNode.Id;
+        bool bgTextOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, $"SET:{titleRaw}:bg:#445566");
+            var n = t == null ? null : Flatten(t).FirstOrDefault(x => x.ObjectName == "TxtTitle");
+            return n?.Bg == "#445566";
+        }, 8_000);
+        var bgTextNode = Flatten(SendAndWait(session, "TREE") ?? new TreeSnapshot())
+            .FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("TextBlock 背景生效", bgTextOk, bgTextNode?.Bg ?? "null");
+        Check("TextBlock 包 Border 后 id 不变", bgTextNode?.Id == titleIdBefore, bgTextNode?.Id ?? "null");
+        Check("TextBlock 包 Border 后名字不变", bgTextNode?.ObjectName == "TxtTitle", bgTextNode?.ObjectName ?? "null");
+
+        // ---- 绑定覆盖提示：TxtBound 的 Text 是绑定，改它必须在宿主日志里看到提示 ----
+        var notices = new List<string>();
+        void OnLog(string m) { if (m.Contains("绑定驱动", StringComparison.Ordinal)) notices.Add(m); }
+        session.OnLog += OnLog;
+        var bound = nodes.First(n => n.ObjectName == "TxtBound");
+        SendAndWait(session, $"SET:{bound.Id[1..]}:text:覆盖绑定");
+        bool noticeOk = WaitUntil(() => notices.Count > 0, 6_000);
+        session.OnLog -= OnLog;
+        Check("绑定属性覆盖：宿主日志有提示", noticeOk,
+            notices.Count > 0 ? notices[0] : "no notice");
+
+        // ---- 控件名保护：所有改造都不许改 x:Name ----
+        var namedAfter = Flatten(SendAndWait(session, "TREE") ?? new TreeSnapshot())
+            .FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+        Check("控件名未被改动（BtnPrimary）", namedAfter != null);
+
         // ---- 命令队列：150ms 内连发 5 条 SET，不能只剩最后一条或丢中间态 ----
         for (int i = 21; i <= 25; i++)
             session.SendCommand($"SET:{titleRaw}:fontSize:{i}");
@@ -289,6 +319,7 @@ internal static class Program
                 var wbUnnamed = wbNodes.First(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
 
                 SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:text:回写测试");
+                SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:bg:#445566");
                 SendAndWait(wb, $"SET:{wbUnnamed.Id[1..]}:text:未命名不该回写");
 
                 var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -303,7 +334,10 @@ internal static class Program
                     patch?.MultiFiles?.Any(f => f.File.EndsWith("MainWindow.xaml", StringComparison.OrdinalIgnoreCase)) == true,
                     string.Join(",", patch?.MultiFiles?.Select(f => f.File) ?? new List<string>()));
                 Check("写回：新值进入补丁",
-                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e => e.New.Contains("回写测试")) == true) == true);
+                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e =>
+                        e.New.Contains("包裹", StringComparison.Ordinal) || e.New.Contains("回写测试")) == true) == true);
+                Check("写回：TextBlock 背景包 Border",
+                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e => e.New.Contains("包裹", StringComparison.Ordinal)) == true) == true);
                 Check("写回：未命名控件被跳过",
                     patch?.Skipped?.Any(x => x.Contains("未命名")) == true,
                     string.Join("；", patch?.Skipped ?? new List<string>()));
@@ -313,8 +347,10 @@ internal static class Program
                 wb.SendCommand("APPLY");
                 bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result.Contains("APPLY_OK");
                 Check("写回：APPLY 成功", applied);
-                Check("写回：XAML 文件已更新",
-                    File.ReadAllText(Path.Combine(tempRoot, "MainWindow.xaml")).Contains("Text=\"回写测试\""));
+                string wbXaml = File.ReadAllText(Path.Combine(tempRoot, "MainWindow.xaml"));
+                Check("写回：XAML 文件已更新", wbXaml.Contains("Text=\"回写测试\""));
+                Check("写回：XAML 出现 Border 包裹且 x:Name 保留",
+                    wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("x:Name=\"TxtTitle\""));
                 Check("写回：备份已生成",
                     Directory.Exists(Path.Combine(tempData, "backups", "xaml")) &&
                     Directory.GetFiles(Path.Combine(tempData, "backups", "xaml")).Length > 0);

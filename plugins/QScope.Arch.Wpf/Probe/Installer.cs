@@ -41,6 +41,9 @@ public static class Installer
     private static FrameworkElement? _selectedElement;   // 树选中的元素：非拾取状态也画红框
     /// 下划线/删除线状态（框架没有统一的“文本装饰”抽象，TextBlock 才有 TextDecorations）
     private static readonly Dictionary<FrameworkElement, (bool U, bool S)> _deco = new();
+    /// TextBlock 没有 Background：运行时用一层 Border 包住它（不改 Name/x:Name，树 id 也不变）
+    private static readonly Dictionary<FrameworkElement, Border> _bgWraps = new();
+    private const string BgWrapTag = "qscope-bg-wrap";
     /// 悬浮态：进入时记下原色，离开恢复（WPF 没有 QSS :hover，改不了 Style 就用事件模拟）
     private static readonly Dictionary<FrameworkElement, HoverState> _hover = new();
 
@@ -111,6 +114,10 @@ public static class Installer
         if (depth > 40) return null;
         if (obj is not FrameworkElement fe) return null;
 
+        // 自己加的背景包装层：透明穿过，不占 id 段，TextBlock 的 id/名字都不变
+        if (fe is Border { Tag: BgWrapTag } wrap && wrap.Child is FrameworkElement inner)
+            return Walk(inner, id, depth);
+
         // 视觉树里的纯基础设施，不是用户写的控件
         string cls = fe.GetType().Name;
         if (cls is "TextBoxView" or "AdornerLayer" or "ScrollContentPresenter" or "DrawingVisual")
@@ -127,7 +134,7 @@ public static class Installer
             Masked = fe is PasswordBox,
             Fg = BrushHex(ForegroundOf(fe)),
             Bg = BrushHex(BackgroundOf(fe)),
-            BgEditable = BackgroundOf(fe) != null,
+            BgEditable = fe is TextBlock || BackgroundOf(fe) != null,
             Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
             Value = fe is RangeBase rb ? rb.Value : null,
             Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###") : "",
@@ -246,6 +253,7 @@ public static class Installer
         if (cmd.StartsWith("SET|", StringComparison.Ordinal))
         {
             var parts = cmd.Split('|', 4);
+            Log("set: " + (parts.Length == 4 ? parts[1] + "." + parts[2] : cmd));
             if (parts.Length == 4 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
             {
                 string err = Apply(parts[1], fe, parts[2], parts[3]);
@@ -345,6 +353,114 @@ public static class Installer
         }
     }
 
+    /// <summary>属性名 → 对应的 DependencyProperty（用于检测绑定覆盖）。</summary>
+    private static DependencyProperty? DpFor(FrameworkElement fe, string prop) => prop switch
+    {
+        "text" => fe switch
+        {
+            Window => Window.TitleProperty,          // Window 也是 ContentControl，必须先匹配
+            TextBlock => TextBlock.TextProperty,
+            TextBox => TextBox.TextProperty,
+            HeaderedContentControl => HeaderedContentControl.ContentProperty,
+            ContentControl => ContentControl.ContentProperty,
+            _ => null,
+        },
+        "windowTitle" => Window.TitleProperty,
+        "fg" => fe is TextBlock ? TextBlock.ForegroundProperty : Control.ForegroundProperty,
+        "bg" => fe switch
+        {
+            TextBlock => null,
+            Border => Border.BackgroundProperty,
+            Panel => Panel.BackgroundProperty,
+            Control => Control.BackgroundProperty,
+            _ => null,
+        },
+        "fontSize" => fe is TextBlock ? TextBlock.FontSizeProperty : Control.FontSizeProperty,
+        "fontFamily" => fe is TextBlock ? TextBlock.FontFamilyProperty : Control.FontFamilyProperty,
+        "bold" => fe is TextBlock ? TextBlock.FontWeightProperty : Control.FontWeightProperty,
+        "italic" => fe is TextBlock ? TextBlock.FontStyleProperty : Control.FontStyleProperty,
+        "toolTip" => FrameworkElement.ToolTipProperty,
+        "opacity" => UIElement.OpacityProperty,
+        "visible" => UIElement.VisibilityProperty,
+        "enabled" => UIElement.IsEnabledProperty,
+        "width" => FrameworkElement.WidthProperty,
+        "height" => FrameworkElement.HeightProperty,
+        "padding" => fe is Border ? Border.PaddingProperty : Control.PaddingProperty,
+        "borderBrush" => fe is Border ? Border.BorderBrushProperty : Control.BorderBrushProperty,
+        "borderThickness" => fe is Border ? Border.BorderThicknessProperty : Control.BorderThicknessProperty,
+        _ => null,
+    };
+
+    /// <summary>同时写探针日志与 stdout：会话会把它转成宿主底部日志，用户能看见。</summary>
+    private static void Notice(string msg)
+    {
+        Log("notice: " + msg);
+        // WinExe 的 Console.Out 在重定向下不可靠，改用会话轮询的 notice 文件
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_notice_" + _sid + ".txt"),
+                msg.Replace('\n', ' ') + "\n");
+        }
+        catch { }
+    }
+
+    private static Border? BackgroundHost(TextBlock tb)
+    {
+        if (_bgWraps.TryGetValue(tb, out var wrap) && wrap.Child == tb) return wrap;
+        if (tb.Parent is Border parent && parent.Child == tb) return parent;   // XAML 里已经包好的 Border
+        return null;
+    }
+
+    private static Border? EnsureBackgroundHost(TextBlock tb)
+    {
+        var existing = BackgroundHost(tb);
+        if (existing != null) return existing;
+        if (tb.Parent is not Panel panel) return null;
+
+        int index = panel.Children.IndexOf(tb);
+        if (index < 0) return null;
+
+        var border = new Border
+        {
+            Tag = BgWrapTag,
+            SnapsToDevicePixels = true,
+            Width = tb.Width,
+            Height = tb.Height,
+            MinWidth = tb.MinWidth,
+            MinHeight = tb.MinHeight,
+            MaxWidth = tb.MaxWidth,
+            MaxHeight = tb.MaxHeight,
+            Margin = tb.Margin,
+            HorizontalAlignment = tb.HorizontalAlignment,
+            VerticalAlignment = tb.VerticalAlignment,
+            Padding = new Thickness(0),
+        };
+
+        // 迁移布局附加属性，避免包一层后掉到 (0,0)
+        Grid.SetRow(border, Grid.GetRow(tb));
+        Grid.SetColumn(border, Grid.GetColumn(tb));
+        Grid.SetRowSpan(border, Grid.GetRowSpan(tb));
+        Grid.SetColumnSpan(border, Grid.GetColumnSpan(tb));
+        Canvas.SetLeft(border, Canvas.GetLeft(tb));
+        Canvas.SetTop(border, Canvas.GetTop(tb));
+        DockPanel.SetDock(border, DockPanel.GetDock(tb));
+        Panel.SetZIndex(border, Panel.GetZIndex(tb));
+
+        tb.Width = double.NaN; tb.Height = double.NaN;
+        tb.MinWidth = 0; tb.MinHeight = 0;
+        tb.MaxWidth = double.PositiveInfinity; tb.MaxHeight = double.PositiveInfinity;
+        tb.Margin = new Thickness(0);
+        tb.HorizontalAlignment = HorizontalAlignment.Stretch;
+        tb.VerticalAlignment = VerticalAlignment.Stretch;
+
+        panel.Children.RemoveAt(index);
+        border.Child = tb;
+        panel.Children.Insert(index, border);
+        _bgWraps[tb] = border;
+        Log("bg-wrap: " + (tb.Name ?? ""));
+        return border;
+    }
+
     private static string ThicknessText(Thickness t)
         => $"{t.Left:0.###},{t.Top:0.###},{t.Right:0.###},{t.Bottom:0.###}";
 
@@ -373,7 +489,14 @@ public static class Installer
         _ => null,
     };
 
-    private static Brush? BackgroundOf(FrameworkElement fe) => fe switch
+    private static Brush? BackgroundOf(FrameworkElement fe)
+    {
+        if (fe is TextBlock tb)
+        {
+            var host = BackgroundHost(tb);
+            if (host != null) return host.Background;
+        }
+        return fe switch
     {
         Window w => w.Background,
         Border b => b.Background,
@@ -381,6 +504,7 @@ public static class Installer
         Control c => c.Background,
         _ => null,
     };
+    }
 
     private static string BrushHex(Brush? brush)
     {
@@ -457,6 +581,11 @@ public static class Installer
     /// <summary>应用一个属性改动；返回空串表示成功，否则是拒绝原因。</summary>
     private static string Apply(string id, FrameworkElement fe, string prop, string value, bool record = true)
     {
+        // 绑定属性：本地值会覆盖绑定。必须让用户看见，否则“运行一段时间又变回去”无法解释。
+        var dp = DpFor(fe, prop);
+        if (dp != null && BindingOperations.GetBindingExpression(fe, dp) != null)
+            Notice($"“{prop}”原本由绑定驱动，已用本地值覆盖；保存源码后绑定仍在，重新运行会恢复绑定值");
+
         string? old = record ? ReadProp(fe, prop) : null;
         string key = id + "|" + prop;
         if (record && old != null && !_orig.ContainsKey(key)) _orig[key] = old;
@@ -494,6 +623,18 @@ public static class Installer
                     if (fe.IsMouseOver) ApplyHover(fe, true);
                     break;
                 case "bg":
+                    if (fe is TextBlock tbg)
+                    {
+                        var host = EnsureBackgroundHost(tbg);
+                        if (host == null) return "这个 TextBlock 的父级不支持包 Border";
+                        try
+                        {
+                            host.Background = (Brush)new BrushConverter().ConvertFromString(value)!;
+                            Log("bg-set: " + value + " -> " + BrushHex(host.Background));
+                        }
+                        catch { return "背景色格式无效"; }
+                        break;
+                    }
                     if (!TrySetBrush(fe, value, foreground: false)) return "该控件没有背景色";
                     break;
                 case "x":

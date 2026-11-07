@@ -349,6 +349,21 @@ WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 
 测试隔离补充：宿主测试若被超时强杀，finally 可能不执行；下次启动会先清理 `wpf-host-smoke` 残留条目，
 再快照工程库，保证不污染用户工程列表（当前 3 个工程保持不变）。
 
+## 5.20 绑定提示 / TextBlock 背景 / 写回合并（2026-11-07）
+
+| 能力 | 实现 |
+|---|---|
+| 绑定覆盖提示 | 改属性前查 `BindingOperations.GetBindingExpression`；命中时写 notice 文件，会话轮询后进宿主底部日志（WinExe 的 stdout 不可靠，已弃用） |
+| TextBlock 背景 | 运行时用一层 `Border` 包住 TextBlock：迁移 Grid/Canvas/Dock/尺寸/边距/ZIndex；包装层在树里透明穿透，**控件 id 与 x:Name 都不变**；XAML 回写对自闭合标签生成 `<Border Background>` 包裹 |
+| 多属性写回冲突 | 之前每个属性单独按偏移打补丁，同一标签多次插入会互相覆盖（实测把 XAML 拼坏）。现在**每个控件生成一个最终标签、整段替换**，所有属性（文本/字号/背景/内边距…）一次合并 |
+| 结构补丁拼接 | `Replacement` 曾整份赋值给文件，导致内容只剩一段；改为按偏移替换 |
+| 控件名保护 | 包装/装饰/写回全程不改 `x:Name`、不改运行时 `Name`；测试断言包装前后 id/名称不变 |
+
+测试：WpfSmoke **59 项**（TextBlock 背景生效、id/名字不变、XAML 出现 Border 且 x:Name 保留、绑定提示进日志），
+WpfHostSmoke **24 项**（面板改 TextBlock 背景、写回 XAML 结构合法）。全量回归全绿。
+
+仍不支持：Button 圆角（需换 ControlTemplate）、阴影（需 Effect 属性元素，尚无编辑器）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

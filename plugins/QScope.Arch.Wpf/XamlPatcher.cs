@@ -25,6 +25,8 @@ public static class XamlPatcher
         public string OldSnippet { get; init; } = "";
         public string NewSnippet { get; init; } = "";
         public int Line { get; init; }
+        /// <summary>结构性补丁（例如给 TextBlock 包 Border）用它替换整段，而不是只替换属性值。</summary>
+        public string? Replacement { get; init; }
     }
 
     /// <summary>属性名 → XAML 属性名；控制不了的属性返回 null（调用方记为 skipped）。</summary>
@@ -88,14 +90,14 @@ public static class XamlPatcher
     };
 
     /// <summary>
-    /// 在 XAML 里定位一个命名元素并生成补丁。返回值 null = 定位失败（原因写入 skipped）。
+    /// 把一个控件的所有属性改动合并成“一个最终标签”，整段替换。
+    /// 不再为每个属性单独生成偏移补丁——多属性同时插入时偏移会互相覆盖，导致 XAML 被拼坏。
     /// </summary>
-    public static Op? Build(string file, string elementName, string cls, string prop, string newValue, out string skip)
+    public static Op? BuildMerged(string file, string elementName, string cls,
+        IReadOnlyDictionary<string, string> changes, out string skip, out List<string> ignored)
     {
         skip = "";
-        string? attr = AttributeFor(cls, prop);
-        if (attr == null) { skip = $"{elementName}.{prop}：XAML 不支持的属性"; return null; }
-
+        ignored = new List<string>();
         string text;
         try { text = File.ReadAllText(file); }
         catch (Exception ex) { skip = $"{elementName}：读不到 {Path.GetFileName(file)}（{ex.Message}）"; return null; }
@@ -107,45 +109,64 @@ public static class XamlPatcher
         int tagEnd = FindTagEnd(text, nameIndex);
         if (tagStart < 0 || tagEnd < 0) { skip = $"{elementName}：标签范围解析失败"; return null; }
 
-        string tag = text[tagStart..(tagEnd + 1)];
-        string value = XmlEscape(FormatValue(prop, newValue));
-        var existing = Regex.Match(tag, @"\b" + Regex.Escape(attr) + @"\s*=\s*""(?<v>[^""]*)""");
-        int line = 1 + text.AsSpan(0, tagStart).Count('\n');
-
-        if (existing.Success)
+        string original = text[tagStart..(tagEnd + 1)];
+        string tag = original;
+        foreach (var kv in changes)
         {
-            var g = existing.Groups["v"];
-            int abs = tagStart + g.Index;
+            string? attr = AttributeFor(cls, kv.Key);
+            if (attr == null) { ignored.Add($"{elementName}.{kv.Key}：XAML 不支持的属性"); continue; }
+            string v = XmlEscape(FormatValue(kv.Key, kv.Value));
+            var hit = Regex.Match(tag, @"\b" + Regex.Escape(attr) + @"\s*=\s*""[^""]*""");
+            if (hit.Success)
+                tag = tag.Remove(hit.Index, hit.Length).Insert(hit.Index, attr + "=\"" + v + "\"");
+            else
+            {
+                int at = tag.EndsWith("/>", StringComparison.Ordinal) ? tag.Length - 2 : tag.Length - 1;
+                tag = tag.Insert(at, " " + attr + "=\"" + v + "\"");
+            }
+        }
+
+        int line = 1 + text.AsSpan(0, tagStart).Count('\n');
+        bool wrap = changes.ContainsKey("bg") && cls == "TextBlock";
+        if (wrap)
+        {
+            if (!original.TrimEnd().EndsWith("/>", StringComparison.Ordinal))
+            {
+                skip = $"{elementName}：TextBlock 背景只支持自闭合标签（带子元素的需要手工包 Border）";
+                return null;
+            }
+            int lineStart = text.LastIndexOf('\n', Math.Max(0, tagStart - 1)) + 1;
+            string indent = text[lineStart..tagStart];
+            string inner = indent + "    ";
+            string bg = XmlEscape(FormatValue("bg", changes["bg"]));
             return new Op
             {
                 File = file,
                 Element = elementName,
-                Attribute = attr,
-                OldValue = g.Value,
-                NewValue = value,
-                Offset = abs,
-                Length = g.Length,
-                OldSnippet = existing.Value,
-                NewSnippet = $"{attr}=\"{value}\"",
+                Attribute = "Background",
+                OldValue = "",
+                NewValue = bg,
+                Offset = tagStart,
+                Length = original.Length,
+                OldSnippet = original,
+                NewSnippet = $"<Border Background=\"{bg}\"> … </Border>（包裹 {elementName}）",
+                Replacement = $"<Border Background=\"{bg}\">\n{inner}{tag}\n{indent}</Border>",
                 Line = line,
             };
         }
 
-        int insertAt = tag.EndsWith("/>", StringComparison.Ordinal)
-            ? tagStart + tag.Length - 2
-            : tagStart + tag.Length - 1;
-        string added = $" {attr}=\"{value}\"";
         return new Op
         {
             File = file,
             Element = elementName,
-            Attribute = attr,
+            Attribute = string.Join(",", changes.Keys),
             OldValue = "",
-            NewValue = value,
-            Offset = insertAt,
-            Length = 0,
-            OldSnippet = tag.Length > 120 ? tag[..120] + "…" : tag,
-            NewSnippet = (tag[..(insertAt - tagStart)] + added + tag[(insertAt - tagStart)..]).Trim(),
+            NewValue = "",
+            Offset = tagStart,
+            Length = original.Length,
+            OldSnippet = original,
+            NewSnippet = tag,
+            Replacement = tag,
             Line = line,
         };
     }

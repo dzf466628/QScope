@@ -111,7 +111,7 @@ internal static class Program
             var textBox = All<System.Windows.Controls.TextBox>(props)
                 .FirstOrDefault(t => t.Text == "WPF 探针样本");
             Check("面板：文本编辑器可编辑", textBox != null);
-            Check("面板：TextBlock 不出现背景色", !HasText(props, "背景色"));
+            Check("面板：TextBlock 背景色可编辑", HasText(props, "背景色"));
             Check("面板：悬浮色编辑器出现", HasText(props, "悬浮背景"));
 
             int before = treeCount;
@@ -139,7 +139,20 @@ internal static class Program
                 ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text.Contains("未保存"),
                 ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text);
 
-            // WPF 样式段：内边距
+            // TextBlock 背景（运行时包 Border）：重新渲染标题面板，别拿按钮的编辑器
+            Call(win, "RenderPropsCore", title);
+            var titlePanel = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
+            var titleBgBox = EditorFor(titlePanel, "背景色");
+            int beforeTitleBg = treeCount;
+            if (titleBgBox != null) titleBgBox.Text = "#334455";
+            bool titleBgOk = PumpUntil(() => Flatten(roots)
+                .Any(n => n.ObjectName == "TxtTitle" && n.Bg == "#334455"), 8_000);
+            Check("面板：TextBlock 背景生效", titleBgOk,
+                Flatten(roots).FirstOrDefault(n => n.ObjectName == "TxtTitle")?.Bg ?? "null");
+
+            // WPF 样式段：内边距（上一段把面板切到标题了，这里重新渲染按钮）
+            Call(win, "RenderPropsCore", btn);
+            btnProps = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
             var padBox = EditorFor(btnProps, "内边距");
             Check("面板：WPF 样式段有内边距", padBox != null);
             int beforePad = treeCount;
@@ -177,6 +190,12 @@ internal static class Program
             Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
             Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
             Check("宿主：写回包含内边距", xaml.Contains("Padding=\"20,6\""), "");
+            Check("宿主：写回 TextBlock 背景包 Border",
+                xaml.Contains("<Border Background=\"#334455\">") && xaml.Contains("x:Name=\"TxtTitle\""), "");
+            string xmlError = "";
+            try { System.Xml.Linq.XDocument.Parse(xaml); }
+            catch (Exception ex) { xmlError = ex.Message; }
+            Check("宿主：写回 XAML 结构合法", xmlError.Length == 0, xmlError);
 
             // ---- 缩略图（首页卡片封面走同一个方法） ----
             string thumb = Path.Combine(Path.GetTempPath(), "wpf-host-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
