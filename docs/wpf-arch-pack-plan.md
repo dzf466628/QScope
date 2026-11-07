@@ -1,0 +1,165 @@
+# WPF 架构包实施计划（v1）
+
+> 状态：计划待评审，未开工。目标是把 WPF（.NET 8）做成和 PyQt 同级的「读树 → 指哪改哪 → 回写」架构包。
+> 开发纪律见 `docs/architecture-extension-points.md` 第五节：fixture 先行、隔离红线、模拟器优先。
+
+## 一、目标与非目标
+
+### v1 目标（可验收）
+
+1. 识别 WPF 工程（含 `<UseWPF>true</UseWPF>` 的 csproj），进入与 PyQt 相同的工程态界面。
+2. 注入目标进程，读到**真实运行中的**可视化树（窗口 + 控件 + 常用状态字段）。
+3. 属性面板可改常用属性，**改完目标程序立即变**（依赖属性热改）。
+4. 把改动回写到 XAML 源码，带确认 diff；支持撤销。
+5. 右侧列显示目标窗口缩略图（模拟器优先：直接跑 fixture 本体）。
+6. 卸载包后主壳照常启动，WPF 工程入口隐藏/降级，不影响 PyQt / HTML / Android。
+
+### v1 非目标（明确不做）
+
+- .NET Framework 4.x 工程（启动钩子机制不适用）。
+- single-file / NativeAOT 发布的程序（`DOTNET_STARTUP_HOOKS` 不执行）。
+- 模板（ControlTemplate/DataTemplate）内部元素的回写——只读展示，面板标注「模板内元素，不可回写」。
+- 完整热重载（等同于 VS XAML Hot Reload）——v1 只做属性级 SetValue。
+- 运行时拾取 overlay 可后置到 M4；M1-M3 完成即算“能用”。
+
+## 二、技术路线（Qt 五机制 → .NET 对应）
+
+| Qt 机制 | WPF v1 方案 | 风险 |
+|---|---|---|
+| `sitecustomize` 注入 | **`DOTNET_STARTUP_HOOKS`**：会话启动目标时设置环境变量指向包内 `agent\hooks\QScope.Arch.Wpf.Hook.dll`，目标运行时在 Main 前加载钩子 | 仅 .NET 6+；single-file/AOT 不执行 |
+| patch 构造函数抓诞生栈 | **v1 不做**。回写锚点用 `x:Name` / `AutomationProperties.AutomationId` + 树路径回退 | 无名元素回写靠启发式，必须确认 diff |
+| 探针常驻 + 协议 | 复用宿主现有长度帧/stdout 令牌 + `%TEMP%\QSCOPE_*.json` 协议；钩子内启动 `WpfProbeRuntime`（Dispatcher 就绪后枚举、命令队列、事件上报） | 协议解析逻辑需在包内实现一份（后续可抽到 SDK） |
+| setattr 热改 | Dispatcher 线程内 `DependencyObject.SetValue(dp, converted)`；属性白名单 + TypeConverter 反向转换 | 绑定属性会被本地值覆盖，必须提示 |
+| 源码回写 | **XAML 文本补丁器**（保留格式）：按 `x:Name` 定位元素起始标签，插入/替换属性；无名元素按「父路径 + 同类型第 n 个」回退 | XML 实体/属性换行/样式引用等边界多 |
+
+### 2.1 启动与注入细节
+
+- 启动方式：优先直接运行已构建的 exe（`bin\<Config>\net8.0-windows\<Assembly>.exe`）；不存在时先 `dotnet build`（日志可见），仍失败则报错并提示手动构建。
+- 工作目录 = 工程根；环境变量：
+  - `DOTNET_STARTUP_HOOKS=<pack>\agent\hooks\QScope.Arch.Wpf.Hook.dll`
+  - `QSCOPE_AGENT=1` / `QSCOPE_SESSION=<sid>` / `QSCOPE_WORKDIR=<project>` / `QSCOPE_DATA_DIR=<数据目录>`（完整复用现有变量名）
+- 钩子职责（极薄）：
+  1. 只在 `QSCOPE_AGENT=1` 时激活；
+  2. 用 `AssemblyLoadContext.Default.Resolving` 从钩子所在目录加载依赖（钩子与探针同目录，避免目标 deps.json 找不到）；
+  3. 反射加载 `QScope.Arch.Wpf.Probe.dll` 并调用 `Install()`，再交给 `Dispatcher.BeginInvoke` 等待 `Application.Current` 就绪。
+- **版本策略（需拍板）**：v1 只支持 **.NET 8**（钩子与探针都编 `net8.0-windows`）；检测到目标为 .NET 6/7 时给出明确提示，而不是静默失败。后续按需多目标。
+
+### 2.2 树与属性映射
+
+- 树：`Application.Current.Windows` 为根 → `VisualTreeHelper.GetChildrenCount/GetChild` 递归（跳过 `PopupRoot` 内部？按可见性过滤规则与 PyQt 对齐）；同时维护 LogicalTree 路径用于回写。
+- 节点字段（`UiNode`）：
+  - `Id`：由窗口 id + 树路径哈希得到，稳定跨刷新；
+  - `Cls`：类型名（`Button`/`TextBlock`…）；`ObjectName`：`x:Name`（`FrameworkElement.Name`）；
+  - `Name`：`AutomationProperties.Name` → `TextBlock.Text` → `ContentControl.Content as string` → `HeaderedContentControl.Header as string`；
+  - `X/Y/W/H/ScreenX/ScreenY`：`TransformToAncestor(window)` + `PointToScreen`；
+  - `Visible/Enabled`：`IsVisible`/`IsEnabled`；`ToolTip`；文本框取 `Text`/`PasswordBox` 标记 masked；
+  - `IsWindow/WindowTitle/Modal/WindowKind`：窗口根节点。
+- 属性面板：复用宿主基于 `UiNode` + `ElementProfile` 的渲染；WPF 探针负责把 DP 集合映射到宿主已有的键位（`text`/`color`/`fontSize`/`width`/`height`/`margin`/`padding`/`visible`/`enabled`/`toolTip`…），未实现的键**返回 null 不显示**，不做假值。
+- 命令集（与 PyQt 对齐）：`TREE`、`SET:`、`SETMANY:`、`PATCH_ALL`、`APPLY`、`UNDO`、`PICK_ON/PICK_OFF`、`CLEAR`、`THUMB:`、`SHOT:`。v1 必须先实现 `TREE/SET/SETMANY/THUMB`，其余按里程碑补。
+
+### 2.3 热改与回写
+
+- 白名单（v1）：`Width/Height/MinWidth/MaxWidth/Margin/Padding/Background/Foreground/FontSize/FontWeight/FontFamily/Text/Content/Visibility/IsEnabled/ToolTip/Opacity/CornerRadius`（按控件支持情况）。
+- 值转换：`TypeDescriptor.GetConverter(dp.PropertyType)`；`Brush` 用 `BrushConverter`；`Thickness` 用 `ThicknessConverter`；失败则拒绝并回报原因。
+- 绑定冲突：若 `BindingOperations.GetBindingExpression(...) != null`，改动前提示“该属性由绑定驱动，热改只覆盖当前值，重启后恢复”。（也可加“跳过绑定属性”的开关，默认允许。）
+- 回写（v1）：
+  - 只处理**直接写在 XAML 里的元素**；锚点 `x:Name` 精确匹配，未命名按父级路径 + 同类型序号匹配，置信度低时必须弹确认 diff；
+  - 用文本补丁（定位 `<Type ...>` 起始标签，修改/插入属性），保留注释和排版；不支持“属性元素语法”的自动改写（遇到则拒绝并提示手动改）；
+  - 补丁前备份到 `%APPDATA%\QScope\projects\<hash>\backups\`，复用现有历史/撤销基础设施。
+
+## 三、契约与主壳改动（v9）
+
+现状两处硬耦合必须改，否则包做出来也跑不起来：
+
+1. `IProbeSession.Start(string agentDir, string pythonExe, string workdir, string entry, ...)` —— Python 专用签名。
+2. 主壳“非 web 一律按 PyQt”：Python 校验、默认入口 `main.py`、模式标签“PyQt 工程模式”、错误提示“PyQt 功能包未加载”。
+
+### 改动清单
+
+| 位置 | 改动 | 兼容策略 |
+|---|---|---|
+| SDK `IProbeSession` | 新增 `ProbeLaunchContext(WorkDir, Entry, AgentDir, RuntimePath, DataDir, LastPid, LastStartTime)` + `bool Start(ProbeLaunchContext ctx)`（默认实现转调旧签名） | 旧包不改也能加载；`ArchitectureApi.Version` 升 9 |
+| SDK `IProbeEngineProvider` | 新增 `bool RequiresPythonRuntime => true;`（默认实现） | 同上 |
+| 主壳 | Python 校验/解释器栏/「更改」按钮按 capability 决定；WPF 显示“运行时：.NET 8” | PyQt 行为不变 |
+| 主壳 | 默认入口按 kind：pyqt→`main.py`；wpf→自动找 exe/csproj；找不到时报明确错误 | 仅新增分支 |
+| 主壳 | 模式标签与日志按 kind 显示“WPF 工程模式”；`_mode` 仍用 `pyqt` 语义分支（新增 `IsProbeMode`） | 避免大范围改 `_mode` 字符串 |
+| 三个既有包 | `arch.json` 的 `apiVersion` 同步 9，重打包 | 旧 1.0.2 包需随新主壳更新 |
+| UiSmoke | 断言“支持的架构”与模式标签时覆盖 WPF 卡片 | 不改旧断言语义 |
+
+> 备选：不做 v9，让 WPF 包复用 `Start(... pythonExe ...)` 并把 exe 塞进 `pythonExe` 参数——能省契约改动，但语义污染、错误提示与 UI 都得打补丁，**不建议**。
+
+## 四、包结构
+
+```
+plugins/QScope.Arch.Wpf/
+  arch.json                       kind: wpf, badge: WPF, priority: 20（PyQt 40 > WPF 20 > Android 10）
+  QScope.Arch.Wpf.dll             描述符 + 分型器 + WpfProbeSession（进程启动/协议/清理）
+  agent/
+    hooks/QScope.Arch.Wpf.Hook.dll       启动钩子（极薄，仅解析依赖 + 调 Install）
+    probe/QScope.Arch.Wpf.Probe.dll      进程内探针（树/属性/热改/截图/回写定位）
+    probe/QScope.Arch.Wpf.Probe.deps.json
+  mcp.json                        （可选）v1 不扩 MCP 面，先不放
+```
+
+- 包引用：Harmony **v1 不加**（不做诞生栈）；如后续要精确行号再加。
+- 打包：`pack-arch.ps1` 的 `$map` 加 `wpf`；`ArchPacks.targets` 增加该包的 `agent` 目录复制分支（与 PyQt 同机制）。
+- 依赖：WPF 程序集由目标进程提供（包内不复制 `PresentationFramework` 等）；探针只引用 BCL + WPF 引用程序集，编译 `net8.0-windows`。
+
+## 五、Fixture 设计（`tests/fixtures/wpf_demo`）
+
+最小 .NET 8 WPF 应用（无第三方依赖），覆盖纪律要求的样本：
+
+| 控件 | 目的 |
+|---|---|
+| `Window` 主窗口 + 一个 `Grid`/`StackPanel` 嵌套 | 树层级与布局 |
+| 命名 `Button x:Name="BtnPrimary"` | 回写精确锚点 |
+| 未命名 `Button`（与上面同父同类型） | 回写回退路径（序号匹配） |
+| `TextBlock x:Name="TxtTitle"` | 文本属性 + 回写 |
+| `TextBox` / `PasswordBox` | 值/掩码/禁用态 |
+| `CheckBox` | checked 状态 |
+| `ListBox` + 3 项 | 子项树 |
+| 绑定样本（`Text="{Binding Title}"`） | 验证“热改覆盖绑定”的提示 |
+| `UserControl` 内一个 `Button` | 验证“模板/子控件内元素不可回写”的拒绝路径 |
+
+验收：能通过 `dotnet build` 构建；exe 路径可预测；启动后 3 秒内出树。
+
+## 六、测试计划
+
+| 层 | 内容 |
+|---|---|
+| `tests/WpfSmoke`（新增，控制台 + STA） | 启动 fixture（带钩子）→ 等树 → 断言节点数/命名节点 → `SET` 改 `Background`/`FontSize` → 读回运行时值 → 在临时副本上回写 XAML 并断言文本 → `UNDO` → `THUMB` 产出合法 PNG |
+| `HostSmoke` | 注册表断言：WPF 清单 id/kind/badge/priority；包缺失时 `MissingReason("wpf")` 有文案 |
+| `UiSmoke` | “支持的架构”出现 WPF 卡片；WPF 工程态模式标签/解释器栏隐藏（离屏假记录） |
+| `run_all.py` | 不纳入（需要 .NET 桌面运行时）；与 HostSmoke 同级的“需真实桌面”归类 |
+| 回归红线 | 任何主壳/契约改动后，既有 UiSmoke/HostSmoke/WebSmoke/ViewportSmoke/run_all 必须全绿 |
+
+## 七、里程碑与验收
+
+| 阶段 | 交付 | 验收标准 |
+|---|---|---|
+| **M0** 契约与主壳泛化 | v9 契约、Python 校验按能力、模式标签/入口分支、三包 api 同步 | 全量回归绿；PyQt 行为不变（截图对比） |
+| **M1** 包骨架 + 注入 + 读树 | WPF 包、启动钩子、`TREE` 命令、WpfSmoke 骨架、fixture | WpfSmoke：3 秒内出树，节点含命名/未命名样本；包缺失时主壳正常 |
+| **M2** 属性热改 | `SET/SETMANY`、白名单、TypeConverter、绑定提示、`UNDO` | 改 `Background/FontSize/Text` 后目标窗口即时变化；绑定属性有提示 |
+| **M3** XAML 回写 | 文本补丁器、确认 diff、备份/撤销 | 命名元素回写 100% 命中；未命名元素走确认；模板内元素明确拒绝 |
+| **M4** 预览/拾取 | `THUMB`/`SHOT`、Adorner 拾取、`PICK_ON/OFF` | 右侧列缩略图；点选目标控件能选中树节点 |
+| **M5** 打包与文档 | `pack-arch.ps1`/targets、arch.json 1.0.0、文档端口表加一行、远程上传 | 从 NAS 安装/卸载/重启生效；`dotnet publish` 根目录无 WPF 依赖泄漏 |
+
+## 八、风险与限制
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| `DOTNET_STARTUP_HOOKS` 对 single-file/AOT 无效 | 部分目标无法注入 | 启动前检测（deps.json 是否存在/单文件标志），明确报错 |
+| .NET 6/7 目标 | 钩子版本不匹配 | v1 仅支持 .NET 8，检测后提示（是否扩展到 6/7 待拍板） |
+| XAML 元素定位启发式 | 无名元素回写错位 | 强制确认 diff；置信度低默认拒绝 |
+| 绑定属性被本地值覆盖 | 用户以为“改了没用/重启失效” | 改动前提示；日志留痕；可加“跳过绑定属性”开关 |
+| 模板/UserControl 内部元素 | 无法回写 | v1 明确拒绝并标注原因 |
+| 钩子依赖解析失败 | 目标进程启动即崩 | 钩子只做最小加载，异常一律吞掉并写日志，绝不影响目标启动 |
+| 性能（大树） | 枚举卡顿 | 上限 5000 节点、限深/限宽；枚举在 Dispatcher 空闲时进行 |
+| 杀软误报 | 注入类行为敏感 | 钩子由环境变量加载、非远程线程；文档说明；必要时加签名 |
+
+## 九、交付物
+
+1. `plugins/QScope.Arch.Wpf/`（源码 + 打包产物 `dist/qscope.arch.wpf-1.0.0.qs`）。
+2. `tests/fixtures/wpf_demo/`、`tests/WpfSmoke/`。
+3. 契约 v9 + 三包 api 同步 + HostSmoke/UiSmoke 增量断言。
+4. 文档：`architecture-extension-points.md` 端口表与检查表补 WPF 行；本文档完成后归档到 `plugin-architecture-plan.md`。
