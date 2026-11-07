@@ -138,6 +138,29 @@ public static class ArchitectureRegistry
         return null;
     }
 
+    /// <summary>该 kind 的探针是否需要外部 Python（PyQt 是，WPF 等进程内探针不是）。</summary>
+    public static bool RequiresPythonRuntime(string kind)
+    {
+        foreach (var d in Descriptors)
+        {
+            if (d is not IProbeEngineProvider provider) continue;
+            if (!string.Equals(d.Manifest.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+            return provider.RequiresPythonRuntime;
+        }
+        return true;   // 找不到实现时维持旧行为，交给 Offline 会话兜底
+    }
+
+    /// <summary>按 kind 取清单展示名（模式标签用）；找不到返回 null。</summary>
+    public static string? DisplayNameFor(string kind)
+    {
+        foreach (var d in Descriptors)
+        {
+            if (string.Equals(d.Manifest.Kind, kind, StringComparison.OrdinalIgnoreCase))
+                return d.Manifest.Name;
+        }
+        return null;
+    }
+
     /// <summary>
     /// 把 MCP 工具调用分发给实现了 <see cref="IMcpCommandHandler"/> 的包。
     /// 没有包认领时返回 null，由调用方回"未知工具"。

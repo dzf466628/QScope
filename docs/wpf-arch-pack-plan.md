@@ -5,6 +5,8 @@
 
 ## 一、目标与非目标
 
+> 已拍板：.NET 6+ 尽量都支持；契约 v9 接受；**拾取是 V1 必做项**；名称类字段只读、不参与编辑/回写。
+
 ### v1 目标（可验收）
 
 1. 识别 WPF 工程（含 `<UseWPF>true</UseWPF>` 的 csproj），进入与 PyQt 相同的工程态界面。
@@ -20,7 +22,7 @@
 - single-file / NativeAOT 发布的程序（`DOTNET_STARTUP_HOOKS` 不执行）。
 - 模板（ControlTemplate/DataTemplate）内部元素的回写——只读展示，面板标注「模板内元素，不可回写」。
 - 完整热重载（等同于 VS XAML Hot Reload）——v1 只做属性级 SetValue。
-- 运行时拾取 overlay 可后置到 M4；M1-M3 完成即算“能用”。
+- 运行时拾取 overlay 不能省：V1 必须交付（M1-M4 全做完才算 V1）。
 
 ## 二、技术路线（Qt 五机制 → .NET 对应）
 
@@ -42,7 +44,9 @@
   1. 只在 `QSCOPE_AGENT=1` 时激活；
   2. 用 `AssemblyLoadContext.Default.Resolving` 从钩子所在目录加载依赖（钩子与探针同目录，避免目标 deps.json 找不到）；
   3. 反射加载 `QScope.Arch.Wpf.Probe.dll` 并调用 `Install()`，再交给 `Dispatcher.BeginInvoke` 等待 `Application.Current` 就绪。
-- **版本策略（需拍板）**：v1 只支持 **.NET 8**（钩子与探针都编 `net8.0-windows`）；检测到目标为 .NET 6/7 时给出明确提示，而不是静默失败。后续按需多目标。
+- **版本策略（已拍板：尽量都用）**：钩子编 `netstandard2.0`（任何运行时都能加载），探针编 `net6.0-windows`——
+  net6 程序集可运行在 .NET 6/7/8/9 上，一套二进制覆盖主流版本。检测 `runtimeconfig.json`：
+  .NET Framework 4.x 明确报“不支持”，single-file/AOT 明确报“启动钩子不可用”。
 
 ### 2.2 树与属性映射
 
@@ -51,6 +55,8 @@
   - `Id`：由窗口 id + 树路径哈希得到，稳定跨刷新；
   - `Cls`：类型名（`Button`/`TextBlock`…）；`ObjectName`：`x:Name`（`FrameworkElement.Name`）；
   - `Name`：`AutomationProperties.Name` → `TextBlock.Text` → `ContentControl.Content as string` → `HeaderedContentControl.Header as string`；
+  - **名称只读**：`x:Name` / `AutomationProperties.Name` 只用于展示与回写锚点，属性面板不提供编辑，
+    回写也绝不改 `x:Name`——控件名不是用户可设置的外观属性，改名没有意义；
   - `X/Y/W/H/ScreenX/ScreenY`：`TransformToAncestor(window)` + `PointToScreen`；
   - `Visible/Enabled`：`IsVisible`/`IsEnabled`；`ToolTip`；文本框取 `Text`/`PasswordBox` 标记 masked；
   - `IsWindow/WindowTitle/Modal/WindowKind`：窗口根节点。
@@ -141,7 +147,7 @@ plugins/QScope.Arch.Wpf/
 | **M1** 包骨架 + 注入 + 读树 | WPF 包、启动钩子、`TREE` 命令、WpfSmoke 骨架、fixture | WpfSmoke：3 秒内出树，节点含命名/未命名样本；包缺失时主壳正常 |
 | **M2** 属性热改 | `SET/SETMANY`、白名单、TypeConverter、绑定提示、`UNDO` | 改 `Background/FontSize/Text` 后目标窗口即时变化；绑定属性有提示 |
 | **M3** XAML 回写 | 文本补丁器、确认 diff、备份/撤销 | 命名元素回写 100% 命中；未命名元素走确认；模板内元素明确拒绝 |
-| **M4** 预览/拾取 | `THUMB`/`SHOT`、Adorner 拾取、`PICK_ON/OFF` | 右侧列缩略图；点选目标控件能选中树节点 |
+| **M4** 预览/拾取（V1 必做） | `THUMB`/`SHOT`、Adorner 拾取、`PICK_ON/OFF` | 右侧列缩略图；点选目标控件能选中树节点 |
 | **M5** 打包与文档 | `pack-arch.ps1`/targets、arch.json 1.0.0、文档端口表加一行、远程上传 | 从 NAS 安装/卸载/重启生效；`dotnet publish` 根目录无 WPF 依赖泄漏 |
 
 ## 八、风险与限制
@@ -149,7 +155,7 @@ plugins/QScope.Arch.Wpf/
 | 风险 | 影响 | 应对 |
 |---|---|---|
 | `DOTNET_STARTUP_HOOKS` 对 single-file/AOT 无效 | 部分目标无法注入 | 启动前检测（deps.json 是否存在/单文件标志），明确报错 |
-| .NET 6/7 目标 | 钩子版本不匹配 | v1 仅支持 .NET 8，检测后提示（是否扩展到 6/7 待拍板） |
+| .NET 6/7 目标 | 钩子版本不匹配 | 钩子 netstandard2.0 + 探针 net6.0-windows，覆盖 6/7/8/9；.NET Framework 明确不支持 |
 | XAML 元素定位启发式 | 无名元素回写错位 | 强制确认 diff；置信度低默认拒绝 |
 | 绑定属性被本地值覆盖 | 用户以为“改了没用/重启失效” | 改动前提示；日志留痕；可加“跳过绑定属性”开关 |
 | 模板/UserControl 内部元素 | 无法回写 | v1 明确拒绝并标注原因 |

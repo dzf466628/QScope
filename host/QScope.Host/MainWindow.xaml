@@ -343,7 +343,7 @@
 
                 <TextBlock Grid.Column="3" x:Name="TxtWorkdir" Text="未选择工程" VerticalAlignment="Center" Margin="8,0" Visibility="Collapsed"
                            Foreground="{StaticResource TextDimBrush}" TextTrimming="CharacterEllipsis"/>
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed">
+                <StackPanel x:Name="PythonBar" Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed">
                     <TextBlock Text="Py:" Foreground="{StaticResource TextDimBrush}" VerticalAlignment="Center" FontSize="11"/>
                     <TextBlock x:Name="TxtPython" Text="未找到 python" VerticalAlignment="Center" Margin="4,0,0,0"
                                Foreground="{StaticResource TextDimBrush}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="180"/>

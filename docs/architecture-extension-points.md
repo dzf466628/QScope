@@ -12,13 +12,13 @@
 |---|---|---|---|
 | `IArchitectureDescriptor` | `sdk/.../Contracts/ArchitectureContracts.cs` | "我是谁"：清单 + 分型器。只实现这一层，工程库就能认出这个架构 | 每个功能包 |
 | `IProjectProbe` | 同上 | "我认领哪些文件夹"：`Priority` + `Detect(folder)` → `ProjectMatch(Kind, Entry, DisplayName)` | 每个功能包 |
-| `IProbeEngineProvider` | 同上 | 提供探针引擎（`CreateProbeSession()`）。主壳在窗口构造时取一次，跨工程复用 | PyQt 功能包 |
+| `IProbeEngineProvider` | 同上 | 提供探针引擎（`CreateProbeSession()`）；`RequiresPythonRuntime` 决定主壳是否显示解释器栏/强制校验 python | PyQt / WPF 等功能包 |
 | `IWebEngineProvider` | 同上 | 提供网页引擎（`CreateWebController(host, EngineUi)`）；浏览器由包创建，宿主只挂 `IWebModeController.View` | HTML 功能包 |
 | `IAndroidWorkspace` / `IAndroidEngineProvider` | 同上 | 安卓门面：连接状态、树、命中测试、点击、布局索引、截图、触摸拾取、MCP 快照、对话框入口 | Android 功能包 |
 | `IMcpCommandHandler` | `sdk/.../Contracts/IMcpCommandHandler.cs` | 包自带 MCP 工具的执行入口：工具声明在包的 `mcp.json`，调用经命令通道转到主壳再分发给包 | 需要扩 MCP 面的功能包 |
 | `EngineUi` | 同上 | 主壳交给引擎的 UI 引用：Owner / Tree / PropsScroll / PropsPanel（浏览器由包自建，见 `IWebModeController.View`） | 主壳 |
 | `IHostServices` | 同上 | 主壳给功能包的能力：控件树、属性面板、弹窗、取色、MCP 快照、历史回写、用户设置代理 | 主壳 `MainWindow` |
-| `IProbeSession` | `sdk/.../Services/IProbeSession.cs` | 探针会话契约：Start/Stop/SendCommand/事件/缩略图。主壳只认接口，实现由 PyQt 包提供（反射创建） | PyQt 功能包 |
+| `IProbeSession` | `sdk/.../Services/IProbeSession.cs` | 探针会话契约：`Start(ProbeLaunchContext)` / Stop / SendCommand / 事件 / 缩略图。启动参数不再绑死 python（`RuntimePath` 可空） | 各探针包 |
 | `ArchitectureManifest` / `arch.json` | `ArchitectureContracts.cs` + 包目录 | 清单：id / name / version / apiVersion / minShellVersion / assembly / kind / badge / badgeColor / dependencies | 每个功能包 |
 | `ArchDependency.Mode` | 同上 | 依赖来源：`bundled` / `auto-fetch` / `project-provided` / **`shell`** / `optional` | 清单 |
 | `ArchitectureManifestReader` | `sdk/.../Contracts/ArchitectureManifestReader.cs` | 解析 + 校验（id 字符集、apiVersion、入口程序集存在），**安装与加载共用** | SDK |
@@ -33,7 +33,7 @@
 | `id` | 全局唯一，小写字母/数字/`.`/`-`/`_` | `qscope.arch.pyqt` |
 | `name` | 设置页展示名 | `PyQt` |
 | `version` | 包版本（与主壳 `VERSION` 无关，可独立发版） | `1.0.0` |
-| `apiVersion` | **必须等于** `ArchitectureApi.Version` | `8` |
+| `apiVersion` | **必须等于** `ArchitectureApi.Version` | `9` |
 | `minShellVersion` | 低于此版本的主壳不加载 | `1.3.12` |
 | `assembly` | 入口程序集文件名（相对包根） | `QScope.Arch.PyQt.dll` |
 | `kind` | 工程记录里的主类型；`ArchitectureRegistry.FindByKind` 靠它找包 | `pyqt` |

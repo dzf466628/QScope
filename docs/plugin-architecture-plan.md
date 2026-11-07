@@ -487,6 +487,16 @@ IHostServices                            // Tree / Props / Log / Status / Previe
 - HostSmoke 新增“设计库优先从 plugins 定位”用例。
 - 验证：0 警告；UiSmoke 120；HostSmoke PASS；WebSmoke PASS；ViewportSmoke PASS；Python 27/27。
 
+**已完成（2026-11-07 第三十五轮）：契约 v9（为 WPF 探针铺路）**
+
+- `ProbeLaunchContext`（WorkDir/Entry/AgentDir/RuntimePath/DataDir/…）+ `IProbeSession.Start(ctx)` 默认实现；
+  启动签名不再绑死 python.exe。
+- `IProbeEngineProvider.RequiresPythonRuntime`（默认 true）与注册表 `RequiresPythonRuntime(kind)` /
+  `DisplayNameFor(kind)`：主壳据此决定解释器栏、python 校验、模式标签；PyQt 行为不变。
+- 主壳：非 Python 探针跳过 PyQt 依赖自检/语法检查；入口默认值按 kind；启动走 ctx。
+- 三个包 api 9 / 1.0.3 重打；UiSmoke 文案同步 v9。
+- 验证：0 警告；HostSmoke PASS；UiSmoke 120；WebSmoke PASS；ViewportSmoke PASS；Python 27/27。
+
 **下一步**
 
 1. 重跑 `start.bat publish` / `build_installer.ps1`（含 VERSION 拷贝修复），刷新 `dist\QScope` 与安装包。

@@ -14,10 +14,11 @@ namespace QScope.Sdk;
 public static class ArchitectureApi
 {
     /// <summary>
-    /// v7（2026-11-07）：新增 `IMcpCommandHandler`（包自带 MCP 工具的执行入口）。
-    /// v6 的包在主壳 v7 上不会加载。
+    /// v9（2026-11-07）：探针启动参数改为 `ProbeLaunchContext`（不再绑死 pythonExe），
+    /// `IProbeEngineProvider.RequiresPythonRuntime` 让非 Python 探针（WPF 等）可跳过解释器校验。
+    /// v8 的包在主壳 v9 上不会加载。
     /// </summary>
-    public const int Version = 8;
+    public const int Version = 9;
 }
 
 /// <summary>功能包里的一份依赖声明。设置页直接按它渲染状态，不写死任何一条。</summary>
@@ -93,6 +94,12 @@ public interface IArchitectureDescriptor
 public interface IProbeEngineProvider
 {
     IProbeSession CreateProbeSession();
+
+    /// <summary>
+    /// 启动本引擎是否需要外部 Python 解释器。PyQt 需要；WPF 等进程内探针不需要。
+    /// 主壳据此决定「解释器栏」是否显示、启动前是否强制校验 python.exe。
+    /// </summary>
+    bool RequiresPythonRuntime => true;
 }
 
 /// <summary>

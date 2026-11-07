@@ -1,8 +1,8 @@
 {
   "id": "qscope.arch.android",
   "name": "Android",
-  "version": "1.0.2",
-  "apiVersion": 8,
+  "version": "1.0.3",
+  "apiVersion": 9,
   "minShellVersion": "1.3.12",
   "assembly": "QScope.Arch.Android.dll",
   "kind": "android",

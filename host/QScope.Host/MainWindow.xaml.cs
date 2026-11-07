@@ -28,6 +28,8 @@ public partial class MainWindow : Window, IHostServices
 
     private string? _workdir;
     private string? _pythonExe;
+    // 当前工程的探针是否需要外部 Python（PyQt 是；WPF 等进程内探针不是）
+    private bool _probeNeedsPython = true;
     private string _entry = "main.py";
     private string? _agentDir;
     private UiNode? _selected;
@@ -810,7 +812,8 @@ public partial class MainWindow : Window, IHostServices
         ChkHidden.IsChecked = _showHidden;
         TxtSearch.Text = rec.Ui.FilterKeyword ?? "";
         _expansion.Load(rec.Ui.TreeExpanded, rec.Ui.TreeExpandedKeys);
-        _pythonExe = rec.Kind == "pyqt"
+        _probeNeedsPython = rec.Kind == "pyqt" || ArchitectureRegistry.RequiresPythonRuntime(rec.Kind);
+        _pythonExe = _probeNeedsPython
             ? (File.Exists(rec.PythonExe) ? rec.PythonExe
                : PythonLocator.FindVenvPython(rec.Path) ?? PythonLocator.FindGlobalPython())
             : null;
@@ -851,13 +854,18 @@ public partial class MainWindow : Window, IHostServices
             SetMode("pyqt", force: true);
             _workdir = rec.Path;
             TxtWorkdir.Text = _workdir;
-            _entry = string.IsNullOrEmpty(rec.Entry) ? "main.py" : rec.Entry;
-            if (!File.Exists(Path.Combine(_workdir, _entry))) _entry = "main.py";
+            _entry = string.IsNullOrEmpty(rec.Entry)
+                ? (rec.Kind == "pyqt" ? "main.py" : "")
+                : rec.Entry;
+            if (rec.Kind == "pyqt" && !File.Exists(Path.Combine(_workdir, _entry))) _entry = "main.py";
+            PythonBar.Visibility = _probeNeedsPython ? Visibility.Visible : Visibility.Collapsed;
             TxtPython.Text = _pythonExe ?? "未找到 python.exe，请点「更改」";
-            AppendLog($"打开 PyQt 工程：{rec.Path}");
-            AppendLog(_pythonExe != null
-                ? $"PyQt 工程 · Python：{_pythonExe}"
-                : "未自动找到 Python，请手动选择");
+            string kindName = ArchitectureRegistry.DisplayNameFor(rec.Kind) ?? rec.Kind;
+            AppendLog($"打开 {kindName} 工程：{rec.Path}");
+            if (_probeNeedsPython)
+                AppendLog(_pythonExe != null
+                    ? $"{kindName} 工程 · Python：{_pythonExe}"
+                    : "未自动找到 Python，请手动选择");
         }
         SyncModeButtons();
         ProjectStore.Save(_current);
@@ -1512,9 +1520,10 @@ public partial class MainWindow : Window, IHostServices
         // HiddenFilter_Changed → WebModeController.ApplyFilter）。
         IconDiscard.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
         SyncModeButtons();
+        string probeName = ArchitectureRegistry.DisplayNameFor(_current?.Kind ?? "pyqt") ?? "PyQt";
         TxtModeLabel.Text = web ? "网页工程模式（右侧为内嵌浏览器）"
             : android ? "安卓模式（真机 uiautomator）"
-            : "PyQt 模式";
+            : (probeName + " 模式");
         TxtStats.Text = "";
         TxtTreeHint.Text = web
             ? "网页工程已在右侧内嵌浏览器打开。点树定位、开拾取点选元素，改动实时生效。"
@@ -1856,9 +1865,11 @@ public partial class MainWindow : Window, IHostServices
         if (_mode != "pyqt" || _current == null) return;
         if (_session is OfflineProbeSession)
         {
+            string missingKind = _current.Kind;
+            string missingName = Services.ArchitectureRegistry.DisplayNameFor(missingKind) ?? missingKind;
             Views.ThemedDialog.Error(this, "QScope · 启动注入",
-                "PyQt 功能包未加载，无法启动注入。\n\n"
-                + Services.ArchitectureRegistry.MissingReason("pyqt"));
+                $"{missingName} 功能包未加载，无法启动注入。\n\n"
+                + Services.ArchitectureRegistry.MissingReason(missingKind));
             return;
         }
         if (string.IsNullOrEmpty(_workdir) || !Directory.Exists(_workdir))
@@ -1866,7 +1877,7 @@ public partial class MainWindow : Window, IHostServices
             Views.ThemedDialog.Info(this, "QScope", "请先选择工程文件夹");
             return;
         }
-        if (string.IsNullOrEmpty(_pythonExe) || !File.Exists(_pythonExe))
+        if (_probeNeedsPython && (string.IsNullOrEmpty(_pythonExe) || !File.Exists(_pythonExe)))
         {
             Views.ThemedDialog.Warn(this, "QScope", "未找到可用的 python.exe，请点「更改」选择");
             return;
@@ -1875,15 +1886,15 @@ public partial class MainWindow : Window, IHostServices
         {
             Views.ThemedDialog.Error(this, "QScope · 启动注入",
                 "agent 探针目录缺失，无法注入。\n\n"
-                + "探针随 PyQt 功能包发布，请确认 plugins\\qscope.arch.pyqt\\agent\\sitecustomize.py 存在"
-                + "（功能包是否已安装）；用 start.bat publish 生成的目录会自动带上它。");
+                + "探针随功能包发布（PyQt: plugins\\qscope.arch.pyqt\\agent\\sitecustomize.py）；"
+                + "请确认对应功能包已安装，且用 start.bat publish 生成的目录会自动带上它。");
             return;
         }
         // 跨 await 的启动流必须只使用此刻的工程快照，不能在恢复后重新读取全局字段。
         var startProject = _current;
         long startGeneration = _projectGeneration;
         string workdir = _workdir!;
-        string pythonExe = _pythonExe!;
+        string pythonExe = _pythonExe ?? "";
         string agentDir = _agentDir!;
         string entry = _entry;
         string entryPath = Path.Combine(workdir, entry);
@@ -1925,7 +1936,9 @@ public partial class MainWindow : Window, IHostServices
             // 依赖自检：解释器里 import 不到 PyQt6 时，目标程序会在 import 阶段一闪而过，
             // 只留一行 stderr——用户很难自己连到「环境装错位置」。先问一次再启动。
             // 不硬拦：给「仍要启动」的出口（有些工程用 .pth / 自建加载器装 Qt，探不出来）。
-            var (pyOk, pyDetail) = await PythonLocator.ProbePyQtAsync(pythonExe);
+            var (pyOk, pyDetail) = _probeNeedsPython
+                ? await PythonLocator.ProbePyQtAsync(pythonExe)
+                : (true, "");
             if (!CanContinueStart(startGeneration, startProject)) return;
             if (!pyOk)
             {
@@ -1943,13 +1956,14 @@ public partial class MainWindow : Window, IHostServices
                     return;
                 }
             }
-            else
+            else if (_probeNeedsPython)
             {
                 AppendLog($"依赖自检通过：{pyDetail}");
             }
 
-            var (syntaxOk, syntaxErr) = await Task.Run(
-                () => SyntaxCheck(pythonExe, workdir, entryPath));
+            var (syntaxOk, syntaxErr) = _probeNeedsPython
+                ? await Task.Run(() => SyntaxCheck(pythonExe, workdir, entryPath))
+                : (true, "");
             if (!CanContinueStart(startGeneration, startProject)) return;
             if (!syntaxOk)
             {
@@ -1965,8 +1979,16 @@ public partial class MainWindow : Window, IHostServices
             // 紧邻真正启动处再校验一次，且只传入上面捕获的工程/解释器/入口/dataDir。
             _sessionProjectGeneration = startGeneration;
             bool started = await Task.Run(
-                () => _session.Start(agentDir, pythonExe, workdir, entryPath, dataDir,
-                    startProject.LastProbePid, startProject.LastProbeStart));
+                () => _session.Start(new ProbeLaunchContext
+                {
+                    AgentDir = agentDir,
+                    RuntimePath = _pythonExe,
+                    WorkDir = workdir,
+                    Entry = entryPath,
+                    DataDir = dataDir,
+                    LastPid = startProject.LastProbePid,
+                    LastStartTime = startProject.LastProbeStart,
+                }));
             if (!CanContinueStart(startGeneration, startProject)) return;
             if (started)
             {

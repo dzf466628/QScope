@@ -235,7 +235,7 @@ internal static class ScenesWeb
                 Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.html")
                 && Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.pyqt")
                 && Ctx.HasText((DependencyObject)ad.Content, "qscope.arch.android")
-                && Ctx.HasText((DependencyObject)ad.Content, "接口 v8"));
+                && Ctx.HasText((DependencyObject)ad.Content, "接口 v9"));
 
             var dlgButtons = Ctx.All<Button>((DependencyObject)ad.Content)
                 .Select(b => b.Content as string ?? "").ToList();
