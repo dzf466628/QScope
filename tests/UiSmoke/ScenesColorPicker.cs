@@ -97,8 +97,8 @@ internal static class ScenesColorPicker
             var pickerType = typeof(ColorPickerDialog).Assembly.GetType("QScope.Host.Views.ScreenColorPicker")!;
             var capture = pickerType.GetMethod("Capture",
                 BindingFlags.NonPublic | BindingFlags.Static)!;
-            var shot = (System.Windows.Media.Imaging.BitmapSource?)capture.Invoke(
-                null, new object[] { 0, 0, 11, 11 });
+            var shot = capture.Invoke(null, new object[] { 0, 0, 11, 11 })
+                as System.Windows.Media.Imaging.BitmapSource;
             Ctx.Check("吸管：BitBlt 抓取 11×11", shot != null
                 && shot.PixelWidth == 11 && shot.PixelHeight == 11,
                 shot == null ? "null" : $"{shot.PixelWidth}x{shot.PixelHeight}");

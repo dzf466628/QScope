@@ -264,17 +264,22 @@ public class ColorPickerDialog : Window
     private Border MakeSwatch(string hex)
     {
         var color = ColorUtil.TryParse(hex, out var c) ? c : Colors.White;
+        var normalBorder = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+        var hoverBorder = Res("AccentBrush", "#EE335E");
         var border = new Border
         {
             Width = SwatchSize, Height = SwatchSize,
             Margin = new Thickness(0, 0, SwatchGap, SwatchGap),
             CornerRadius = new CornerRadius(4),
             Background = new SolidColorBrush(color),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+            BorderBrush = normalBorder,
             BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand,
             ToolTip = ColorUtil.ToHex(color),
         };
+        // 与 dudu-craft 的 ColorSwatch 一致：色卡悬停用强调色描边（不做缩放，19px 放大易糊）
+        border.MouseEnter += (_, _) => border.BorderBrush = hoverBorder;
+        border.MouseLeave += (_, _) => border.BorderBrush = normalBorder;
         border.MouseLeftButtonUp += (_, _) => ApplyColor(color, updateHsv: true);
         return border;
     }
