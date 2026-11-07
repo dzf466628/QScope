@@ -140,7 +140,9 @@ public static class Installer
             Masked = fe is PasswordBox,
             Fg = BrushHex(ForegroundOf(fe)),
             Bg = BrushHex(BackgroundOf(fe)),
-            BgEditable = fe is TextBlock || BackgroundOf(fe) != null,
+            BgEditable = fe is TextBlock tbEd
+                ? (tbEd.Parent is Panel || tbEd.Parent is Border)   // 只有能包 Border 的父级才给背景编辑
+                : BackgroundOf(fe) != null,
             Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
             Value = fe is RangeBase rb ? rb.Value : null,
             Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###")
@@ -696,6 +698,17 @@ public static class Installer
                     else _hover[fe].Bg = value;
                     if (fe.IsMouseOver) ApplyHover(fe, true);
                     break;
+                case "bg" when string.IsNullOrEmpty(value):
+                    if (fe is TextBlock tbg0)
+                    {
+                        var host0 = BackgroundHost(tbg0);
+                        if (host0 != null) host0.Background = null;
+                    }
+                    else if (fe is Border bd0) bd0.Background = null;
+                    else if (fe is Panel pn0) pn0.Background = null;
+                    else if (fe is Control ct0) ct0.Background = null;
+                    else if (fe is Window wd0) wd0.Background = null;
+                    break;
                 case "bg":
                     if (fe is TextBlock tbg)
                     {
@@ -894,7 +907,9 @@ public static class Installer
                 case "fg": return BrushHex(ForegroundOf(fe));
                 case "hoverFg": return _hover.TryGetValue(fe, out var hf) ? hf.Fg : null;
                 case "hoverBg": return _hover.TryGetValue(fe, out var hb) ? hb.Bg : null;
-                case "bg": return BrushHex(BackgroundOf(fe));
+                case "bg":
+                    if (fe is TextBlock) return BrushHex(BackgroundOf(fe)) ?? "";   // 首次改背景也要有“空旧值”，否则撤销栈记不到
+                    return BrushHex(BackgroundOf(fe));
                 case "x": return fe is Window wx ? wx.Left.ToString("0.###") : null;
                 case "y": return fe is Window wy ? wy.Top.ToString("0.###") : null;
                 case "w": return fe.Width.ToString("0.###");
@@ -991,6 +1006,9 @@ public static class Installer
     {
         try
         {
+            // TextBlock 被包了 Border 时，预览要带背景：渲染外层 Border
+            if (fe is TextBlock tb && BackgroundHost(tb) is Border host && host.ActualWidth > 1)
+                fe = host;
             int w = (int)Math.Round(fe.ActualWidth);
             int h = (int)Math.Round(fe.ActualHeight);
             if (w < 2 || h < 2)
@@ -1062,6 +1080,9 @@ public static class Installer
 
     private static FrameworkElement? FindNodeOwner(DependencyObject? obj)
     {
+        // 命中自己加的背景包装 Border 时，命中的其实是里面的 TextBlock
+        if (obj is Border { Tag: BgWrapTag, Child: FrameworkElement wrapped })
+            obj = wrapped;
         while (obj != null && obj is not FrameworkElement fe)
             obj = VisualTreeHelper.GetParent(obj);
         while (obj is FrameworkElement cur)

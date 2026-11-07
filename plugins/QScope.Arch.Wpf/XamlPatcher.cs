@@ -102,6 +102,9 @@ public static class XamlPatcher
         try { text = File.ReadAllText(file); }
         catch (Exception ex) { skip = $"{elementName}：读不到 {Path.GetFileName(file)}（{ex.Message}）"; return null; }
 
+        // 生成的结构补丁必须沿用文件本身的换行（Windows 工程多为 CRLF，混 LF 会污染 diff）
+        string nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
         int nameIndex = FindNameIndex(text, elementName);
         if (nameIndex < 0) { skip = $"{elementName}：XAML 里找不到 x:Name（可能在模板/子控件里）"; return null; }
 
@@ -112,8 +115,22 @@ public static class XamlPatcher
         string original = text[tagStart..(tagEnd + 1)];
         string tag = original;
         bool roundButton = cls == "Button" && changes.ContainsKey("radius");
+
+        // 下划线与删除线共用 TextDecorations：必须合并成最终值，不能一个覆盖另一个
+        bool wantsUnderline = false, wantsStrike = false;
+        if (cls == "TextBlock" && (changes.ContainsKey("underline") || changes.ContainsKey("strikeout")))
+        {
+            var existingDeco = Regex.Match(tag, @"\bTextDecorations\s*=\s*""([^""]*)""");
+            string curDeco = existingDeco.Success ? existingDeco.Groups[1].Value : "";
+            wantsUnderline = curDeco.Contains("Underline", StringComparison.OrdinalIgnoreCase);
+            wantsStrike = curDeco.Contains("Strikethrough", StringComparison.OrdinalIgnoreCase);
+            if (changes.TryGetValue("underline", out var uv2)) wantsUnderline = uv2 is "1" or "true";
+            if (changes.TryGetValue("strikeout", out var sv3)) wantsStrike = sv3 is "1" or "true";
+        }
+
         foreach (var kv in changes)
         {
+            if (kv.Key is "underline" or "strikeout" && cls == "TextBlock") continue;  // 下面统一写
             if (roundButton && kv.Key == "radius") continue;   // 下面整段生成 Template
             if (kv.Key is "shadow" or "shadowColor" or "shadowBlur" or "shadowDepth") continue;  // Effect 属性元素
             string? attr = AttributeFor(cls, kv.Key);
@@ -126,6 +143,22 @@ public static class XamlPatcher
             {
                 int at = tag.EndsWith("/>", StringComparison.Ordinal) ? tag.Length - 2 : tag.Length - 1;
                 tag = tag.Insert(at, " " + attr + "=\"" + v + "\"");
+            }
+        }
+
+        if (cls == "TextBlock" && (changes.ContainsKey("underline") || changes.ContainsKey("strikeout")))
+        {
+            string deco = wantsUnderline && wantsStrike ? "Underline, Strikethrough"
+                : wantsUnderline ? "Underline"
+                : wantsStrike ? "Strikethrough"
+                : "None";
+            var hit = Regex.Match(tag, @"\bTextDecorations\s*=\s*""[^""]*""");
+            if (hit.Success)
+                tag = tag.Remove(hit.Index, hit.Length).Insert(hit.Index, $"TextDecorations=\"{deco}\"");
+            else
+            {
+                int at = tag.EndsWith("/>", StringComparison.Ordinal) ? tag.Length - 2 : tag.Length - 1;
+                tag = tag.Insert(at, $" TextDecorations=\"{deco}\"");
             }
         }
 
@@ -192,7 +225,7 @@ public static class XamlPatcher
                     Length = original.Length,
                     OldSnippet = original,
                     NewSnippet = $"<Border Background=\"{bg}\"> + <TextBlock.Effect>（{elementName}）",
-                    Replacement = wb.ToString(),
+                    Replacement = WithNewline(wb.ToString(), nl),
                     Line = line,
                 };
             }
@@ -243,7 +276,7 @@ public static class XamlPatcher
                     : roundButton
                         ? $"<{cls}.Template> 圆角（{elementName}）"
                         : $"<{cls}.Effect> 阴影（{elementName}）",
-                Replacement = body.ToString(),
+                Replacement = WithNewline(body.ToString(), nl),
                 Line = line,
             };
         }
@@ -270,7 +303,7 @@ public static class XamlPatcher
                 Length = original.Length,
                 OldSnippet = original,
                 NewSnippet = $"<Border Background=\"{bg}\"> … </Border>（包裹 {elementName}）",
-                Replacement = $"<Border Background=\"{bg}\">\n{inner}{tag}\n{indent}</Border>",
+                Replacement = WithNewline($"<Border Background=\"{bg}\">\n{inner}{tag}\n{indent}</Border>", nl),
                 Line = line,
             };
         }
@@ -286,7 +319,7 @@ public static class XamlPatcher
             Length = original.Length,
             OldSnippet = original,
             NewSnippet = tag,
-            Replacement = tag,
+            Replacement = WithNewline(tag, nl),
             Line = line,
         };
     }
@@ -312,6 +345,9 @@ public static class XamlPatcher
         }
         return -1;
     }
+
+    private static string WithNewline(string s, string nl)
+        => s.Replace("\r\n", "\n").Replace("\n", nl);
 
     private static string XmlEscape(string s)
         => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");

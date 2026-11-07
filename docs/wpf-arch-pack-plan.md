@@ -397,6 +397,21 @@ WpfHostSmoke **30 项**（面板勾选阴影 → 树保持 → 写回 Effect）�
 
 限制：只支持自闭合元素；关闭阴影暂不回写（需要删除已有 Effect）；自定义控件需手工改 XAML。
 
+## 5.23 全面检查（第二轮，2026-11-07）
+
+| 发现 | 处理 |
+|---|---|
+| 结构补丁固定用 `\n`，Windows 工程是 CRLF → 混合换行污染 diff | 按文件检测换行，生成内容统一用文件自身换行；补 CRLF 单元测试 |
+| TextBlock 首次改背景没有旧值，撤销栈记不到 | `ReadProp(bg)` 对 TextBlock 返回 `""`；`bg=""` 清除背景；补撤销测试 |
+| 下划线与删除线共用 `TextDecorations`，写回互相覆盖 | 读取现有值后合并，输出 `"Underline, Strikethrough"`；补合并测试 |
+| TextBlock 包 Border 后，命中测试落在包装层导致拾取/悬浮失效 | `FindNodeOwner` 识别包装 Border 并下钻到内部控件 |
+| TextBlock 包 Border 后，选中预览只渲染文字看不到背景 | `RenderElement` 改为渲染外层 Border |
+| TextBlock 父级不是 Panel/Border 时仍显示“背景色”，改了必失败 | `BgEditable` 仅在能包 Border 的父级下为 true |
+| 自定义控件（`local:Xxx`）写成 `<Xxx.Effect>` 是非法 XAML | 结构补丁要求标签名与类型名一致，否则跳过并给出原因 |
+
+测试：WpfSmoke **68 项**、WpfHostSmoke **30 项**；HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、
+Python 27；工程库仍为 3 个。仍未处理：重复保存后 TextBlock 背景可能再包一层 Border（需要解析已有父 Border 并更新其 Background）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

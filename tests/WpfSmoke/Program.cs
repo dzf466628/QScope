@@ -171,11 +171,14 @@ internal static class Program
         string normalBg = hbNode?.Bg ?? "";
         int hx = unnamedBtn.ScreenX + Math.Max(1, unnamedBtn.W) / 2;
         int hy = unnamedBtn.ScreenY + Math.Max(1, unnamedBtn.H) / 2;
-        var hoverTree = SendAndWait(session, $"HOVERAT:{hx}:{hy}");
-        var hoverNode = hoverTree == null ? null : Flatten(hoverTree)
-            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
-        Check("悬浮态：前景/背景生效", hoverNode?.Fg == "#00FF00" && hoverNode?.Bg == "#112233",
-            $"{hoverNode?.Fg} / {hoverNode?.Bg}");
+        SendAndWait(session, $"HOVERAT:{hx}:{hy}");
+        bool hoverOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName)
+                && n.Fg == "#00FF00" && n.Bg == "#112233");
+        }, 8_000);
+        Check("悬浮态：前景/背景生效", hoverOk);
 
         var hoverOff = SendAndWait(session, "HOVER_OFF");
         var backNode = hoverOff == null ? null : Flatten(hoverOff)
@@ -211,6 +214,29 @@ internal static class Program
         Check("TextBlock 背景生效", bgTextOk, bgTextNode?.Bg ?? "null");
         Check("TextBlock 包 Border 后 id 不变", bgTextNode?.Id == titleIdBefore, bgTextNode?.Id ?? "null");
         Check("TextBlock 包 Border 后名字不变", bgTextNode?.ObjectName == "TxtTitle", bgTextNode?.ObjectName ?? "null");
+
+        SendAndWait(session, $"UNSET:{titleRaw}:bg");
+        bool bgUndone = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "TxtTitle" && string.IsNullOrEmpty(n.Bg));
+        }, 8_000);
+        Check("TextBlock 背景可撤销（首次改动也有旧值）", bgUndone);
+
+        // CRLF 工程：结构补丁必须沿用 
+        string crlfFile = Path.Combine(Path.GetTempPath(), "crlf-" + Guid.NewGuid().ToString("N")[..6] + ".xaml");
+        File.WriteAllText(crlfFile,
+            "<Window xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"\r\n"
+            + "        xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">\r\n"
+            + "    <TextBlock x:Name=\"T\" Text=\"x\"/>\r\n"
+            + "</Window>\r\n", new System.Text.UTF8Encoding(true));
+        var crlfOp = QScope.Arch.Wpf.XamlPatcher.BuildMerged(crlfFile, "T", "TextBlock",
+            new Dictionary<string, string> { ["bg"] = "#112233" }, out var crlfSkip, out var crlfIgnored);
+        bool crlfOk = crlfOp != null
+            && crlfOp.Replacement!.Contains("\r\n", StringComparison.Ordinal)
+            && !crlfOp.Replacement.Replace("\r\n", "").Contains('\n');
+        Check("CRLF：结构补丁保持 CRLF", crlfOk, crlfOp == null ? crlfSkip : "mixed LF");
+        try { File.Delete(crlfFile); } catch { }
 
         // ---- 绑定覆盖提示：TxtBound 的 Text 是绑定，改它必须在宿主日志里看到提示 ----
         var notices = new List<string>();
@@ -349,6 +375,8 @@ internal static class Program
                 SendAndWait(wb, $"SET:{wbBtn.Id[1..]}:radius:8");
                 SendAndWait(wb, $"SET:{wbBtn.Id[1..]}:shadow:1");
                 SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:shadow:1");
+                SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:underline:1");
+                SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:strikeout:1");
                 SendAndWait(wb, $"SET:{wbUnnamed.Id[1..]}:text:未命名不该回写");
 
                 var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -386,6 +414,8 @@ internal static class Program
                     wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("x:Name=\"TxtTitle\""));
                 Check("写回：阴影 Effect 写入",
                     wbXaml.Contains("<Button.Effect>") && wbXaml.Contains("<DropShadowEffect"));
+                Check("写回：下划线与删除线合并",
+                    wbXaml.Contains("TextDecorations=\"Underline, Strikethrough\""));
                 Check("写回：TextBlock 背景+阴影合并",
                     wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("<TextBlock.Effect>"));
                 Check("写回：Button 圆角模板写入且 x:Name 保留",
