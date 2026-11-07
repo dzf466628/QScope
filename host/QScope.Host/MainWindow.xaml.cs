@@ -688,7 +688,7 @@ public partial class MainWindow : Window, IHostServices
         }
         // 功能包缺失时明确告知，而不是打开一个空工作区让用户以为工程坏了。
         // 检查放在离开当前工程之前：失败时用户还停在原来的工程里。
-        if (rec.Kind is "pyqt" or "web" or "android")
+        if (rec.Kind is "pyqt" or "web" or "android" or "wpf")
         {
             bool offline = rec.Kind switch
             {
@@ -702,6 +702,7 @@ public partial class MainWindow : Window, IHostServices
                 {
                     "web" => "Web",
                     "android" => "Android",
+                    "wpf" => "WPF",
                     _ => "PyQt",
                 };
                 Views.ThemedDialog.Error(this, $"QScope · {label}工程",

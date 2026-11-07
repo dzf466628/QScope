@@ -242,6 +242,25 @@ UiSmoke 122。
 
 说明：`fg/bg` 读回的是 `SolidColorBrush` 的十六进制；渐变/图片刷子不回读（面板显示空）。
 
+## 5.14 宿主链路自测（2026-11-07，不再靠人工验收）
+
+新增 `tests/WpfHostSmoke`：不直接 new 探针会话，而是构造真实 `MainWindow`，模拟工程态后走
+`SwitchProbeSession → BtnStart_Click → RenderTree → RenderPropsCore` 全链路。
+
+| 断言 | 覆盖点 |
+|---|---|
+| 按 kind 切到 WPF 会话 / 启动收到树 / 无模板碎片 | 宿主选会话与注入 |
+| 面板文本编辑器存在并可改，改后树里保持新值 | 面板 → debounce → SET → 回树，**“改了又弹回”回归** |
+| TextBlock 不显示背景色、Button 显示并可改且保持 | `BgEditable` 能力位（TextBlock 无 Background） |
+| 选中后 `PreviewImage.Source` 非空 | `SELECT` → `OnPreview` 宿主接线 |
+| `PATCH_ALL` 生成补丁；`APPLY` 后 XAML 含新文本/新背景色 | 面板改动 → 源码回写全链路 |
+| 缩略图抓取、停止后不运行 | 首页封面 / 生命周期 |
+
+结果：16 项 PASS（连续两次）。其余回归：HostSmoke PASS、UiSmoke 122、WpfSmoke 42、
+WebSmoke/Viewport PASS、Python 27。
+
+同时修复：`OpenProjectRecord` 的离线检查补上 `wpf`，包缺失时给中文提示而不是继续空开会话。
+
 ## 六、测试计划
 
 | 层 | 内容 |

@@ -89,6 +89,8 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("hoverEditable")] public bool HoverEditable { get; set; } = true;
     /// <summary>是否支持圆角（Qt QSS border-radius / WPF Border.CornerRadius）。</summary>
     [JsonPropertyName("radiusEditable")] public bool RadiusEditable { get; set; } = true;
+    /// <summary>是否支持背景色。WPF 的 TextBlock 没有 Background，置 false 隐藏编辑器。</summary>
+    [JsonPropertyName("bgEditable")] public bool BgEditable { get; set; } = true;
     /// <summary>数值能不能改（QLCDNumber 有 value() 却没有 setValue）。</summary>
     [JsonPropertyName("valueEditable")] public bool ValueEditable { get; set; } = true;
 

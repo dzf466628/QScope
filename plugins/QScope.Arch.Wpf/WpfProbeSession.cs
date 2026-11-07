@@ -697,6 +697,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             HoverEditable = false,                       // WPF 无 QSS :hover 等价通道
             RadiusEditable = Str(e, "Cls") == "Border",  // 只有 Border 有 CornerRadius
             Bg = Str(e, "Bg"),
+            BgEditable = !e.TryGetProperty("BgEditable", out var bge) || bge.ValueKind != JsonValueKind.False,
             Checked = e.TryGetProperty("Checked", out var ck) && ck.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ck.GetBoolean() : null,
             Value = e.TryGetProperty("Value", out var val) && val.ValueKind == JsonValueKind.Number

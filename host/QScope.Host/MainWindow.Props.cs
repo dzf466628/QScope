@@ -483,7 +483,8 @@ public partial class MainWindow : Window
         // 有文字的控件显示前景色；所有控件显示背景色
         if (hasText && n.RichSegments is not { Count: > 0 })
             AddColorEditable(look, "文字颜色", string.IsNullOrEmpty(n.Fg) ? "#FFFFFF" : n.Fg!, "fg", n.Id, n.RichText != null ? "富文本" : null, n.Name);
-        AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
+        if (n.BgEditable)
+            AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
         // 圆角：走 QSS border-radius（与颜色/字号同一条注入通道，回写进源码 setStyleSheet）
         if (n.RadiusEditable)

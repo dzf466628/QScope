@@ -122,6 +122,7 @@ public static class Installer
             Masked = fe is PasswordBox,
             Fg = BrushHex(ForegroundOf(fe)),
             Bg = BrushHex(BackgroundOf(fe)),
+            BgEditable = BackgroundOf(fe) != null,
             Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
             Value = fe is RangeBase rb ? rb.Value : null,
             Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###") : "",
@@ -811,6 +812,7 @@ public static class Installer
         public string Role { get; set; } = "";
         public string Fg { get; set; } = "";
         public string Bg { get; set; } = "";
+        public bool BgEditable { get; set; } = true;
         public bool? Checked { get; set; }
         public double? Value { get; set; }
         public string Radius { get; set; } = "";

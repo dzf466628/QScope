@@ -169,6 +169,7 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 包内 agent/探针“缺失”，但文件明明在包里 | 别用 `AppContext.BaseDirectory`（那是宿主/测试输出根）；要从 `Assembly.Location` 同级找包内资源 |
 | 属性面板改完又“弹回原值” | 编辑器是通用面板无条件给出的，但探针没实现对应 SET。要么补属性读写，要么用能力位（`HoverEditable`/`RadiusEditable`）隐藏；别让用户改一个必然被拒的值 |
 | 选中控件没有预览图 | 宿主选中会发 `SELECT:<id>`；探针要渲染元素 PNG，会话轮询后 `OnPreview(path)` 通知宿主 |
+| 面板显示“背景色”但控件没有 Background | 通用面板会无条件给背景色；用 `BgEditable`（默认 true）按控件能力隐藏，别让用户改必然被拒的值 |
 
 ---
 

@@ -1,0 +1,269 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Threading;
+using QScope.Host;
+using QScope.Sdk;
+
+namespace WpfHostSmoke;
+
+/// <summary>
+/// 宿主链路冒烟：不是直接 new WpfProbeSession，而是走 MainWindow 的真实路径——
+/// 设置工程态 → 按 kind 切会话 → 触发启动 → 宿主收树/渲染 → 宿主协议改属性 → 缩略图 → 停止。
+/// 覆盖 WpfSmoke 覆盖不到的部分（SwitchProbeSession / AttachSession / RenderTree）。
+/// </summary>
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        string fixture = args.Length > 0
+            ? Path.GetFullPath(args[0])
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", "..", "tests", "fixtures", "wpf_demo"));
+        if (!Directory.Exists(fixture)) { Console.WriteLine("找不到 fixture：" + fixture); return 2; }
+
+        string temp = Path.Combine(Path.GetTempPath(), "wpf-host-" + Guid.NewGuid().ToString("N")[..8]);
+        CopyDir(fixture, temp);
+
+        var app = new App();
+        app.InitializeComponent();          // 只加载资源，不 Run
+        // 没有 Application.Run 时 SynchronizationContext 是空的：async void 的续体会跑到线程池，
+        // 一碰 UI 就报“另一个线程拥有该对象”。手动装一个 Dispatcher 上下文。
+        SynchronizationContext.SetSynchronizationContext(
+            new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var win = new MainWindow();         // 只构造，不 Show
+
+        int treeCount = 0;
+        try
+        {
+            // ---- 工程态（绕过工程库落盘，避免污染用户数据） ----
+            Set(win, "_inLibrary", false);
+            Set(win, "_current", new ProjectRecord
+            {
+                Path = temp,
+                Name = "wpf-host-smoke",
+                Kind = "wpf",
+                Entry = "WpfDemo.csproj",
+            });
+            Set(win, "_workdir", temp);
+            Set(win, "_entry", "WpfDemo.csproj");
+            Set(win, "_probeNeedsPython", false);
+            Set(win, "_changedCount", 0);
+
+            Call(win, "SetMode", "pyqt", true);
+            Call(win, "SwitchProbeSession", "wpf");
+
+            var session = (IProbeSession)Field(win, "_session");
+            Check("宿主：按 kind 切到 WPF 会话", session.GetType().Name.Contains("WpfProbe", StringComparison.Ordinal),
+                session.GetType().Name);
+            session.OnTree += _ => treeCount++;
+
+            // ---- 真实启动入口（async void，靠下面泵 Dispatcher） ----
+            Call(win, "BtnStart_Click", win, new RoutedEventArgs());
+            bool gotTree = PumpUntil(() => treeCount > 0 && RootCount(win) > 0, 20_000);
+            Check("宿主：启动后收到并渲染树", gotTree, $"tree={treeCount} roots={RootCount(win)}");
+
+            var roots = (ObservableCollection<UiNode>)Field(win, "_rootList");
+            var nodes = Flatten(roots).ToList();
+            Check("宿主：树里有命名按钮", nodes.Any(n => n.ObjectName == "BtnPrimary"),
+                string.Join(",", nodes.Take(8).Select(n => n.Cls)));
+            Check("宿主：树里没有模板碎片", nodes.All(n => n.Cls is not ("ContentPresenter" or "TextBoxView" or "AdornerLayer")));
+
+            // ---- 真实属性面板：渲染 → 改 TextBox → debounce 提交 → 回树 ----
+            var title = nodes.First(n => n.ObjectName == "TxtTitle");
+            Call(win, "RenderPropsCore", title);
+            var props = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
+            var textBox = All<System.Windows.Controls.TextBox>(props)
+                .FirstOrDefault(t => t.Text == "WPF 探针样本");
+            Check("面板：文本编辑器可编辑", textBox != null);
+            Check("面板：TextBlock 不出现背景色", !HasText(props, "背景色"));
+            Check("面板：WPF 不出现悬浮色", !HasText(props, "悬浮背景"));
+
+            int before = treeCount;
+            if (textBox != null) textBox.Text = "面板改的";
+            bool changed = PumpUntil(() => treeCount > before, 8_000);
+            var afterTitle = Flatten(roots).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+            Check("面板：改文本后树里保持新值（不弹回）",
+                changed && afterTitle?.Name == "面板改的", afterTitle?.Name ?? "null");
+
+            // 背景色：改用有 Background 的 Button，验证“改了不弹回”
+            var btn = nodes.First(n => n.ObjectName == "BtnPrimary");
+            Call(win, "RenderPropsCore", btn);
+            var btnProps = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
+            var bgBox = EditorFor(btnProps, "背景色");
+            Check("面板：Button 背景色编辑器存在", bgBox != null);
+            int beforeBg = treeCount;
+            if (bgBox != null) bgBox.Text = "#102030";
+            bool bgChanged = PumpUntil(() => treeCount > beforeBg, 8_000);
+            var bgNode = Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+            Check("面板：改背景色后保持（不弹回）",
+                bgChanged && bgNode?.Bg == "#102030", bgNode?.Bg ?? "null");
+
+            // ---- 选中预览：宿主 OnPreview 接线（真实界面选区走同一路径） ----
+            var previewImage = (System.Windows.Controls.Image)Field(win, "PreviewImage");
+            session.SendCommand($"SELECT:{title.Id[1..]}");
+            bool previewOk = PumpUntil(() => previewImage.Source != null, 8_000);
+            Check("宿主：选中后预览图显示", previewOk,
+                previewImage.Source == null ? "null" : previewImage.Source.GetType().Name);
+
+            // ---- 写回：宿主面板产生的改动 → PATCH_ALL → APPLY → XAML ----
+            var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.OnPatch += p => patchTcs.TrySetResult(p);
+            var patchLog = session.WaitForLogAsync("PATCH_ALL:", 8000);
+            session.SendCommand("PATCH_ALL");
+            PumpUntil(() => patchTcs.Task.IsCompleted, 5000);
+            var patch = patchTcs.Task.IsCompleted ? patchTcs.Task.Result : null;
+            Check("宿主：生成 XAML 补丁", patch?.MultiFiles?.Any(f => f.Edits is { Count: > 0 }) == true,
+                patch == null ? "null" : string.Join(",", patch.MultiFiles?.Select(f => f.Edits?.Count) ?? new List<int?>()));
+
+            var applyLog = session.WaitForLogAsync("APPLY_", 8000);
+            session.SendCommand("APPLY");
+            bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result.Contains("APPLY_OK");
+            string xaml = File.ReadAllText(Path.Combine(temp, "MainWindow.xaml"));
+            Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
+            Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
+
+            // ---- 缩略图（首页卡片封面走同一个方法） ----
+            string thumb = Path.Combine(Path.GetTempPath(), "wpf-host-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
+            bool thumbOk = session.CaptureThumbnailAsync(thumb, 6000).GetAwaiter().GetResult();
+            Check("宿主：缩略图抓取", thumbOk && File.Exists(thumb) && new FileInfo(thumb).Length > 2000,
+                File.Exists(thumb) ? new FileInfo(thumb).Length.ToString() : "missing");
+            try { File.Delete(thumb); } catch { }
+
+            // ---- 停止 ----
+            session.Stop();
+            Check("宿主：停止后会话不运行", !session.IsRunning);
+        }
+        catch (Exception ex)
+        {
+            Check("宿主链路未抛异常", false, ex.ToString());
+        }
+        finally
+        {
+            try { ((IProbeSession)Field(win, "_session")).Stop(); } catch { }
+            try { Directory.Delete(temp, true); } catch { }
+        }
+
+        Console.WriteLine(_fail == 0 ? $"WPFHOSTSMOKE PASS（{_pass} 项）" : $"WPFHOSTSMOKE FAIL（{_fail} 失败）");
+        return _fail == 0 ? 0 : 1;
+    }
+
+    // ---------------- 反射与泵 ----------------
+
+    private static object Field(object target, string name)
+        => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(target);
+
+    private static void Set(object target, string name, object value)
+        => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.SetValue(target, value);
+
+    private static object? Call(object target, string name, params object[] args)
+    {
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var candidates = target.GetType().GetMethods(flags)
+            .Where(m => m.Name == name && m.GetParameters().Length == args.Length)
+            .ToList();
+        var exact = candidates.FirstOrDefault(m => m.GetParameters()
+            .Select((p, i) => p.ParameterType.IsInstanceOfType(args[i])).All(x => x));
+        return (exact ?? candidates.FirstOrDefault())?.Invoke(target, args);
+    }
+
+    private static int RootCount(MainWindow win)
+        => ((ObservableCollection<UiNode>)Field(win, "_rootList")).Count;
+
+    private static IEnumerable<UiNode> Flatten(IEnumerable<UiNode> roots)
+    {
+        foreach (var n in roots)
+        {
+            yield return n;
+            foreach (var c in Flatten(n.Children ?? new List<UiNode>())) yield return c;
+        }
+    }
+
+    /// <summary>无消息循环时手动泵 Dispatcher，让 async void 的续体跑起来。</summary>
+    private static bool PumpUntil(Func<bool> done, int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            DoEvents();
+            if (done()) return true;
+            Thread.Sleep(30);
+        }
+        return done();
+    }
+
+    private static void DoEvents()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static void CopyDir(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string dir in Directory.GetDirectories(src, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(dir.Replace(src, dst));
+        foreach (string file in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
+        {
+            string target = file.Replace(src, dst);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
+
+    /// <summary>离屏面板没有布局，视觉树可能还没连上：逻辑树优先，再看视觉树。</summary>
+    private static IEnumerable<T> All<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (object raw in System.Windows.LogicalTreeHelper.GetChildren(root))
+        {
+            if (raw is not DependencyObject child) continue;
+            if (child is T t) yield return t;
+            foreach (var d in All<T>(child)) yield return d;
+        }
+        if (root is not (System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D)) yield break;
+        int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T t) yield return t;
+            foreach (var d in All<T>(child)) yield return d;
+        }
+    }
+
+    private static bool HasText(DependencyObject root, string text)
+    {
+        foreach (var t in All<System.Windows.Controls.TextBlock>(root))
+            if ((t.Text ?? "").Contains(text, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    /// <summary>按行标签找同一行里的 TextBox（属性面板是“标签 + 编辑器”的 Grid）。</summary>
+    private static System.Windows.Controls.TextBox EditorFor(DependencyObject panel, string label)
+    {
+        foreach (var grid in All<System.Windows.Controls.Grid>(panel))
+        {
+            bool hasLabel = All<System.Windows.Controls.TextBlock>(grid)
+                .Any(t => (t.Text ?? "").Contains(label, StringComparison.Ordinal));
+            if (!hasLabel) continue;
+            var box = All<System.Windows.Controls.TextBox>(grid).FirstOrDefault();
+            if (box != null) return box;
+        }
+        return null;
+    }
+
+    private static void Check(string name, bool ok, string detail = "")
+    {
+        Console.WriteLine($"  [{(ok ? "+OK" : "FAIL")}] {name}" + (ok || detail.Length == 0 ? "" : "：" + detail));
+        if (ok) _pass++; else _fail++;
+    }
+}
