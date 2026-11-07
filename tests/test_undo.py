@@ -75,8 +75,17 @@ checks["全部撤销后改动记录已清空"] = len(rt._user_changes) == 0
 checks["无可撤销时不误改"] = rt.apply_unset(lab, "fg") is False
 
 # 8) 读不到原值的属性不进撤销历史（否则会出现"撤销了但没还原"的假象）
-rt.handle_set(f"{hexid}:pixmapPath:不存在的图片.png")   # 会失败并记日志
-checks["不支持撤销的属性不进历史"] = "pixmapPath" not in (rt._undo_history.get(lab) or {})
+# 8) 不支持的属性不进撤销历史（svgStroke 只在 SVG 文本时可用，常态读不到原值）
+rt.handle_set(f"{hexid}:svgStroke:#FF0000")
+checks["不支持撤销的属性不进历史"] = "svgStroke" not in (rt._undo_history.get(lab) or {})
+
+# 8b) pixmapPath 支持撤销：旧值 None 入栈，撤销到“从未设置” = 清空图片
+rt.handle_set(f"{hexid}:pixmapPath:不存在的图片.png")   # 加载失败：改动不生效
+checks["pixmapPath 撤销栈已记录旧值"] = "pixmapPath" in (rt._undo_history.get(lab) or {})
+checks["pixmapPath 加载失败不入改动记录"] = "pixmapPath" not in (rt._user_changes.get(lab) or {})
+rt.handle_unset(f"{hexid}:pixmapPath")
+_pm = lab.pixmap()
+checks["pixmapPath 撤销后无图片"] = (_pm is None or _pm.isNull())
 
 # 9) 源码回写成功后：该属性的撤销历史与改动记录都作废
 #    （否则 Ctrl+Z 会把控件改回旧值、而源码里已是新值，两边对不上）

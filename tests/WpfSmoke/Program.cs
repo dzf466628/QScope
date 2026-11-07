@@ -71,6 +71,38 @@ internal static class Program
             srcTitle.SrcPath?.Contains("MainWindow.xaml:", StringComparison.Ordinal) == true
             && srcTitle.SrcLine == 16, srcTitle.SrcPath ?? "null");
 
+        // 窗口属性：透明度/标题 SET → 树回显 → UNSET 还原（此前透明度从不回显，改完就弹回）
+        var rootWin = snap.Windows![0];
+        SendAndWait(session, $"SET:{rootWin.Id[1..]}:windowOpacity:0.75");
+        bool opEcho = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Math.Abs((t.Windows?[0].WindowOpacity ?? 1) - 0.75) < 0.01;
+        }, 8_000);
+        Check("窗口透明度 SET 后回显", opEcho, snap.Windows[0].WindowOpacity?.ToString("0.##") ?? "null");
+        SendAndWait(session, $"UNSET:{rootWin.Id[1..]}:windowOpacity");
+        bool opUndo = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Math.Abs((t.Windows?[0].WindowOpacity ?? 0) - 1) < 0.01;
+        }, 8_000);
+        Check("窗口透明度可撤销", opUndo);
+
+        SendAndWait(session, $"SET:{rootWin.Id[1..]}:windowTitle:WPF Demo*");
+        bool titleEcho = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && t.Windows?[0].WindowTitle == "WPF Demo*";
+        }, 8_000);
+        Check("窗口标题 SET 后回显", titleEcho, snap.Windows[0].WindowTitle ?? "");
+        SendAndWait(session, $"UNSET:{rootWin.Id[1..]}:windowTitle");
+        bool titleUndo = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && t.Windows?[0].WindowTitle == "WPF Demo";
+        }, 8_000);
+        Check("窗口标题可撤销", titleUndo);
+
         var named = nodes.FirstOrDefault(n => n.ObjectName == "BtnPrimary");
         Check("命名按钮存在", named != null);
         Check("命名按钮文本", named?.Name == "主要按钮", named?.Name ?? "");

@@ -17,7 +17,7 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.path.join(ROOT, "host", "QScope.Host")
 
-LEGAL_MODES = {"pyqt", "web", "android"}
+LEGAL_MODES = {"pyqt", "web", "android", "wpf"}
 
 # 历史事故里出现过、且永远不会合法的值。单独列出来是为了让失败信息能说明后果，
 # 而不是只丢一句「不在允许集合里」。

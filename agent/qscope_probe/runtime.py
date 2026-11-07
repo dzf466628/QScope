@@ -1574,6 +1574,9 @@ class ProbeRuntime:
                 return getter() if callable(getter) else _UNSUPPORTED
             if prop == "windowTitle":
                 return w.windowTitle()
+            if prop == "windowOpacity":
+                op = getattr(w, "windowOpacity", None)
+                return str(round(float(op()), 3)) if callable(op) else _UNSUPPORTED
             if prop == "enabled":
                 return "1" if w.isEnabled() else "0"
             if prop == "checked":

@@ -1121,6 +1121,27 @@ public partial class MainWindow : Window, IHostServices
             if (!string.IsNullOrWhiteSpace(n.HoverBg)) items.Add(Kv("hoverBg", n.HoverBg));
             if (!string.IsNullOrWhiteSpace(n.HoverFg)) items.Add(Kv("hoverFg", n.HoverFg));
         }
+        else if (_mode == "wpf")
+        {
+            var n = _selected;
+            if (n == null) return null;
+            if (!string.IsNullOrWhiteSpace(n.Fg)) items.Add(Kv("fg", n.Fg));
+            if (!string.IsNullOrWhiteSpace(n.Bg)) items.Add(Kv("bg", n.Bg));
+            var f = n.Font;
+            if (f != null)
+            {
+                if (f.Size > 0) items.Add(Kv("fontSize", f.Size.ToString()));
+                if (!string.IsNullOrWhiteSpace(f.Family)) items.Add(Kv("fontFamily", f.Family));
+                items.Add(Kv("bold", f.Bold ? "1" : "0"));
+                items.Add(Kv("italic", f.Italic ? "1" : "0"));
+            }
+            if (!string.IsNullOrWhiteSpace(n.Radius)) items.Add(Kv("radius", n.Radius));
+            if (!string.IsNullOrWhiteSpace(n.Padding)) items.Add(Kv("padding", n.Padding));
+            if (!string.IsNullOrWhiteSpace(n.BorderBrush)) items.Add(Kv("borderBrush", n.BorderBrush));
+            if (!string.IsNullOrWhiteSpace(n.BorderThickness)) items.Add(Kv("borderThickness", n.BorderThickness));
+            if (!string.IsNullOrWhiteSpace(n.HoverFg)) items.Add(Kv("hoverFg", n.HoverFg));
+            if (!string.IsNullOrWhiteSpace(n.HoverBg)) items.Add(Kv("hoverBg", n.HoverBg));
+        }
         else if (_mode == "web")
         {
             var n = _web.SelectedNode;
@@ -1168,9 +1189,9 @@ public partial class MainWindow : Window, IHostServices
             AppendLog("这个节点没有可复制的外观属性");
             return;
         }
-        string source = _mode == "pyqt"
-            ? (string.IsNullOrWhiteSpace(_selected?.Name) ? _selected?.Role ?? "控件" : _selected!.Name)
-            : $"{_web.SelectedNode?.Tag}#{_web.SelectedNode?.IdAttr}";
+        string source = _mode == "web"
+            ? $"{_web.SelectedNode?.Tag}#{_web.SelectedNode?.IdAttr}"
+            : (string.IsNullOrWhiteSpace(_selected?.Name) ? _selected?.Role ?? "控件" : _selected!.Name);
         _styleClip = new StyleClip(source, items);
         AppendLog($"已复制 {items.Count} 项外观样式（来自 {source}）：{string.Join(" / ", items.Select(i => i.Key))}");
     }
@@ -1208,6 +1229,23 @@ public partial class MainWindow : Window, IHostServices
             string name = $"{target.Tag}#{target.IdAttr}";
             int applied = await _web.PasteStyleAsync(items);
             AppendLog($"粘贴 {applied} 项样式 → {name}（来自 {_styleClip.Source}）");
+        }
+        else if (_mode == "wpf")
+        {
+            var n = _selected;
+            if (n == null)
+            {
+                AppendLog("先选中要套样式的控件");
+                return;
+            }
+            // WPF 逐条 SET（探针没有 SETMANY 通道）；条目少，开销可接受
+            foreach (var kv in items)
+                _session.SendCommand($"SET:{n.Id[1..]}:{kv.Key}:{kv.Value}");
+            AppendLog($"粘贴 {items.Count} 项样式 → {n.Name}（来自 {_styleClip.Source}）");
+        }
+        else
+        {
+            AppendLog($"当前模式（{_mode}）不支持粘贴样式");
         }
     }
 

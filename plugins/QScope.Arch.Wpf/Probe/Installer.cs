@@ -100,7 +100,11 @@ public static class Installer
         foreach (Window w in Application.Current.Windows)
         {
             var node = Walk(w, "w" + wi, 0);
-            if (node != null) node.WindowTitle = w.Title ?? "";
+            if (node != null)
+            {
+                node.WindowTitle = w.Title ?? "";
+                node.WindowOpacity = w.Opacity;
+            }
             if (node != null) roots.Add(node);
             wi++;
         }
@@ -1419,6 +1423,7 @@ public static class Installer
         public bool Visible { get; set; }
         public bool Enabled { get; set; }
         public string WindowTitle { get; set; } = "";
+        public double WindowOpacity { get; set; } = 1;
         public int Depth { get; set; }
         public string Role { get; set; } = "";
         public string Fg { get; set; } = "";

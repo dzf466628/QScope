@@ -353,5 +353,37 @@ Ctx.Check("按钮：有 QSS 样式表组", Ctx.HasGroup(p, "QSS"));
         Ctx.Check("树：类别徽标（表格=列表表格、数据行=数据项）",
             table?.CategoryLabel == "列表表格"
             && table?.Kids.FirstOrDefault(k => k.IsItem)?.CategoryLabel == "数据项");
+
+        // ---------- 样式剪贴板：复制/粘贴（此前 WPF 模式整段缺失，这里钉住 Qt 通道） ----------
+        RunStyleClipTests();
+    }
+
+    private static void RunStyleClipTests()
+    {
+        var win = Ctx.Win;
+        var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(MainWindow).GetField("_mode", bf)!.SetValue(win, "pyqt");
+        var src = new UiNode
+        {
+            Id = "qclip1", Cls = "QPushButton", Role = "Button", Name = "来源",
+            Visible = true, Enabled = true,
+            Fg = "#FF0000", Bg = "#00FF00", Radius = "8", HoverBg = "#112233",
+            Font = new FontInfo { Family = "Arial", Size = 10 },
+        };
+        typeof(MainWindow).GetField("_selected", bf)!.SetValue(win, src);
+        typeof(MainWindow).GetMethod("MenuCopyStyle_Click", bf)!.Invoke(win, new object[] { win, new RoutedEventArgs() });
+        var statusLog = Ctx.Field(win, "TxtStatusLog") as System.Windows.Controls.TextBlock;
+        string afterCopy = statusLog?.Text ?? "";
+        Ctx.Check("样式剪贴板：复制收集 9 项（含 underline 常规项）",
+            afterCopy.Contains("已复制 9 项外观样式", StringComparison.Ordinal), afterCopy);
+
+        var dst = new UiNode { Id = "qclip2", Cls = "QPushButton", Role = "Button", Name = "目标", Visible = true, Enabled = true };
+        typeof(MainWindow).GetField("_selected", bf)!.SetValue(win, dst);
+        typeof(MainWindow).GetMethod("MenuPasteStyle_Click", bf)!.Invoke(win, new object[] { win, new RoutedEventArgs() });
+
+        string afterPaste = statusLog?.Text ?? "";
+        Ctx.Check("样式剪贴板：粘贴走 SETMANY 通道",
+            afterPaste.Contains("粘贴 9 项样式", StringComparison.Ordinal), afterPaste);
+        typeof(MainWindow).GetField("_mode", bf)!.SetValue(win, "");
     }
 }

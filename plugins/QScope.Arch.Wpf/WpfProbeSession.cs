@@ -797,6 +797,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             Visible = Bool(e, "Visible"),
             Enabled = Bool(e, "Enabled", true),
             WindowTitle = Str(e, "WindowTitle"),
+            WindowOpacity = e.TryGetProperty("WindowOpacity", out var wop) && wop.ValueKind == JsonValueKind.Number
+                ? wop.GetDouble() : (double?)null,
             Children = new List<UiNode>(),
         };
         if (e.TryGetProperty("Font", out var font) && font.ValueKind == JsonValueKind.Object)

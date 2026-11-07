@@ -246,6 +246,38 @@ string imageUndoDetail = "no QLabel";
     Console.WriteLine($"  [{(imageUndoOk ? "+OK" : "FAIL")}] 图片替换撤销" + (imageUndoOk ? "" : $"：{imageUndoDetail}"));
 }
 
+// ---- 粘贴样式通道（SETMANY）：多属性一次下发，回显一致，UNSET 逐一还原 ----
+bool setManyOk = false;
+string setManyDetail = "no target";
+{
+    string manyJson = "[[\"fg\",\"#FF8800\"],[\"radius\",\"8\"]]";
+    session.SendCommand($"SETMANY:{hoverTarget.Id[1..]}:{manyJson}");
+    var swMany = System.Diagnostics.Stopwatch.StartNew();
+    while (swMany.ElapsedMilliseconds < 8000)
+    {
+        session.SendCommand("TREE");
+        Thread.Sleep(300);
+        var after = snap!.Windows.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        if (after?.Fg == "#FF8800" && after?.Radius == "8") { setManyOk = true; break; }
+        setManyDetail = $"{after?.Fg}/{after?.Radius}";
+    }
+    if (setManyOk)
+    {
+        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:fg");
+        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:radius");
+        while (swMany.ElapsedMilliseconds < 12000)
+        {
+            session.SendCommand("TREE");
+            Thread.Sleep(300);
+            var back = snap!.Windows.SelectMany(w => AllNodes(w))
+                .FirstOrDefault(n => n.Id == hoverTarget.Id);
+            if (string.IsNullOrEmpty(back?.Radius) || back?.Radius == "0") { break; }
+        }
+    }
+    Console.WriteLine($"  [{(setManyOk ? "+OK" : "FAIL")}] 粘贴样式（SETMANY）生效并回显" + (setManyOk ? "" : $"：{setManyDetail}"));
+}
+
 Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应生成预览且不报错）----");
 var main = snap.Windows.FirstOrDefault(w => w.WindowKind == "main");
 int clicksBeforeSelect = clickCount;
@@ -254,6 +286,36 @@ if (main != null)
     session.SendCommand($"SELECT:{main.Id[1..]}");
     Thread.Sleep(1500);
 }
+
+// ---- 窗口透明度：SET → 回显 → UNSET 回 1 ----
+bool winOpacityOk = false;
+string winOpacityDetail = "no main";
+if (main != null)
+{
+    session.SendCommand($"SET:{main.Id[1..]}:windowOpacity:0.7");
+    var swOp = System.Diagnostics.Stopwatch.StartNew();
+    while (swOp.ElapsedMilliseconds < 8000)
+    {
+        session.SendCommand("TREE");
+        Thread.Sleep(300);
+        var w = snap!.Windows.FirstOrDefault(x => x.Id == main.Id);
+        if (Math.Abs((w?.WindowOpacity ?? 1) - 0.7) < 0.01) { winOpacityOk = true; break; }
+        winOpacityDetail = "op=" + w?.WindowOpacity?.ToString("0.##");
+    }
+    if (winOpacityOk)
+    {
+        session.SendCommand($"UNSET:{main.Id[1..]}:windowOpacity");
+        while (swOp.ElapsedMilliseconds < 12000)
+        {
+            session.SendCommand("TREE");
+            Thread.Sleep(300);
+            var w = snap!.Windows.FirstOrDefault(x => x.Id == main.Id);
+            if (Math.Abs((w?.WindowOpacity ?? 0) - 1) < 0.01) break;
+        }
+    }
+    Console.WriteLine($"  [{(winOpacityOk ? "+OK" : "FAIL")}] 窗口透明度 SET/UNSET" + (winOpacityOk ? "" : $"：{winOpacityDetail}"));
+}
+
 
 Console.WriteLine("---- 测试 PICK_ON / PICK_OFF ----");
 session.SendCommand("PICK_ON");
@@ -335,9 +397,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk && layoutUndoOk && imageUndoOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk && layoutUndoOk && imageUndoOk && setManyOk && winOpacityOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / layout-undo ok / image-undo ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / layout-undo ok / image-undo ok / setmany ok / winopacity ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
