@@ -154,6 +154,19 @@ plugins/QScope.Arch.Wpf/
 
 M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
 
+## 5.7 M2 属性热改（2026-11-07 已完成）
+
+| 能力 | 实现 |
+|---|---|
+| 协议 | 宿主 `SET:<id 去首字符>:<prop>:<value>` / `UNSET:<id>:<prop>`；会话还原 id（`w` 前缀）后写成 `SET\|id\|prop\|value` 交给探针 |
+| 热改白名单 | text / windowTitle / toolTip / opacity / visible / enabled / fontSize / fontFamily / bold / italic / underline / value / width·height·min/max |
+| 撤销 | 宿主 `UNSET` 还原该属性第一次改动前的值；探针另有 `UNDO` 栈（本地测试用） |
+| 面板 | Role 映射（Label/Input/Button/CheckBox/…）+ FontInfo 上报，ElementProfile 能算出「文字」「字体」段（WpfSmoke 断言） |
+| 命令去重 | 命令文件带 `#序号`：重复的 TREE / UNDO 不会被探针当成同一条忽略 |
+| 测试 | WpfSmoke **22 项**：文本/字号热改、UNDO×2、未命名控件 SET、UNSET 还原、面板段落、二次 TREE |
+
+已知限制（M3 处理）：绑定属性被本地值覆盖暂无 UI 提示（只写探针日志）；不支持属性会拒绝并留日志；模板内元素仍不可改。
+
 ## 六、测试计划
 
 | 层 | 内容 |

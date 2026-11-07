@@ -159,6 +159,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 子工程源码被根工程重复编译（AssemblyInfo 冲突） | 包根 csproj 要 `Compile Remove="Hook\**;Probe\**"`，钩子/探针各自独立工程 |
 | `UiNode.Name` 显示成控件名而不是文本 | `Name` 是显示文本（PyQt 语义）；控件名放 `ObjectName`，WPF 里优先取 `Text` 再退回自动化名 |
 | 包内 agent 资源被打进宿主输出 | 钩子/探针别用 Content；由包自身 Build target 拷进 `agent\`，打包脚本再收进 `.qs` |
+| 重复 TREE / UNDO 没有反应 | 命令文件按内容去重会把第二次相同命令吃掉；命令要带序号（`#n`）或每次唯一 |
+| 宿主撤销没生效 | 宿主走的是 `UNSET:<id 去首字符>:prop`（不是 `UNDO`）；探针要按 (id, prop) 记录首次改动前的值 |
 
 ---
 

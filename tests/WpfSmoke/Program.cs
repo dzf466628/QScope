@@ -79,6 +79,46 @@ internal static class Program
             nodes.Count(n => n.Cls == "ListBoxItem").ToString());
         Check("UserControl 子控件可见", nodes.Any(n => n.Cls == "DemoControl") && nodes.Any(n => n.Name == "子控件按钮"));
 
+        // 属性面板能否出现“文字与字体”段，取决于 Role/Font 是否让 ElementProfile 认出来
+        var profileNode = nodes.First(n => n.ObjectName == "TxtTitle");
+        var sections = QScope.Sdk.ElementProfile.SectionsFor(QScope.Sdk.UiNodeFacts.Of(profileNode));
+        Check("面板：文字段存在", sections.Contains(QScope.Sdk.PanelSection.Text),
+            string.Join(",", sections));
+        Check("面板：字体段存在", sections.Contains(QScope.Sdk.PanelSection.Font),
+            string.Join(",", sections));
+
+        // ---- M2：属性热改与撤销（宿主协议 SET:<id 去掉首字符>:prop:value） ----
+        var titleNode = nodes.First(n => n.ObjectName == "TxtTitle");
+        string titleRaw = titleNode.Id[1..];
+
+        var changed = SendAndWait(session, $"SET:{titleRaw}:text:改过的标题");
+        var changedTitle = changed == null ? null : Flatten(changed).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("SET 文本生效", changedTitle?.Name == "改过的标题", changedTitle?.Name ?? "null");
+
+        var sized = SendAndWait(session, $"SET:{titleRaw}:fontSize:28");
+        var sizedTitle = sized == null ? null : Flatten(sized).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("SET 字号生效", sizedTitle?.Font?.Size == 28, sizedTitle?.Font?.Size.ToString() ?? "null");
+
+        var undo1 = SendAndWait(session, "UNDO");
+        var undoTitle = undo1 == null ? null : Flatten(undo1).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("UNDO 恢复字号", undoTitle?.Font?.Size == 20, undoTitle?.Font?.Size.ToString() ?? "null");
+
+        var undo2 = SendAndWait(session, "UNDO");
+        var undoText = undo2 == null ? null : Flatten(undo2).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("UNDO 恢复文本", undoText?.Name == "WPF 探针样本", undoText?.Name ?? "null");
+
+        var unnamedBtn = nodes.First(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        var btnChanged = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:text:改过的按钮");
+        var btnNode = btnChanged == null ? null : Flatten(btnChanged)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("未命名控件也能 SET（id 还原）", btnNode?.Name == "改过的按钮", btnNode?.Name ?? "null");
+
+        // 宿主撤销走 UNSET:<id 去首字符>:prop（不是全量 UNDO），单独验一条
+        SendAndWait(session, $"SET:{titleRaw}:text:宿主协议改的");
+        var unsetTree = SendAndWait(session, $"UNSET:{titleRaw}:text");
+        var unsetTitle = unsetTree == null ? null : Flatten(unsetTree).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("UNSET 还原到原始值", unsetTitle?.Name == "WPF 探针样本", unsetTitle?.Name ?? "null");
+
         // 第二条 TREE：验证命令通道（宿主刷新树走的就是它）
         var second = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnSecond(TreeSnapshot s) { second.TrySetResult(s); }
@@ -91,6 +131,31 @@ internal static class Program
         session.Stop();
         Check("停止后不在运行", !session.IsRunning);
         return Finish();
+    }
+
+    private static IEnumerable<UiNode> Flatten(TreeSnapshot snap)
+    {
+        var list = new List<UiNode>();
+        void Walk(UiNode n)
+        {
+            list.Add(n);
+            foreach (var c in n.Children ?? new()) Walk(c);
+        }
+        foreach (var w in snap.Windows ?? new()) Walk(w);
+        return list;
+    }
+
+    private static TreeSnapshot? SendAndWait(WpfProbeSession session, string cmd)
+    {
+        var tcs = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnTree(TreeSnapshot s) => tcs.TrySetResult(s);
+        session.OnTree += OnTree;
+        try
+        {
+            session.SendCommand(cmd);
+            return tcs.Task.Wait(TimeSpan.FromSeconds(8)) ? tcs.Task.Result : null;
+        }
+        finally { session.OnTree -= OnTree; }
     }
 
     private static void Check(string name, bool ok, string detail = "")

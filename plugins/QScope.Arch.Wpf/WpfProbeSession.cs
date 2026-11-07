@@ -21,6 +21,9 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private string _treeFile = "";
     private string _cmdFile = "";
     private long _treeStamp;
+    /// 最近一次树的 id 集合（宿主发 SET 时会去掉 id 首字符，这里负责还原）
+    private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
+    private long _cmdSeq;
     private int? _pid;
     private DateTime? _startTime;
 
@@ -136,17 +139,56 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         try
         {
             CommandSent?.Invoke(cmd);
+            string? wire = null;
             if (cmd.Trim().Equals("TREE", StringComparison.OrdinalIgnoreCase))
             {
-                File.WriteAllText(_cmdFile, "TREE");
-                _ = Task.Run(() =>
-                {
-                    var snap = WaitForTree(TimeSpan.FromSeconds(3), forceNew: true);
-                    if (snap != null) OnTree?.Invoke(snap);
-                });
+                wire = "TREE";
             }
+            else if (cmd.Trim().Equals("UNDO", StringComparison.OrdinalIgnoreCase))
+            {
+                wire = "UNDO";
+            }
+            else if (cmd.StartsWith("UNSET:", StringComparison.Ordinal))
+            {
+                var parts = cmd.Split(':', 3);
+                if (parts.Length == 3)
+                    wire = $"UNSET|{NormalizeId(parts[1])}|{parts[2]}";
+            }
+            else if (cmd.StartsWith("SET:", StringComparison.Ordinal))
+            {
+                // 宿主协议：SET:<nodeId 去掉首字符>:<prop>:<value>（value 可含冒号）
+                string rest = cmd[4..];
+                int p1 = rest.IndexOf(':');
+                int p2 = p1 >= 0 ? rest.IndexOf(':', p1 + 1) : -1;
+                if (p1 > 0 && p2 > p1)
+                {
+                    string rawId = rest[..p1];
+                    string prop = rest[(p1 + 1)..p2];
+                    string value = rest[(p2 + 1)..];
+                    wire = $"SET|{NormalizeId(rawId)}|{prop}|{value}";
+                }
+            }
+            if (wire == null) return;
+
+            File.WriteAllText(_cmdFile, wire + "\n#" + (++_cmdSeq));
+            _ = Task.Run(() =>
+            {
+                var snap = WaitForTree(TimeSpan.FromSeconds(3), forceNew: true);
+                if (snap != null) OnTree?.Invoke(snap);
+            });
         }
         catch (Exception ex) { Log("命令失败：" + ex.Message); }
+    }
+
+    /// <summary>把宿主去掉首字符的 id 还原成探针的完整 id。</summary>
+    private string NormalizeId(string raw)
+    {
+        if (_ids.Contains(raw)) return raw;
+        string withW = "w" + raw;
+        if (_ids.Contains(withW)) return withW;
+        foreach (string id in _ids)
+            if (id.EndsWith("_" + raw, StringComparison.Ordinal)) return id;
+        return raw;
     }
 
     public Task<bool> CaptureThumbnailAsync(string outPath, int timeoutMs = 8000)
@@ -300,6 +342,13 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 }
             }
             snap.Count = snap.Windows.Sum(CountOf);
+            _ids.Clear();
+            void Collect(UiNode n)
+            {
+                _ids.Add(n.Id);
+                foreach (var c in n.Children ?? new()) Collect(c);
+            }
+            foreach (var w in snap.Windows) Collect(w);
             return snap;
         }
         catch (Exception ex)
@@ -321,6 +370,9 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             ObjectName = Str(e, "ObjectName"),
             // UiNode.Name 是显示文本（PyQt 语义），不是控件名：优先 Text，退回自动化名
             Name = Str(e, "Text") is { Length: > 0 } text ? text : Str(e, "Name"),
+            Role = Str(e, "Role"),
+            Masked = Bool(e, "Masked") ? true : null,
+            InLayout = Bool(e, "InLayout"),
             X = Int(e, "X"),
             Y = Int(e, "Y"),
             W = Int(e, "W"),
@@ -330,6 +382,17 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             WindowTitle = Str(e, "WindowTitle"),
             Children = new List<UiNode>(),
         };
+        if (e.TryGetProperty("Font", out var font) && font.ValueKind == JsonValueKind.Object)
+        {
+            node.Font = new FontInfo
+            {
+                Family = Str(font, "Family"),
+                Size = Int(font, "Size"),
+                Bold = Bool(font, "Bold"),
+                Italic = Bool(font, "Italic"),
+                Underline = Bool(font, "Underline"),
+            };
+        }
         if (e.TryGetProperty("Children", out var kids) && kids.ValueKind == JsonValueKind.Array)
         {
             foreach (var k in kids.EnumerateArray())

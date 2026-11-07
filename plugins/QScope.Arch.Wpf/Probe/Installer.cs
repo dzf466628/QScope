@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -18,6 +20,13 @@ public static class Installer
 {
     private static string _sid = "nosession";
     private static int _ticks;
+
+    /// 节点 id → 控件弱引用；每次出树重建。弱引用保证目标关闭后不吊住控件。
+    private static readonly Dictionary<string, WeakReference<FrameworkElement>> _nodes = new();
+    /// 最近的 SET 撤销动作（栈顶=最近一次），上限 50 条。
+    private static readonly List<Action> _undo = new();
+    /// 宿主撤销用：同一个 (id, prop) 只记第一次改动前的值（UNSET 时还原）
+    private static readonly Dictionary<string, string> _orig = new();
 
     public static void Install()
     {
@@ -53,6 +62,7 @@ public static class Installer
 
     private static void DumpTree()
     {
+        _nodes.Clear();
         var roots = new List<Node>();
         int wi = 0;
         foreach (Window w in Application.Current.Windows)
@@ -96,10 +106,15 @@ public static class Installer
             ObjectName = fe.Name ?? "",
             Name = AutomationProperties.GetName(fe) ?? "",
             Text = TextOf(fe),
+            Role = RoleOf(fe),
+            Masked = fe is PasswordBox,
+            InLayout = fe.Parent is Panel,
             Visible = fe.IsVisible,
             Enabled = fe.IsEnabled,
             Depth = depth,
+            Font = FontOf(fe),
         };
+        _nodes[id] = new WeakReference<FrameworkElement>(fe);
 
         try
         {
@@ -169,15 +184,251 @@ public static class Installer
             try
             {
                 if (!File.Exists(file)) return;
-                string cmd = File.ReadAllText(file).Trim();
-                if (cmd == last) return;
-                last = cmd;
+                string raw = File.ReadAllText(file);
+                if (raw == last) return;
+                last = raw;
+                string cmd = raw.Split('\n')[0].Trim();
                 if (cmd.Equals("TREE", StringComparison.OrdinalIgnoreCase))
+                {
                     DumpTree();
+                    return;
+                }
+                if (cmd.Equals("UNDO", StringComparison.OrdinalIgnoreCase))
+                {
+                    Undo();
+                    DumpTree();
+                    return;
+                }
+                if (cmd.StartsWith("SET|", StringComparison.Ordinal))
+                {
+                    var parts = cmd.Split('|', 4);
+                    if (parts.Length == 4 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+                    {
+                        string err = Apply(parts[1], fe, parts[2], parts[3]);
+                        if (err.Length > 0) Log("set rejected: " + err);
+                    }
+                    DumpTree();
+                    return;
+                }
+                if (cmd.StartsWith("UNSET|", StringComparison.Ordinal))
+                {
+                    var parts = cmd.Split('|', 3);
+                    if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+                    {
+                        string key = parts[1] + "|" + parts[2];
+                        if (_orig.TryGetValue(key, out string? old))
+                        {
+                            Apply(parts[1], fe, parts[2], old, record: false);
+                            _orig.Remove(key);
+                        }
+                    }
+                    DumpTree();
+                }
             }
             catch (Exception ex) { Log("cmd failed: " + ex.Message); }
         };
         timer.Start();
+    }
+
+    private static string RoleOf(FrameworkElement fe) => fe switch
+    {
+        Window => "Window",
+        TextBlock => "Label",
+        TextBox => "Input",
+        PasswordBox => "Input",
+        Button => "Button",
+        CheckBox => "CheckBox",
+        RadioButton => "Radio",
+        ComboBox => "ComboBox",
+        Slider => "Slider",
+        ProgressBar => "Progress",
+        ListBox or ListView or DataGrid => "ListTable",
+        _ => "",
+    };
+
+    private static FontDto? FontOf(FrameworkElement fe)
+    {
+        FontFamily? family = fe switch
+        {
+            Control c => c.FontFamily,
+            TextBlock t => t.FontFamily,
+            _ => null,
+        };
+        if (family == null) return null;
+
+        double size = fe switch { Control c => c.FontSize, TextBlock t => t.FontSize, _ => 12 };
+        bool bold = fe switch { Control c => c.FontWeight.ToOpenTypeWeight() >= 600, TextBlock t => t.FontWeight.ToOpenTypeWeight() >= 600, _ => false };
+        bool italic = fe switch { Control c => c.FontStyle != FontStyles.Normal, TextBlock t => t.FontStyle != FontStyles.Normal, _ => false };
+        bool underline = fe is TextBlock tb && tb.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true;
+        return new FontDto { Family = family.Source, Size = (int)Math.Round(size), Bold = bold, Italic = italic, Underline = underline };
+    }
+
+    /// <summary>应用一个属性改动；返回空串表示成功，否则是拒绝原因。</summary>
+    private static string Apply(string id, FrameworkElement fe, string prop, string value, bool record = true)
+    {
+        string? old = record ? ReadProp(fe, prop) : null;
+        string key = id + "|" + prop;
+        if (record && old != null && !_orig.ContainsKey(key)) _orig[key] = old;
+        try
+        {
+            switch (prop)
+            {
+                case "text":
+                    if (fe is Window w) { w.Title = value; }
+                    else if (fe is TextBlock tb) { tb.Text = value; }
+                    else if (fe is TextBox tx) { tx.Text = value; }
+                    else if (fe is PasswordBox pb) { pb.Password = value; }
+                    else if (fe is ContentControl cc) { cc.Content = value; }
+                    else if (fe is HeaderedContentControl hc) { hc.Header = value; }
+                    else return "该控件不支持改文本";
+                    break;
+                case "windowTitle":
+                    if (fe is Window w2) w2.Title = value; else return "不是窗口";
+                    break;
+                case "toolTip":
+                    fe.ToolTip = value;
+                    break;
+                case "opacity":
+                    if (fe is UIElement uie && double.TryParse(value, out var op)) uie.Opacity = Math.Clamp(op, 0, 1);
+                    else return "透明度需要 0~1 的数字";
+                    break;
+                case "visible":
+                    fe.Visibility = value is "1" or "true" ? Visibility.Visible : Visibility.Collapsed;
+                    break;
+                case "enabled":
+                    fe.IsEnabled = value is "1" or "true";
+                    break;
+                case "fontSize":
+                    if (fe is Control c1 && double.TryParse(value, out var fs)) c1.FontSize = fs;
+                    else if (fe is TextBlock t1 && double.TryParse(value, out var fs2)) t1.FontSize = fs2;
+                    else return "字号需要一个数字";
+                    break;
+                case "fontFamily":
+                    if (fe is Control c2) c2.FontFamily = new FontFamily(value);
+                    else if (fe is TextBlock t2) t2.FontFamily = new FontFamily(value);
+                    else return "该控件没有字体";
+                    break;
+                case "bold":
+                    SetWeight(fe, value is "1" or "true");
+                    break;
+                case "italic":
+                    SetItalic(fe, value is "1" or "true");
+                    break;
+                case "underline":
+                    if (fe is TextBlock t3)
+                        t3.TextDecorations = value is "1" or "true"
+                            ? TextDecorations.Underline : null;
+                    else return "下划线只支持 TextBlock";
+                    break;
+                case "value":
+                    if (fe is RangeBase rb && double.TryParse(value, out var v)) rb.Value = v;
+                    else return "该控件没有数值";
+                    break;
+                case "width":
+                case "height":
+                case "minWidth":
+                case "minHeight":
+                case "maxWidth":
+                case "maxHeight":
+                    if (!double.TryParse(value, out var dv)) return "尺寸需要一个数字";
+                    switch (prop)
+                    {
+                        case "width": fe.Width = dv; break;
+                        case "height": fe.Height = dv; break;
+                        case "minWidth": fe.MinWidth = dv; break;
+                        case "minHeight": fe.MinHeight = dv; break;
+                        case "maxWidth": fe.MaxWidth = dv; break;
+                        case "maxHeight": fe.MaxHeight = dv; break;
+                    }
+                    break;
+                default:
+                    return "WPF 探针暂不支持属性 " + prop;
+            }
+            if (record && old != null)
+            {
+                _undo.Add(() => Apply(id, fe, prop, old, false));
+                if (_undo.Count > 50) _undo.RemoveAt(0);
+            }
+            return "";
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>读取属性当前值（撤销用）；暂不支持的属性返回 null（不记录撤销）。</summary>
+    private static string? ReadProp(FrameworkElement fe, string prop)
+    {
+        try
+        {
+            switch (prop)
+            {
+                case "text":
+                    return fe switch
+                    {
+                        Window w => w.Title,
+                        TextBlock tb => tb.Text,
+                        TextBox tx => tx.Text,
+                        PasswordBox pb => pb.Password,
+                        HeaderedContentControl hc => hc.Header as string,
+                        ContentControl cc => cc.Content as string,
+                        _ => null,
+                    };
+                case "windowTitle": return fe is Window w2 ? w2.Title : null;
+                case "toolTip": return fe.ToolTip as string;
+                case "opacity": return (fe as UIElement)?.Opacity.ToString("0.###");
+                case "visible": return fe.Visibility == Visibility.Visible ? "1" : "0";
+                case "enabled": return fe.IsEnabled ? "1" : "0";
+                case "fontSize":
+                    double? fsz = fe switch { Control c => c.FontSize, TextBlock t => t.FontSize, _ => null };
+                    return fsz?.ToString("0.###");
+                case "fontFamily":
+                    return fe switch { Control c => c.FontFamily.Source, TextBlock t => t.FontFamily.Source, _ => null };
+                case "bold":
+                    return fe switch
+                    {
+                        Control c => c.FontWeight.ToOpenTypeWeight() >= 600 ? "1" : "0",
+                        TextBlock t => t.FontWeight.ToOpenTypeWeight() >= 600 ? "1" : "0",
+                        _ => null,
+                    };
+                case "italic":
+                    return fe switch
+                    {
+                        Control c => c.FontStyle != FontStyles.Normal ? "1" : "0",
+                        TextBlock t => t.FontStyle != FontStyles.Normal ? "1" : "0",
+                        _ => null,
+                    };
+                case "underline":
+                    return fe is TextBlock tb2 && tb2.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true ? "1" : "0";
+                case "value": return (fe as RangeBase)?.Value.ToString("0.###");
+                case "width": return fe.Width.ToString("0.###");
+                case "height": return fe.Height.ToString("0.###");
+                case "minWidth": return fe.MinWidth.ToString("0.###");
+                case "minHeight": return fe.MinHeight.ToString("0.###");
+                case "maxWidth": return fe.MaxWidth.ToString("0.###");
+                case "maxHeight": return fe.MaxHeight.ToString("0.###");
+                default: return null;
+            }
+        }
+        catch { return null; }
+    }
+
+    private static void SetWeight(FrameworkElement fe, bool bold)
+    {
+        if (fe is Control c) c.FontWeight = bold ? FontWeights.Bold : FontWeights.Normal;
+        else if (fe is TextBlock t) t.FontWeight = bold ? FontWeights.Bold : FontWeights.Normal;
+    }
+
+    private static void SetItalic(FrameworkElement fe, bool italic)
+    {
+        if (fe is Control c) c.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
+        else if (fe is TextBlock t) t.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
+    }
+
+    private static void Undo()
+    {
+        if (_undo.Count == 0) { Log("undo: empty"); return; }
+        int last = _undo.Count - 1;
+        try { _undo[last](); } catch (Exception ex) { Log("undo failed: " + ex.Message); }
+        _undo.RemoveAt(last);
     }
 
     private static void Log(string msg)
@@ -188,6 +439,15 @@ public static class Installer
             File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
         }
         catch { }
+    }
+
+    public sealed class FontDto
+    {
+        public string Family { get; set; } = "";
+        public int Size { get; set; }
+        public bool Bold { get; set; }
+        public bool Italic { get; set; }
+        public bool Underline { get; set; }
     }
 
     public sealed class Node
@@ -205,6 +465,10 @@ public static class Installer
         public bool Enabled { get; set; }
         public string WindowTitle { get; set; } = "";
         public int Depth { get; set; }
+        public string Role { get; set; } = "";
+        public bool Masked { get; set; }
+        public bool InLayout { get; set; }
+        public FontDto? Font { get; set; }
         public List<Node> Children { get; set; } = new();
     }
 }
