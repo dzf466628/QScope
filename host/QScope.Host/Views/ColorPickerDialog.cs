@@ -101,11 +101,16 @@ public class ColorPickerDialog : Window
 
         var pickBtn = new Button
         {
-            Width = 26, Height = 26, Padding = new Thickness(0),
+            Width = 26, Height = 26, MinWidth = 0, MinHeight = 0,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
             Background = _elevBrush, BorderBrush = _lineBrush, BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand, ToolTip = "从屏幕上吸色（Esc / 右键取消）",
             Content = PipetteIcon(),
-            Style = (Style)Application.Current.FindResource("Btn"),
+            // 不用全局 Btn 样式：它自带 MinWidth/Padding，会把 26px 图标按钮撑出格子，
+            // 右边被色相条盖住（用户看到的“按钮没显示全”）
+            Template = IconButtonTemplate(),
         };
         pickBtn.Click += (_, _) => PickFromScreen();
         Grid.SetColumn(pickBtn, 0);
@@ -211,9 +216,12 @@ public class ColorPickerDialog : Window
 
     private FrameworkElement PipetteIcon()
     {
-        var path = new System.Windows.Shapes.Path
+        // Lucide pipette（ISC），与 dudu-craft 的 pipette.svg 同一套 24×24 几何。
+        // 先放进固定 24×24 的 Canvas 再整体缩到 16px：不要让 Path 自己 Stretch，
+        // 否则描边会被路径边界裁掉（上一版右上角缺一块就是这个原因）。
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(new System.Windows.Shapes.Path
         {
-            // Lucide pipette（ISC），与 dudu-craft 的 pipette.svg 同一套几何
             Data = Geometry.Parse(
                 "M12 9 L3.586 17.414 A2 2 0 0 0 3 18.828 V20.172 "
                 + "A2 2 0 0 1 2.414 21.586 A2 2 0 0 1 3.828 21 H5.172 "
@@ -221,15 +229,36 @@ public class ColorPickerDialog : Window
                 + "M18 9 L18.4 9.4 A1 1 0 1 1 15.4 12.4 L11.6 8.6 "
                 + "A1 1 0 1 1 14.6 5.6 L15 6 L18.4 2.6 A1 1 0 1 1 21.4 5.6 Z "
                 + "M2 22 L2.414 21.586"),
-            Stroke = _subBrush,
-            StrokeThickness = 1.8,
+            Stroke = _textBrush,
+            StrokeThickness = 2,
             Fill = Brushes.Transparent,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
-            Stretch = Stretch.Uniform,
-            Width = 15, Height = 15,
-        };
-        return new Viewbox { Width = 15, Height = 15, Child = path };
+            StrokeLineJoin = PenLineJoin.Round,
+        });
+        return new Viewbox { Width = 16, Height = 16, Stretch = Stretch.Uniform, Child = canvas };
+    }
+
+    private static ControlTemplate IconButtonTemplate()
+    {
+        var border = new FrameworkElementFactory(typeof(Border), "Bd");
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        border.SetBinding(Border.BackgroundProperty,
+            new System.Windows.Data.Binding(nameof(Control.Background)) { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderBrushProperty,
+            new System.Windows.Data.Binding(nameof(Control.BorderBrush)) { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderThicknessProperty,
+            new System.Windows.Data.Binding(nameof(Control.BorderThickness)) { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
+        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(0x3D, 0x3D, 0x47))) { TargetName = "Bd" });
+        template.Triggers.Add(hover);
+        return template;
     }
 
     private Border MakeSwatch(string hex)
