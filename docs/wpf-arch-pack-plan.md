@@ -277,6 +277,20 @@ WebSmoke/Viewport PASS、Python 27。
 
 顺带：缩略图渲染前 `UpdateLayout()`，避免刚显示时抓到空白图。
 
+## 5.16 树选中即高亮（2026-11-07）
+
+之前只有拾取模式才给目标控件画 Adorner；用户在树里点节点时目标窗口没有任何标记。
+
+修复：
+
+- `SELECT` 处理里除了渲染预览图，还记住 `_selectedElement` 并调用 `ShowAdorner`（2px 红框）；
+- 拾取悬停仍临时替换红框；`PICK_OFF` 时恢复“树选中”的红框，而不是清空；
+- 拾取点击选中的控件会写回 `_selectedElement`，退出拾取后框仍留在该控件上；
+- `CLEAR` 清空选中态；元素已关闭（`PresentationSource` 为空）时不恢复。
+
+验证：WpfSmoke 增加“选中即高亮：目标窗口画了红框”（读探针日志 `select-highlight: <id>`），43 项 PASS；
+WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 `select-highlight-skip`。
+
 ## 六、测试计划
 
 | 层 | 内容 |

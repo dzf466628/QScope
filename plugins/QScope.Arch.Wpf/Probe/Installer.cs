@@ -38,6 +38,7 @@ public static class Installer
     private static bool _pickHandlerReady;
     private static Adorner? _pickAdorner;
     private static FrameworkElement? _hoverElement;
+    private static FrameworkElement? _selectedElement;   // 树选中的元素：非拾取状态也画红框
 
     public static void Install()
     {
@@ -245,7 +246,9 @@ public static class Installer
                     _picking = false;
                     _hoverElement = null;
                     try { Mouse.OverrideCursor = null; } catch { }
-                    RemoveAdorner();
+                    // 退出拾取后恢复“树选中节点”的红框，而不是清空
+                    if (_selectedElement != null && IsAlive(_selectedElement)) ShowAdorner(_selectedElement);
+                    else RemoveAdorner();
                     Log("pick off");
                     return;
                 }
@@ -253,7 +256,11 @@ public static class Installer
                 {
                     var parts = cmd.Split('|', 3);
                     if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+                    {
+                        _selectedElement = fe;
                         RenderElement(fe, parts[2]);
+                        Log(ShowAdorner(fe) ? "select-highlight: " + parts[1] : "select-highlight-skip: " + parts[1]);
+                    }
                     return;
                 }
                 if (cmd.StartsWith("THUMB|", StringComparison.Ordinal))
@@ -276,6 +283,7 @@ public static class Installer
                     _diff.Clear();
                     _picking = false;
                     _hoverElement = null;
+                    _selectedElement = null;
                     try { Mouse.OverrideCursor = null; } catch { }
                     RemoveAdorner();
                     try { File.Delete(DiffPath()); } catch { }
@@ -702,6 +710,7 @@ public static class Installer
         try
         {
             if (!_byElement.TryGetValue(fe, out string? id)) return;
+            _selectedElement = fe;   // 拾取点中的控件 = 选中节点，退出拾取后保留红框
             var payload = new { id, cls = fe.GetType().Name, name = TextOf(fe) };
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json"),
                 JsonSerializer.Serialize(payload));
@@ -711,17 +720,25 @@ public static class Installer
         catch (Exception ex) { Log("pick emit failed: " + ex.Message); }
     }
 
-    private static void ShowAdorner(FrameworkElement fe)
+    private static bool ShowAdorner(FrameworkElement fe)
     {
         try
         {
             RemoveAdorner();
             var layer = AdornerLayer.GetAdornerLayer(fe);
-            if (layer == null) return;
+            if (layer == null) return false;
             _pickAdorner = new PickBox(fe);
             layer.Add(_pickAdorner);
+            return true;
         }
-        catch { }
+        catch { return false; }
+    }
+
+    /// <summary>元素还在可视树上吗（切换节点/关窗口后旧引用会失效）。</summary>
+    private static bool IsAlive(FrameworkElement fe)
+    {
+        try { return fe.IsVisible && PresentationSource.FromVisual(fe) != null; }
+        catch { return false; }
     }
 
     private static void RemoveAdorner()

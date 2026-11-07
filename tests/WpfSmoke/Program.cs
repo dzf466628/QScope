@@ -156,6 +156,12 @@ internal static class Program
         Check("选中预览：PNG 头正确",
             previewSig.Length == 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
 
+        string probeLog = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_" + session.Session + ".log");
+        string logText = File.Exists(probeLog) ? File.ReadAllText(probeLog) : "";
+        Check("选中即高亮：目标窗口画了红框",
+            logText.Contains("select-highlight: " + titleNode.Id, StringComparison.Ordinal),
+            logText.Contains("select-highlight-skip", StringComparison.Ordinal) ? "no adorner layer" : "no log");
+
         // ---- M4：缩略图与拾取 ----
         string thumb = Path.Combine(Path.GetTempPath(), "wpf-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
         bool thumbOk = session.CaptureThumbnailAsync(thumb, 6000).GetAwaiter().GetResult();
