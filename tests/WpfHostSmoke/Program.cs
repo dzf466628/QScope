@@ -114,6 +114,10 @@ internal static class Program
             Check("面板：改背景色后保持（不弹回）",
                 bgChanged && bgNode?.Bg == "#102030", bgNode?.Bg ?? "null");
 
+            Check("宿主：标题显示未保存计数",
+                ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text.Contains("未保存"),
+                ((System.Windows.Controls.TextBlock)Field(win, "TxtProjectName")).Text);
+
             // WPF 样式段：内边距
             var padBox = EditorFor(btnProps, "内边距");
             Check("面板：WPF 样式段有内边距", padBox != null);

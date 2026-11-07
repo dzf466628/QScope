@@ -172,6 +172,9 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 面板显示“背景色”但控件没有 Background | 通用面板会无条件给背景色；用 `BgEditable`（默认 true）按控件能力隐藏，别让用户改必然被拒的值 |
 | 首页打开工程提示“功能包未加载”，但包明明在 | 不要用当前会话实例判断可用性（懒加载时首页是 Offline）；查 `ArchitectureRegistry.MissingReason(kind)` |
 | 跑一次宿主测试，工程库多一堆卡片 | 宿主启动会 `ProjectStore.Save`；测试必须快照 `%APPDATA%\QScope\projects` 并在 finally 原样还原 |
+| 连续改多个属性，部分不生效 | 命令通道若是“覆盖写文件 + 定时轮询”，中间命令会被吃掉；必须追加队列（`序号|命令`）按序消费 |
+| 宿主保存一直等到超时 | `WaitForLogAsync` 超时要返回 `null`；返回空串会被宿主当成有结果 |
+| 启动到了 bin 里另一个 exe | 产物定位必须按 csproj `AssemblyName` 匹配，找不到就构建，不要取“任意最新 exe” |
 
 ---
 

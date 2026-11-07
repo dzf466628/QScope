@@ -329,6 +329,23 @@ WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 
 测试：WpfSmoke **49 项**（内边距、边框粗细/颜色）、WpfHostSmoke **20 项**（面板改内边距后树里保持、
 写回包含 Padding）。
 
+## 5.19 全面审计与加固（2026-11-07）
+
+对协议、生命周期、产物定位、写回编码做了一轮系统检查，发现并修复：
+
+| 风险 | 后果 | 修复 |
+|---|---|---|
+| 命令文件覆盖写，探针 150~200ms 才轮询一次 | 连续改多个属性时只剩最后一条命令，表现为“有些改动没生效” | 改为追加队列：每行 `序号\|命令`，探针按序号递增消费；会话写入加锁 |
+| 未上报 `OnChangedCount` | 宿主标题不显示“N 处未保存”，离开工程不拦截 | 每次收树按 diff 条数上报；CLEAR/APPLY/停止归零 |
+| `FindExe` 取 bin 下任意 exe | 项目 bin 里有多个可执行文件时可能启动错程序 | 按 csproj `AssemblyName`（或项目名）找对应 exe，找不到就构建，不再猜 |
+| 写回统一 `File.WriteAllText` | 原本带 UTF-8 BOM 的 XAML 会被去掉 BOM | 读写都检测并保留 BOM |
+| `WaitForLogAsync` 超时返回 `""` | 宿主用 `== null` 判超时，空串会被当成“有结果” | 超时返回 `null` |
+| `CLEAR` 不改树 | 宿主“未保存”计数要等下一次刷新才归零 | CLEAR 后立即 `DumpTree` |
+| 退出残留临时文件 | `%TEMP%` 累积 | 停止时清理 cmd/diff/pick/preview/tree |
+
+测试：WpfSmoke 增至 **52 项**（连发 5 条 SET 不丢、未保存计数 SET>0 / CLEAR=0），WpfHostSmoke **21 项**
+（标题显示未保存计数）。全量：HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、Python 27。
+
 ## 六、测试计划
 
 | 层 | 内容 |

@@ -174,20 +174,48 @@ internal static class Program
         session.OnTree -= OnSecond;
         Check("第二条 TREE 能刷新", refreshed);
 
+        // ---- 命令队列：150ms 内连发 5 条 SET，不能只剩最后一条或丢中间态 ----
+        for (int i = 21; i <= 25; i++)
+            session.SendCommand($"SET:{titleRaw}:fontSize:{i}");
+        bool burstOk = WaitUntil(() =>
+        {
+            var tree = SendAndWait(session, "TREE");
+            var n = tree == null ? null : Flatten(tree).FirstOrDefault(x => x.ObjectName == "TxtTitle");
+            return n?.Font?.Size == 25;
+        }, 12_000);
+        Check("命令队列：连发 5 条 SET 不丢（最终 25）", burstOk);
+
+        int lastChanged = -1;
+        session.OnChangedCount += n => lastChanged = n;
+        SendAndWait(session, $"SET:{titleRaw}:toolTip:队列计数");
+        Check("未保存计数：SET 后 > 0", lastChanged > 0, lastChanged.ToString());
+        SendAndWait(session, "CLEAR");
+        bool cleared = WaitUntil(() => lastChanged == 0, 5_000);
+        Check("未保存计数：CLEAR 后归零", cleared, lastChanged.ToString());
+
         // ---- 面板能力位：WPF 没有 QSS hover；圆角只给 Border ----
         Check("面板：悬浮色编辑器可用", nodes.All(n => n.HoverEditable));
         Check("面板：TextBlock 不展示圆角", !titleNode.RadiusEditable);
         Check("面板：Border 展示圆角", nodes.Any(n => n.Cls == "Border" && n.RadiusEditable));
 
         // ---- 颜色 / 勾选 / 选中预览（“改了又回去”的主要来源） ----
-        var fgTree = SendAndWait(session, $"SET:{titleRaw}:fg:#123456");
-        var fgNode = fgTree == null ? null : Flatten(fgTree).FirstOrDefault(n => n.ObjectName == "TxtTitle");
-        Check("SET 前景色生效", fgNode?.Fg == "#123456", fgNode?.Fg ?? "null");
+        SendAndWait(session, $"SET:{titleRaw}:fg:#123456");
+        // 连发/批量命令后可能收到早先的树事件，这里按“最终值”等，避免拿旧快照断言
+        bool fgOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "TxtTitle" && n.Fg == "#123456");
+        }, 8_000);
+        Check("SET 前景色生效", fgOk);
 
         var chkNode = nodes.First(n => n.ObjectName == "ChkEnabled");
-        var chkTree = SendAndWait(session, $"SET:{chkNode.Id[1..]}:checked:1");
-        var chkAfter = chkTree == null ? null : Flatten(chkTree).FirstOrDefault(n => n.ObjectName == "ChkEnabled");
-        Check("SET 勾选生效", chkAfter?.Checked == true, chkAfter?.Checked?.ToString() ?? "null");
+        SendAndWait(session, $"SET:{chkNode.Id[1..]}:checked:1");
+        bool chkOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "ChkEnabled" && n.Checked == true);
+        }, 8_000);
+        Check("SET 勾选生效", chkOk);
 
         var previewTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnPreviewPath(string path) => previewTcs.TrySetResult(path);
@@ -337,6 +365,17 @@ internal static class Program
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, overwrite: true);
         }
+    }
+
+    private static bool WaitUntil(Func<bool> cond, int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (cond()) return true;
+            Thread.Sleep(100);
+        }
+        return cond();
     }
 
     private static void Check(string name, bool ok, string detail = "")

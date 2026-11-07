@@ -202,139 +202,147 @@ public static class Installer
         _ => "",
     };
 
-    /// <summary>宿主通过 %TEMP%\QSCOPE_wpf_cmd_&lt;sid&gt;.txt 下发命令（M1 只支持 TREE）。</summary>
+    /// <summary>
+    /// 命令队列：一行一条（`序号|命令`）。会话只追加不覆盖，探针按序号递增消费；
+    /// 150ms 轮询间隔内连发多条 SET 也不会丢（覆盖写会只剩最后一条）。
+    /// </summary>
+    private static long _lastCmdSeq;
+
     private static void StartCommandPoller()
     {
         string file = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_cmd_" + _sid + ".txt");
-        string last = "";
         var timer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(200),
+            Interval = TimeSpan.FromMilliseconds(150),
         };
         timer.Tick += (_, _) =>
         {
+            string[] lines;
             try
             {
                 if (!File.Exists(file)) return;
-                string raw = File.ReadAllText(file);
-                if (raw == last) return;
-                last = raw;
-                string cmd = raw.Split('\n')[0].Trim();
-                if (cmd.Equals("TREE", StringComparison.OrdinalIgnoreCase))
-                {
-                    DumpTree();
-                    return;
-                }
-                if (cmd.Equals("UNDO", StringComparison.OrdinalIgnoreCase))
-                {
-                    Undo();
-                    DumpTree();
-                    return;
-                }
-                if (cmd.StartsWith("SET|", StringComparison.Ordinal))
-                {
-                    var parts = cmd.Split('|', 4);
-                    if (parts.Length == 4 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
-                    {
-                        string err = Apply(parts[1], fe, parts[2], parts[3]);
-                        if (err.Length > 0) Log("set rejected: " + err);
-                    }
-                    DumpTree();
-                    return;
-                }
-                if (cmd.Equals("PICK_ON", StringComparison.OrdinalIgnoreCase))
-                {
-                    EnsurePickHandler();
-                    _picking = true;
-                    try { Mouse.OverrideCursor = Cursors.Cross; } catch { }
-                    Log("pick on");
-                    return;
-                }
-                if (cmd.Equals("PICK_OFF", StringComparison.OrdinalIgnoreCase))
-                {
-                    _picking = false;
-                    _hoverElement = null;
-                    try { Mouse.OverrideCursor = null; } catch { }
-                    // 退出拾取后恢复“树选中节点”的红框，而不是清空
-                    if (_selectedElement != null && IsAlive(_selectedElement)) ShowAdorner(_selectedElement);
-                    else RemoveAdorner();
-                    Log("pick off");
-                    return;
-                }
-                if (cmd.StartsWith("SELECT|", StringComparison.Ordinal))
-                {
-                    var parts = cmd.Split('|', 3);
-                    if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
-                    {
-                        _selectedElement = fe;
-                        RenderElement(fe, parts[2]);
-                        Log(ShowAdorner(fe) ? "select-highlight: " + parts[1] : "select-highlight-skip: " + parts[1]);
-                    }
-                    return;
-                }
-                if (cmd.StartsWith("THUMB|", StringComparison.Ordinal))
-                {
-                    var parts = cmd.Split('|', 3);
-                    if (parts.Length >= 2) CaptureThumb(parts[1]);
-                    return;
-                }
-                if (cmd.StartsWith("HOVERAT|", StringComparison.Ordinal))
-                {
-                    var hp = cmd.Split('|', 3);
-                    if (hp.Length == 3 && int.TryParse(hp[1], out int hx) && int.TryParse(hp[2], out int hy))
-                    {
-                        var fe = FindAt(hx, hy);
-                        if (fe != null) { ApplyHover(fe, true); Log("hover: " + (_byElement.TryGetValue(fe, out var hid) ? hid : "?")); }
-                        DumpTree();
-                    }
-                    return;
-                }
-                if (cmd.Equals("HOVER_OFF", StringComparison.OrdinalIgnoreCase))
-                {
-                    foreach (var fe in _hover.Keys.ToList()) ApplyHover(fe, false);
-                    DumpTree();
-                    return;
-                }
-                if (cmd.StartsWith("PICKAT|", StringComparison.Ordinal))
-                {
-                    var parts = cmd.Split('|', 3);
-                    if (parts.Length == 3 && int.TryParse(parts[1], out int px) && int.TryParse(parts[2], out int py))
-                        PickAt(px, py);
-                    return;
-                }
-                if (cmd.Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
-                {
-                    _undo.Clear();
-                    _orig.Clear();
-                    _diff.Clear();
-                    _picking = false;
-                    _hoverElement = null;
-                    _selectedElement = null;
-                    try { Mouse.OverrideCursor = null; } catch { }
-                    RemoveAdorner();
-                    try { File.Delete(DiffPath()); } catch { }
-                    return;
-                }
-                if (cmd.StartsWith("UNSET|", StringComparison.Ordinal))
-                {
-                    var parts = cmd.Split('|', 3);
-                    if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
-                    {
-                        string key = parts[1] + "|" + parts[2];
-                        if (_orig.TryGetValue(key, out string? old))
-                        {
-                            Apply(parts[1], fe, parts[2], old, record: false);
-                            _orig.Remove(key);
-                            _diff.Remove(key);
-                            WriteDiff();
-                        }
-                    }
-                    DumpTree();
-                }
+                lines = File.ReadAllLines(file);
             }
-            catch (Exception ex) { Log("cmd failed: " + ex.Message); }
+            catch { return; }   // 会话正在追加，下一拍再读
+
+            foreach (string line in lines)
+            {
+                int bar = line.IndexOf('|');
+                if (bar <= 0) continue;
+                if (!long.TryParse(line[..bar], out long seq)) continue;
+                if (seq <= _lastCmdSeq) continue;
+                _lastCmdSeq = seq;
+                try { HandleCommand(line[(bar + 1)..].Trim()); }
+                catch (Exception ex) { Log("cmd failed: " + ex.Message); }
+            }
         };
         timer.Start();
+    }
+
+    private static void HandleCommand(string cmd)
+    {
+        if (cmd.Equals("TREE", StringComparison.OrdinalIgnoreCase)) { DumpTree(); return; }
+        if (cmd.Equals("UNDO", StringComparison.OrdinalIgnoreCase)) { Undo(); DumpTree(); return; }
+        if (cmd.StartsWith("SET|", StringComparison.Ordinal))
+        {
+            var parts = cmd.Split('|', 4);
+            if (parts.Length == 4 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+            {
+                string err = Apply(parts[1], fe, parts[2], parts[3]);
+                if (err.Length > 0) Log("set rejected: " + err);
+            }
+            DumpTree();
+            return;
+        }
+        if (cmd.Equals("PICK_ON", StringComparison.OrdinalIgnoreCase))
+        {
+            EnsurePickHandler();
+            _picking = true;
+            try { Mouse.OverrideCursor = Cursors.Cross; } catch { }
+            Log("pick on");
+            return;
+        }
+        if (cmd.Equals("PICK_OFF", StringComparison.OrdinalIgnoreCase))
+        {
+            _picking = false;
+            _hoverElement = null;
+            try { Mouse.OverrideCursor = null; } catch { }
+            if (_selectedElement != null && IsAlive(_selectedElement)) ShowAdorner(_selectedElement);
+            else RemoveAdorner();
+            Log("pick off");
+            return;
+        }
+        if (cmd.StartsWith("SELECT|", StringComparison.Ordinal))
+        {
+            var parts = cmd.Split('|', 3);
+            if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+            {
+                _selectedElement = fe;
+                RenderElement(fe, parts[2]);
+                Log(ShowAdorner(fe) ? "select-highlight: " + parts[1] : "select-highlight-skip: " + parts[1]);
+            }
+            return;
+        }
+        if (cmd.StartsWith("THUMB|", StringComparison.Ordinal))
+        {
+            var parts = cmd.Split('|', 3);
+            if (parts.Length >= 2) CaptureThumb(parts[1]);
+            return;
+        }
+        if (cmd.StartsWith("HOVERAT|", StringComparison.Ordinal))
+        {
+            var hp = cmd.Split('|', 3);
+            if (hp.Length == 3 && int.TryParse(hp[1], out int hx) && int.TryParse(hp[2], out int hy))
+            {
+                var fe = FindAt(hx, hy);
+                if (fe != null) { ApplyHover(fe, true); Log("hover: " + (_byElement.TryGetValue(fe, out var hid) ? hid : "?")); }
+                DumpTree();
+            }
+            return;
+        }
+        if (cmd.Equals("HOVER_OFF", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var fe in _hover.Keys.ToList()) ApplyHover(fe, false);
+            DumpTree();
+            return;
+        }
+        if (cmd.StartsWith("PICKAT|", StringComparison.Ordinal))
+        {
+            var parts = cmd.Split('|', 3);
+            if (parts.Length == 3 && int.TryParse(parts[1], out int px) && int.TryParse(parts[2], out int py))
+                PickAt(px, py);
+            return;
+        }
+        if (cmd.Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
+        {
+            _undo.Clear();
+            _orig.Clear();
+            _diff.Clear();
+            _picking = false;
+            _hoverElement = null;
+            _selectedElement = null;
+            try { Mouse.OverrideCursor = null; } catch { }
+            RemoveAdorner();
+            try { File.Delete(DiffPath()); } catch { }
+            DumpTree();   // 让宿主立刻拿到“未保存归零”的新树
+            return;
+        }
+        if (cmd.StartsWith("UNSET|", StringComparison.Ordinal))
+        {
+            var parts = cmd.Split('|', 3);
+            if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+            {
+                string key = parts[1] + "|" + parts[2];
+                if (_orig.TryGetValue(key, out string? old))
+                {
+                    Apply(parts[1], fe, parts[2], old, record: false);
+                    _orig.Remove(key);
+                    _diff.Remove(key);
+                    WriteDiff();
+                }
+            }
+            DumpTree();
+        }
     }
 
     private static string ThicknessText(Thickness t)

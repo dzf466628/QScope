@@ -25,10 +25,11 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
     private TreeSnapshot? _lastTree;
     private long _cmdSeq;
+    private readonly object _cmdLock = new();
     private string _diffFile = "";
     private string? _dataDir;
     private readonly List<XamlPatcher.Op> _ops = new();
-    private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
+    private readonly List<(string Prefix, TaskCompletionSource<string?> Tcs)> _logWaiters = new();
     private string _pickFile = "";
     private CancellationTokenSource? _pickPoll;
     private string _previewPath = "";
@@ -94,6 +95,9 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 Log($"包内探针缺失：{hook} / {probe}（查找目录：包目录\\agent、宿主目录\\agent）");
                 return false;
             }
+
+            _cmdSeq = 0;
+            File.WriteAllText(_cmdFile, "", new System.Text.UTF8Encoding(false));
 
             var psi = new ProcessStartInfo
             {
@@ -254,8 +258,14 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         catch (Exception ex) { Log("命令失败：" + ex.Message); }
     }
 
+    /// <summary>追加一条命令（序号|命令）。覆盖写会在探针 150ms 轮询间隔内丢命令。</summary>
     private void WriteCmd(string wire)
-        => File.WriteAllText(_cmdFile, wire + "\n#" + (++_cmdSeq));
+    {
+        lock (_cmdLock)
+        {
+            File.AppendAllText(_cmdFile, $"{++_cmdSeq}|{wire}\n", new System.Text.UTF8Encoding(false));
+        }
+    }
 
     /// <summary>等预览图更新并通知宿主（同一路径覆盖写，宿主按内容重新加载）。</summary>
     private void RefreshPreview()
@@ -299,7 +309,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         try
         {
             try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
-            File.WriteAllText(_cmdFile, $"THUMB|{outPath}|" + (++_cmdSeq));
+            WriteCmd($"THUMB|{outPath}");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < timeoutMs)
             {
@@ -368,14 +378,15 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
 
     public Task<string?> WaitForLogAsync(string prefix, int timeoutMs = 5000)
     {
-        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 超时必须返回 null：宿主用 == null 判超时，返回空串会被当成“成功但没有内容”
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_logWaiters) _logWaiters.Add((prefix, tcs));
         _ = Task.Delay(timeoutMs).ContinueWith(_ =>
         {
             lock (_logWaiters) _logWaiters.RemoveAll(w => ReferenceEquals(w.Tcs, tcs));
-            tcs.TrySetResult("");
+            tcs.TrySetResult(null);
         });
-        return tcs.Task!;
+        return tcs.Task;
     }
 
     /// <summary>把探针记录的未写回改动映射成 XAML 文本补丁，交给宿主预览。</summary>
@@ -455,7 +466,9 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             foreach (var group in _ops.GroupBy(o => o.File, StringComparer.OrdinalIgnoreCase))
             {
                 string path = group.Key;
-                string text = File.ReadAllText(path);
+                byte[] raw = File.ReadAllBytes(path);
+                bool bom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+                string text = new System.Text.UTF8Encoding(false).GetString(raw, bom ? 3 : 0, raw.Length - (bom ? 3 : 0));
                 Backup(path);
                 foreach (var op in group.OrderByDescending(o => o.Offset))
                 {
@@ -463,12 +476,13 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                         ? text.Remove(op.Offset, op.Length).Insert(op.Offset, op.NewValue)
                         : text.Insert(op.Offset, $" {op.Attribute}=\"{op.NewValue}\"");
                 }
-                File.WriteAllText(path, text);
+                File.WriteAllText(path, text, new System.Text.UTF8Encoding(bom));
                 files++;
             }
             Log($"APPLY_OK：写入 {files} 个文件，{_ops.Count} 处改动");
             _ops.Clear();
-            File.WriteAllText(_cmdFile, "CLEAR\n#" + (++_cmdSeq));
+            WriteCmd("CLEAR");
+            OnChangedCount?.Invoke(0);
         }
         catch (Exception ex)
         {
@@ -524,7 +538,11 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _proc = null;
             _pid = null;
             _startTime = null;
-            try { if (File.Exists(_cmdFile)) File.Delete(_cmdFile); } catch { }
+            foreach (string f in new[] { _cmdFile, _diffFile, _pickFile, _previewPath, _treeFile })
+            {
+                try { if (File.Exists(f)) File.Delete(f); } catch { }
+            }
+            OnChangedCount?.Invoke(0);
             OnStateChanged?.Invoke(false);
         }
     }
@@ -577,10 +595,26 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         {
             string dir = Path.Combine(Path.GetDirectoryName(project)!, "bin");
             if (!Directory.Exists(dir)) return null;
-            return Directory.GetFiles(dir, "*.exe", SearchOption.AllDirectories)
-                .Where(p => p.Contains(Path.DirectorySeparatorChar + "net") || p.Contains("windows"))
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
+
+            string name = ReadAssemblyName(project) ?? Path.GetFileNameWithoutExtension(project);
+            var candidates = Directory.GetFiles(dir, name + ".exe", SearchOption.AllDirectories);
+            if (candidates.Length == 0) return null;   // 宁可返回 null 去构建，也不猜别的 exe
+            return candidates
+                .OrderByDescending(p => p.Contains(Path.DirectorySeparatorChar + "Debug" + Path.DirectorySeparatorChar))
+                .ThenByDescending(File.GetLastWriteTimeUtc)
+                .First();
+        }
+        catch { return null; }
+    }
+
+    private static string? ReadAssemblyName(string project)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(
+                File.ReadAllText(project), "<AssemblyName>\\s*([^<\\s]+)\\s*</AssemblyName>",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : null;
         }
         catch { return null; }
     }
@@ -673,6 +707,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             }
             _lastTree = snap;
             snap.Count = snap.Windows.Sum(CountOf);
+            UpdateChangedCount();
             _ids.Clear();
             void Collect(UiNode n)
             {
@@ -774,10 +809,26 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         catch { }
     }
 
+    /// <summary>未写回的改动数：宿主用它显示“N 处未保存”并决定离开前是否拦截。</summary>
+    private void UpdateChangedCount()
+    {
+        try
+        {
+            int n = 0;
+            if (File.Exists(_diffFile))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(_diffFile));
+                if (doc.RootElement.ValueKind == JsonValueKind.Array) n = doc.RootElement.GetArrayLength();
+            }
+            OnChangedCount?.Invoke(n);
+        }
+        catch { }
+    }
+
     private void Log(string msg)
     {
         OnLog?.Invoke(msg);
-        List<(string Prefix, TaskCompletionSource<string> Tcs)>? done = null;
+        List<(string Prefix, TaskCompletionSource<string?> Tcs)>? done = null;
         lock (_logWaiters)
         {
             foreach (var w in _logWaiters.Where(w => msg.Contains(w.Prefix, StringComparison.Ordinal)).ToList())
