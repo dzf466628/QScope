@@ -56,6 +56,16 @@ public static class XamlPatcher
         "minHeight" => "MinHeight",
         "maxWidth" => "MaxWidth",
         "maxHeight" => "MaxHeight",
+        // 本轮补齐的热改属性，同样要能写回 XAML
+        "fg" => "Foreground",
+        "bg" => "Background",
+        "checked" => "IsChecked",
+        "windowOpacity" => "Opacity",
+        "x" => "Left",
+        "y" => "Top",
+        "w" => "Width",
+        "h" => "Height",
+        "radius" => "CornerRadius",
         _ => null,
     };
 
@@ -66,6 +76,7 @@ public static class XamlPatcher
         "bold" => value is "1" or "true" ? "Bold" : "Normal",
         "italic" => value is "1" or "true" ? "Italic" : "Normal",
         "underline" => value is "1" or "true" ? "Underline" : "None",
+        "checked" => value is "1" or "true" ? "True" : "False",
         _ => value,
     };
 

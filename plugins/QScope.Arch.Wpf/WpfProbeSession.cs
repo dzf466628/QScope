@@ -313,19 +313,19 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         _pickPoll = cts;
         _ = Task.Run(async () =>
         {
-            // 从当前时间戳起算：否则进入拾取模式会把上一次的旧点击当成新事件
-            long last = File.Exists(_pickFile) ? File.GetLastWriteTimeUtc(_pickFile).Ticks : 0;
+            // 按“内容”而不是时间戳判断新旧：文件系统时间戳可能重合，会漏掉一次拾取
+            string last = File.Exists(_pickFile) ? File.ReadAllText(_pickFile) : "";
             while (!cts.IsCancellationRequested)
             {
                 try
                 {
                     if (File.Exists(_pickFile))
                     {
-                        long stamp = File.GetLastWriteTimeUtc(_pickFile).Ticks;
-                        if (stamp != last)
+                        string raw = File.ReadAllText(_pickFile);
+                        if (raw.Length > 0 && raw != last)
                         {
-                            last = stamp;
-                            using var doc = JsonDocument.Parse(File.ReadAllText(_pickFile));
+                            last = raw;
+                            using var doc = JsonDocument.Parse(raw);
                             string id = doc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
                             var node = FindNode(id);
                             if (node != null) OnClick?.Invoke(node);
