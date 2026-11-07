@@ -33,6 +33,14 @@ internal static class Program
         string temp = Path.Combine(Path.GetTempPath(), "wpf-host-" + Guid.NewGuid().ToString("N")[..8]);
         CopyDir(fixture, temp);
 
+        // 宿主启动会把工程写进 %APPDATA%\QScope\projects。
+        // 测试结束后必须原样还原，否则用户工程库里会堆满 wpf-host-smoke 垃圾卡片。
+        string projectsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QScope", "projects");
+        var projectsBackup = Directory.Exists(projectsDir)
+            ? Directory.GetFiles(projectsDir).ToDictionary(Path.GetFileName, File.ReadAllBytes)
+            : new Dictionary<string, byte[]>();
+
         var app = new App();
         app.InitializeComponent();          // 只加载资源，不 Run
         // 没有 Application.Run 时 SynchronizationContext 是空的：async void 的续体会跑到线程池，
@@ -44,22 +52,20 @@ internal static class Program
         int treeCount = 0;
         try
         {
-            // ---- 工程态（绕过工程库落盘，避免污染用户数据） ----
-            Set(win, "_inLibrary", false);
-            Set(win, "_current", new ProjectRecord
+            // ---- 真的走“点工程卡片”：OpenProjectRecord 内部会做包可用性检查 + 按 kind 切会话 ----
+            var rec = new ProjectRecord
             {
                 Path = temp,
                 Name = "wpf-host-smoke",
                 Kind = "wpf",
                 Entry = "WpfDemo.csproj",
-            });
-            Set(win, "_workdir", temp);
-            Set(win, "_entry", "WpfDemo.csproj");
-            Set(win, "_probeNeedsPython", false);
-            Set(win, "_changedCount", 0);
-
-            Call(win, "SetMode", "pyqt", true);
-            Call(win, "SwitchProbeSession", "wpf");
+            };
+            Set(win, "_inLibrary", true);   // 从工程库进来，避免触发“离开当前工程”的确认框
+            Call(win, "OpenProjectRecord", rec);
+            bool opened = PumpUntil(() => string.Equals(Field(win, "_workdir") as string, temp, StringComparison.OrdinalIgnoreCase), 8_000);
+            Check("宿主：打开 WPF 工程未被误判为“包未加载”", opened,
+                (Field(win, "_workdir") as string) ?? "null");
+            if (!opened) return FinishAndRestore(projectsDir, projectsBackup, temp);
 
             var session = (IProbeSession)Field(win, "_session");
             Check("宿主：按 kind 切到 WPF 会话", session.GetType().Name.Contains("WpfProbe", StringComparison.Ordinal),
@@ -150,8 +156,36 @@ internal static class Program
         {
             try { ((IProbeSession)Field(win, "_session")).Stop(); } catch { }
             try { Directory.Delete(temp, true); } catch { }
+
+            // 还原工程库：删掉本次新增、恢复被改写的条目
+            try
+            {
+                if (Directory.Exists(projectsDir))
+                {
+                    foreach (string f in Directory.GetFiles(projectsDir))
+                        if (!projectsBackup.ContainsKey(Path.GetFileName(f))) File.Delete(f);
+                    foreach (var kv in projectsBackup)
+                        File.WriteAllBytes(Path.Combine(projectsDir, kv.Key), kv.Value);
+                }
+            }
+            catch { }
         }
 
+        Console.WriteLine(_fail == 0 ? $"WPFHOSTSMOKE PASS（{_pass} 项）" : $"WPFHOSTSMOKE FAIL（{_fail} 失败）");
+        return _fail == 0 ? 0 : 1;
+    }
+
+    private static int FinishAndRestore(string projectsDir, Dictionary<string, byte[]> backup, string temp)
+    {
+        try { Directory.Delete(temp, true); } catch { }
+        try
+        {
+            foreach (string f in Directory.GetFiles(projectsDir))
+                if (!backup.ContainsKey(Path.GetFileName(f))) File.Delete(f);
+            foreach (var kv in backup)
+                File.WriteAllBytes(Path.Combine(projectsDir, kv.Key), kv.Value);
+        }
+        catch { }
         Console.WriteLine(_fail == 0 ? $"WPFHOSTSMOKE PASS（{_pass} 项）" : $"WPFHOSTSMOKE FAIL（{_fail} 失败）");
         return _fail == 0 ? 0 : 1;
     }

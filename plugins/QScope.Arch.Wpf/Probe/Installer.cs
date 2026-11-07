@@ -602,6 +602,7 @@ public static class Installer
             Window? win = Application.Current.Windows.Cast<Window>().FirstOrDefault(w => w.IsActive)
                 ?? Application.Current.Windows.Cast<Window>().FirstOrDefault();
             if (win == null) { Log("thumb: no window"); return; }
+            win.UpdateLayout();   // 刚显示/刚改过布局时直接 Render 可能得到空白图
             RenderToPng(win, (int)win.ActualWidth, (int)win.ActualHeight, path);
             Log("thumb: " + path);
         }

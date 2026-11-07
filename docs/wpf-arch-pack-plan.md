@@ -261,6 +261,22 @@ WebSmoke/Viewport PASS、Python 27。
 
 同时修复：`OpenProjectRecord` 的离线检查补上 `wpf`，包缺失时给中文提示而不是继续空开会话。
 
+## 5.15 修复“WPF 功能包未加载”误报与测试污染（2026-11-07）
+
+用户截图里 19 个工程卡片、其中 16 个是 `wpf-host-smoke`，且所有 WPF 卡片都提示“功能包未加载”。
+
+两个独立原因：
+
+1. **误报“包未加载”**：会话改成打开工程时才按 kind 创建后，首页 `_session` 是 `OfflineProbeSession`；
+   `OpenProjectRecord` 仍用 `_session is OfflineProbeSession` 判断包是否可用 → 已安装的 WPF 包被误判。
+   修复：改用 `ArchitectureRegistry.MissingReason(kind).Length > 0`，只判断包是否真的缺失。
+2. **工程库被测试污染**：`WpfHostSmoke` 走真实 `BtnStart_Click`，宿主会把 `_current` 写进
+   `%APPDATA%\QScope\projects`；每跑一次多一张临时卡片（16 次运行 → 16 张）。
+   处理：清理 16 个 `wpf-host-smoke` 条目（保留用户原有 3 个）；测试改为运行前快照、结束后原样还原工程库。
+   现在 WpfHostSmoke **改为真的调用 `OpenProjectRecord`**（17 项断言），既覆盖刚修的误报，也不再留垃圾。
+
+顺带：缩略图渲染前 `UpdateLayout()`，避免刚显示时抓到空白图。
+
 ## 六、测试计划
 
 | 层 | 内容 |

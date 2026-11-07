@@ -170,6 +170,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 属性面板改完又“弹回原值” | 编辑器是通用面板无条件给出的，但探针没实现对应 SET。要么补属性读写，要么用能力位（`HoverEditable`/`RadiusEditable`）隐藏；别让用户改一个必然被拒的值 |
 | 选中控件没有预览图 | 宿主选中会发 `SELECT:<id>`；探针要渲染元素 PNG，会话轮询后 `OnPreview(path)` 通知宿主 |
 | 面板显示“背景色”但控件没有 Background | 通用面板会无条件给背景色；用 `BgEditable`（默认 true）按控件能力隐藏，别让用户改必然被拒的值 |
+| 首页打开工程提示“功能包未加载”，但包明明在 | 不要用当前会话实例判断可用性（懒加载时首页是 Offline）；查 `ArchitectureRegistry.MissingReason(kind)` |
+| 跑一次宿主测试，工程库多一堆卡片 | 宿主启动会 `ProjectStore.Save`；测试必须快照 `%APPDATA%\QScope\projects` 并在 finally 原样还原 |
 
 ---
 

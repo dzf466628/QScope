@@ -690,11 +690,14 @@ public partial class MainWindow : Window, IHostServices
         // 检查放在离开当前工程之前：失败时用户还停在原来的工程里。
         if (rec.Kind is "pyqt" or "web" or "android" or "wpf")
         {
+            // 判断“包是否装了”，不是“当前会话是不是 Offline”：
+            // 会话改成打开工程时才按 kind 创建，首页停在 Offline 是正常状态，
+            // 用它判断会把已安装的 WPF/PyQt 包误报成“未加载”。
             bool offline = rec.Kind switch
             {
                 "web" => _web is Services.OfflineWebModeController,
                 "android" => _android is Services.OfflineAndroidWorkspace,
-                _ => _session is Services.OfflineProbeSession,
+                _ => Services.ArchitectureRegistry.MissingReason(rec.Kind).Length > 0,
             };
             if (offline)
             {
