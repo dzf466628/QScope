@@ -346,6 +346,9 @@ WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 
 测试：WpfSmoke 增至 **52 项**（连发 5 条 SET 不丢、未保存计数 SET>0 / CLEAR=0），WpfHostSmoke **21 项**
 （标题显示未保存计数）。全量：HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、Python 27。
 
+测试隔离补充：宿主测试若被超时强杀，finally 可能不执行；下次启动会先清理 `wpf-host-smoke` 残留条目，
+再快照工程库，保证不污染用户工程列表（当前 3 个工程保持不变）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

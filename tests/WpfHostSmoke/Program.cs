@@ -37,6 +37,27 @@ internal static class Program
         // 测试结束后必须原样还原，否则用户工程库里会堆满 wpf-host-smoke 垃圾卡片。
         string projectsDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QScope", "projects");
+
+        // 上一次被 timeout 杀掉的运行可能来不及还原：先清掉同名残留（只认测试专用名字）
+        try
+        {
+            if (Directory.Exists(projectsDir))
+            {
+                foreach (string f in Directory.GetFiles(projectsDir, "*.json"))
+                {
+                    try
+                    {
+                        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(f));
+                        if (doc.RootElement.TryGetProperty("Name", out var nm)
+                            && nm.GetString() == "wpf-host-smoke")
+                            File.Delete(f);
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+
         var projectsBackup = Directory.Exists(projectsDir)
             ? Directory.GetFiles(projectsDir).ToDictionary(Path.GetFileName, File.ReadAllBytes)
             : new Dictionary<string, byte[]>();
