@@ -48,7 +48,10 @@ public static class XamlPatcher
         "fontFamily" => "FontFamily",
         "bold" => "FontWeight",
         "italic" => "FontStyle",
-        "underline" => "TextDecorations",
+        // 只有 TextBlock 有 TextDecorations；Button 等控件运行时是包了 TextBlock，
+        // 直接给 Button 写 TextDecorations 会生成非法 XAML，所以这里明确拒绝。
+        "underline" => cls == "TextBlock" ? "TextDecorations" : null,
+        "strikeout" => cls == "TextBlock" ? "TextDecorations" : null,
         "value" => "Value",
         "width" => "Width",
         "height" => "Height",
@@ -76,6 +79,7 @@ public static class XamlPatcher
         "bold" => value is "1" or "true" ? "Bold" : "Normal",
         "italic" => value is "1" or "true" ? "Italic" : "Normal",
         "underline" => value is "1" or "true" ? "Underline" : "None",
+        "strikeout" => value is "1" or "true" ? "Strikethrough" : "None",
         "checked" => value is "1" or "true" ? "True" : "False",
         _ => value,
     };

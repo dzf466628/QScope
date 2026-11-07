@@ -91,7 +91,7 @@ internal static class Program
                 .FirstOrDefault(t => t.Text == "WPF 探针样本");
             Check("面板：文本编辑器可编辑", textBox != null);
             Check("面板：TextBlock 不出现背景色", !HasText(props, "背景色"));
-            Check("面板：WPF 不出现悬浮色", !HasText(props, "悬浮背景"));
+            Check("面板：悬浮色编辑器出现", HasText(props, "悬浮背景"));
 
             int before = treeCount;
             if (textBox != null) textBox.Text = "面板改的";

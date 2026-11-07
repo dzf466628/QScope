@@ -163,6 +163,15 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             {
                 wire = "UNDO";
             }
+            else if (cmd.StartsWith("HOVERAT:", StringComparison.Ordinal))
+            {
+                var hp = cmd.Split(':');
+                if (hp.Length == 3) wire = $"HOVERAT|{hp[1]}|{hp[2]}";
+            }
+            else if (cmd.Trim().Equals("HOVER_OFF", StringComparison.OrdinalIgnoreCase))
+            {
+                wire = "HOVER_OFF";
+            }
             else if (cmd.StartsWith("PICKAT:", StringComparison.Ordinal))
             {
                 var parts = cmd.Split(':');
@@ -694,7 +703,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             Name = Str(e, "Text") is { Length: > 0 } text ? text : Str(e, "Name"),
             Role = Str(e, "Role"),
             Fg = Str(e, "Fg"),
-            HoverEditable = false,                       // WPF 无 QSS :hover 等价通道
+            HoverEditable = true,                        // 探针用 MouseEnter/Leave 模拟悬浮态
             RadiusEditable = Str(e, "Cls") == "Border",  // 只有 Border 有 CornerRadius
             Bg = Str(e, "Bg"),
             BgEditable = !e.TryGetProperty("BgEditable", out var bge) || bge.ValueKind != JsonValueKind.False,
@@ -725,6 +734,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 Bold = Bool(font, "Bold"),
                 Italic = Bool(font, "Italic"),
                 Underline = Bool(font, "Underline"),
+                Strikeout = Bool(font, "Strikeout"),
             };
         }
         if (e.TryGetProperty("Children", out var kids) && kids.ValueKind == JsonValueKind.Array)

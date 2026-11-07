@@ -113,6 +113,38 @@ internal static class Program
             .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
         Check("未命名控件也能 SET（id 还原）", btnNode?.Name == "改过的按钮", btnNode?.Name ?? "null");
 
+        // ---- 下划线 / 删除线（Button 的字符串 Content 会被包成 TextBlock） ----
+        var underTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:underline:1");
+        var underNode = underTree == null ? null : Flatten(underTree)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("下划线生效", underNode?.Font?.Underline == true, underNode?.Font?.Underline.ToString() ?? "null");
+
+        var strikeTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:strikeout:1");
+        var strikeNode = strikeTree == null ? null : Flatten(strikeTree)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("删除线与下划线可叠加", strikeNode?.Font?.Underline == true && strikeNode?.Font?.Strikeout == true,
+            $"u={strikeNode?.Font?.Underline} s={strikeNode?.Font?.Strikeout}");
+
+        // ---- 悬浮态：HOVERAT 与真实 MouseEnter 走同一条 ApplyHover ----
+        SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:hoverFg:#00FF00");
+        var hoverSet = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:hoverBg:#112233");
+        var hbNode = hoverSet == null ? null : Flatten(hoverSet)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        string normalBg = hbNode?.Bg ?? "";
+        int hx = unnamedBtn.ScreenX + Math.Max(1, unnamedBtn.W) / 2;
+        int hy = unnamedBtn.ScreenY + Math.Max(1, unnamedBtn.H) / 2;
+        var hoverTree = SendAndWait(session, $"HOVERAT:{hx}:{hy}");
+        var hoverNode = hoverTree == null ? null : Flatten(hoverTree)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("悬浮态：前景/背景生效", hoverNode?.Fg == "#00FF00" && hoverNode?.Bg == "#112233",
+            $"{hoverNode?.Fg} / {hoverNode?.Bg}");
+
+        var hoverOff = SendAndWait(session, "HOVER_OFF");
+        var backNode = hoverOff == null ? null : Flatten(hoverOff)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("悬浮态：离开后恢复原色", backNode?.Bg == normalBg && backNode?.Fg != "#00FF00",
+            $"{backNode?.Fg} / {backNode?.Bg}");
+
         // 宿主撤销走 UNSET:<id 去首字符>:prop（不是全量 UNDO），单独验一条
         SendAndWait(session, $"SET:{titleRaw}:text:宿主协议改的");
         var unsetTree = SendAndWait(session, $"UNSET:{titleRaw}:text");
@@ -129,7 +161,7 @@ internal static class Program
         Check("第二条 TREE 能刷新", refreshed);
 
         // ---- 面板能力位：WPF 没有 QSS hover；圆角只给 Border ----
-        Check("面板：WPF 隐藏悬浮色编辑器", nodes.Where(n => n.Role == "Label").All(n => !n.HoverEditable));
+        Check("面板：悬浮色编辑器可用", nodes.All(n => n.HoverEditable));
         Check("面板：TextBlock 不展示圆角", !titleNode.RadiusEditable);
         Check("面板：Border 展示圆角", nodes.Any(n => n.Cls == "Border" && n.RadiusEditable));
 

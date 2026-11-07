@@ -39,6 +39,10 @@ public static class Installer
     private static Adorner? _pickAdorner;
     private static FrameworkElement? _hoverElement;
     private static FrameworkElement? _selectedElement;   // 树选中的元素：非拾取状态也画红框
+    /// 下划线/删除线状态（框架没有统一的“文本装饰”抽象，TextBlock 才有 TextDecorations）
+    private static readonly Dictionary<FrameworkElement, (bool U, bool S)> _deco = new();
+    /// 悬浮态：进入时记下原色，离开恢复（WPF 没有 QSS :hover，改不了 Style 就用事件模拟）
+    private static readonly Dictionary<FrameworkElement, HoverState> _hover = new();
 
     public static void Install()
     {
@@ -188,6 +192,7 @@ public static class Installer
         TextBlock tb => tb.Text ?? "",
         TextBox tx => tx.Text ?? "",
         PasswordBox => "********",
+        ContentControl cc when cc.Content is TextBlock it => it.Text,
         ContentControl cc when cc.Content is string s => s,
         HeaderedContentControl hc when hc.Header is string hs => hs,
         _ => "",
@@ -267,6 +272,23 @@ public static class Installer
                 {
                     var parts = cmd.Split('|', 3);
                     if (parts.Length >= 2) CaptureThumb(parts[1]);
+                    return;
+                }
+                if (cmd.StartsWith("HOVERAT|", StringComparison.Ordinal))
+                {
+                    var hp = cmd.Split('|', 3);
+                    if (hp.Length == 3 && int.TryParse(hp[1], out int hx) && int.TryParse(hp[2], out int hy))
+                    {
+                        var fe = FindAt(hx, hy);
+                        if (fe != null) { ApplyHover(fe, true); Log("hover: " + (_byElement.TryGetValue(fe, out var hid) ? hid : "?")); }
+                        DumpTree();
+                    }
+                    return;
+                }
+                if (cmd.Equals("HOVER_OFF", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var fe in _hover.Keys.ToList()) ApplyHover(fe, false);
+                    DumpTree();
                     return;
                 }
                 if (cmd.StartsWith("PICKAT|", StringComparison.Ordinal))
@@ -389,8 +411,14 @@ public static class Installer
         double size = fe switch { Control c => c.FontSize, TextBlock t => t.FontSize, _ => 12 };
         bool bold = fe switch { Control c => c.FontWeight.ToOpenTypeWeight() >= 600, TextBlock t => t.FontWeight.ToOpenTypeWeight() >= 600, _ => false };
         bool italic = fe switch { Control c => c.FontStyle != FontStyles.Normal, TextBlock t => t.FontStyle != FontStyles.Normal, _ => false };
-        bool underline = fe is TextBlock tb && tb.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true;
-        return new FontDto { Family = family.Source, Size = (int)Math.Round(size), Bold = bold, Italic = italic, Underline = underline };
+        var deco = DecoTextBlock(fe, create: false);
+        bool underline = deco?.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true;
+        bool strike = deco?.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough) == true;
+        return new FontDto
+        {
+            Family = family.Source, Size = (int)Math.Round(size),
+            Bold = bold, Italic = italic, Underline = underline, Strikeout = strike,
+        };
     }
 
     /// <summary>应用一个属性改动；返回空串表示成功，否则是拒绝原因。</summary>
@@ -408,7 +436,11 @@ public static class Installer
                     else if (fe is TextBlock tb) { tb.Text = value; }
                     else if (fe is TextBox tx) { tx.Text = value; }
                     else if (fe is PasswordBox pb) { pb.Password = value; }
-                    else if (fe is ContentControl cc) { cc.Content = value; }
+                    else if (fe is ContentControl cc)
+                    {
+                        if (cc.Content is TextBlock inner) inner.Text = value;
+                        else cc.Content = value;
+                    }
                     else if (fe is HeaderedContentControl hc) { hc.Header = value; }
                     else return "该控件不支持改文本";
                     break;
@@ -420,6 +452,13 @@ public static class Installer
                     break;
                 case "fg":
                     if (!TrySetBrush(fe, value, foreground: true)) return "前景色只支持支持文字的控件";
+                    break;
+                case "hoverFg":
+                case "hoverBg":
+                    EnsureHover(fe);
+                    if (prop == "hoverFg") _hover[fe].Fg = value;
+                    else _hover[fe].Bg = value;
+                    if (fe.IsMouseOver) ApplyHover(fe, true);
                     break;
                 case "bg":
                     if (!TrySetBrush(fe, value, foreground: false)) return "该控件没有背景色";
@@ -475,11 +514,14 @@ public static class Installer
                     SetItalic(fe, value is "1" or "true");
                     break;
                 case "underline":
-                    if (fe is TextBlock t3)
-                        t3.TextDecorations = value is "1" or "true"
-                            ? TextDecorations.Underline : null;
-                    else return "下划线只支持 TextBlock";
+                case "strikeout":
+                {
+                    var cur = _deco.TryGetValue(fe, out var d) ? d : default;
+                    bool on = value is "1" or "true";
+                    _deco[fe] = prop == "underline" ? (on, cur.S) : (cur.U, on);
+                    if (!ApplyDecorations(fe)) return "该控件没有可装饰的文字";
                     break;
+                }
                 case "value":
                     if (fe is RangeBase rb && double.TryParse(value, out var v)) rb.Value = v;
                     else return "该控件没有数值";
@@ -537,12 +579,14 @@ public static class Installer
                         TextBox tx => tx.Text,
                         PasswordBox pb => pb.Password,
                         HeaderedContentControl hc => hc.Header as string,
-                        ContentControl cc => cc.Content as string,
+                        ContentControl cc => cc.Content is TextBlock it ? it.Text : cc.Content as string,
                         _ => null,
                     };
                 case "windowTitle": return fe is Window w2 ? w2.Title : null;
                 case "toolTip": return fe.ToolTip as string;
                 case "fg": return BrushHex(ForegroundOf(fe));
+                case "hoverFg": return _hover.TryGetValue(fe, out var hf) ? hf.Fg : null;
+                case "hoverBg": return _hover.TryGetValue(fe, out var hb) ? hb.Bg : null;
                 case "bg": return BrushHex(BackgroundOf(fe));
                 case "x": return fe is Window wx ? wx.Left.ToString("0.###") : null;
                 case "y": return fe is Window wy ? wy.Top.ToString("0.###") : null;
@@ -575,7 +619,15 @@ public static class Installer
                         _ => null,
                     };
                 case "underline":
-                    return fe is TextBlock tb2 && tb2.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true ? "1" : "0";
+                {
+                    var tb2 = DecoTextBlock(fe, create: false);
+                    return tb2?.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Underline) == true ? "1" : "0";
+                }
+                case "strikeout":
+                {
+                    var tb2 = DecoTextBlock(fe, create: false);
+                    return tb2?.TextDecorations?.Any(d => d.Location == TextDecorationLocation.Strikethrough) == true ? "1" : "0";
+                }
                 case "value": return (fe as RangeBase)?.Value.ToString("0.###");
                 case "width": return fe.Width.ToString("0.###");
                 case "height": return fe.Height.ToString("0.###");
@@ -673,13 +725,37 @@ public static class Installer
             }), true);
     }
 
+    /// <summary>若元素在某个 ContentPresenter 里，返回它的 TemplatedParent（宿主控件）。</summary>
+    private static FrameworkElement? ContentHostOf(DependencyObject obj)
+    {
+        DependencyObject? cur = obj;
+        while (cur != null)
+        {
+            // 注意排除窗口模板的 ContentPresenter：树里所有元素都挂在它下面，
+            // 否则点任何文本都会归属到 Window。
+            if (cur is ContentPresenter cp
+                && cp.TemplatedParent is FrameworkElement host
+                && host is not Window
+                && _byElement.ContainsKey(host))
+                return host;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
     private static FrameworkElement? FindNodeOwner(DependencyObject? obj)
     {
         while (obj != null && obj is not FrameworkElement fe)
             obj = VisualTreeHelper.GetParent(obj);
         while (obj is FrameworkElement cur)
         {
-            if (_byElement.ContainsKey(cur)) return cur;
+            if (_byElement.ContainsKey(cur))
+            {
+                // 命中按钮/勾选框里的文字时，用户想选的是宿主控件，不是模板里的 TextBlock
+                var host = ContentHostOf(cur);
+                if (host != null && _byElement.ContainsKey(host)) return host;
+                return cur;
+            }
             obj = VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur);
             if (obj == null) break;
             while (obj != null && obj is not FrameworkElement) obj = VisualTreeHelper.GetParent(obj);
@@ -732,6 +808,107 @@ public static class Installer
             return true;
         }
         catch { return false; }
+    }
+
+    /// <summary>找到可装饰的 TextBlock：TextBlock 自身，或 ContentControl 的字符串内容被包成 TextBlock。</summary>
+    private static TextBlock? DecoTextBlock(FrameworkElement fe, bool create)
+    {
+        if (fe is TextBlock t) return t;
+        if (fe is ContentControl cc)
+        {
+            if (cc.Content is TextBlock inner) return inner;
+            if (create && cc.Content is string s)
+            {
+                var tb = new TextBlock { Text = s };   // 字体/前景色从父级继承，无需逐个复制
+                cc.Content = tb;
+                return tb;
+            }
+        }
+        return null;
+    }
+
+    private static bool ApplyDecorations(FrameworkElement fe)
+    {
+        var tb = DecoTextBlock(fe, create: true);
+        if (tb == null) return false;
+        var (u, s) = _deco.TryGetValue(fe, out var d) ? d : (false, false);
+        var col = new TextDecorationCollection();
+        if (u) col.Add(TextDecorations.Underline[0]);
+        if (s) col.Add(TextDecorations.Strikethrough[0]);
+        tb.TextDecorations = col.Count > 0 ? col : null;
+        return true;
+    }
+
+    private sealed class HoverState
+    {
+        public string Fg = "";
+        public string Bg = "";
+        public Brush? NormalFg;
+        public Brush? NormalBg;
+        public bool Active;
+    }
+
+    private static void EnsureHover(FrameworkElement fe)
+    {
+        if (_hover.ContainsKey(fe)) return;
+        _hover[fe] = new HoverState();
+        fe.MouseEnter += (_, _) => ApplyHover(fe, true);
+        fe.MouseLeave += (_, _) => ApplyHover(fe, false);
+    }
+
+    private static void ApplyHover(FrameworkElement fe, bool on)
+    {
+        if (!_hover.TryGetValue(fe, out var st)) return;
+        if (on)
+        {
+            if (st.Active) return;
+            st.NormalFg = ForegroundOf(fe);
+            st.NormalBg = BackgroundOf(fe);
+            st.Active = true;
+            if (st.Fg.Length > 0) TrySetBrush(fe, st.Fg, foreground: true);
+            if (st.Bg.Length > 0) TrySetBrush(fe, st.Bg, foreground: false);
+        }
+        else
+        {
+            if (!st.Active) return;
+            st.Active = false;
+            if (st.NormalFg != null) TrySetBrushBrush(fe, st.NormalFg, foreground: true);
+            if (st.NormalBg != null) TrySetBrushBrush(fe, st.NormalBg, foreground: false);
+        }
+    }
+
+    private static void TrySetBrushBrush(FrameworkElement fe, Brush brush, bool foreground)
+    {
+        try
+        {
+            if (foreground)
+            {
+                if (fe is TextBlock t) { t.Foreground = brush; return; }
+                if (fe is Control c) { c.Foreground = brush; return; }
+            }
+            else
+            {
+                if (fe is Window w) { w.Background = brush; return; }
+                if (fe is Border b) { b.Background = brush; return; }
+                if (fe is Panel p) { p.Background = brush; return; }
+                if (fe is Control c) { c.Background = brush; return; }
+            }
+        }
+        catch { }
+    }
+
+    private static FrameworkElement? FindAt(int screenX, int screenY)
+    {
+        foreach (Window win in Application.Current.Windows)
+        {
+            if (!win.IsVisible) continue;
+            var p = win.PointFromScreen(new Point(screenX, screenY));
+            if (p.X < 0 || p.Y < 0 || p.X > win.ActualWidth || p.Y > win.ActualHeight) continue;
+            var hit = VisualTreeHelper.HitTest(win, p)?.VisualHit;
+            var fe = FindNodeOwner(hit);
+            if (fe != null) return fe;
+        }
+        return null;
     }
 
     /// <summary>元素还在可视树上吗（切换节点/关窗口后旧引用会失效）。</summary>
@@ -808,6 +985,7 @@ public static class Installer
         public bool Bold { get; set; }
         public bool Italic { get; set; }
         public bool Underline { get; set; }
+        public bool Strikeout { get; set; }
     }
 
     public sealed class Node

@@ -291,6 +291,23 @@ WebSmoke/Viewport PASS、Python 27。
 验证：WpfSmoke 增加“选中即高亮：目标窗口画了红框”（读探针日志 `select-highlight: <id>`），43 项 PASS；
 WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 `select-highlight-skip`。
 
+## 5.17 下划线/删除线/悬浮态（2026-11-07）
+
+用户实测：下划线、删除线点了没反应；面板里没有悬浮态。
+
+| 能力 | 实现 |
+|---|---|
+| 下划线 / 删除线 | 统一走 `TextDecorations`：TextBlock 直接设；Button/CheckBox 等 ContentControl 的字符串 Content 会被包成 TextBlock（字体/前景色从父级继承），再设装饰。两个开关可叠加 |
+| 文本读写兼容 | 包装后 `text` 读写、树上的显示文本、字体信息都改为识别 `Content as TextBlock`，不会因为换内容而丢字 |
+| 悬浮态 | WPF 没有 QSS `:hover`：`MouseEnter` 记下原前景/背景色、`MouseLeave` 恢复；面板的“悬浮文字/悬浮背景”重新显示（`HoverEditable=true`） |
+| 命中归属 | 拾取/悬浮命中按钮里的文字时，归属到 ContentPresenter 的宿主控件（Button），不是模板 TextBlock；排除窗口模板的 ContentPresenter，避免全归到 Window |
+| XAML 回写 | `underline/strikeout` 只允许 TextBlock 写 `TextDecorations`；Button 等运行时包装的不写（否则生成非法 XAML），进 `Skipped`；悬浮态需要 Style Trigger，暂不回写 |
+
+测试：WpfSmoke **47 项**（下划线、删除线叠加、悬浮生效/离开恢复、命中宿主控件），WpfHostSmoke 17 项。
+
+仍不支持（UI 上已隐藏或明确拒绝）：TextBlock 背景色（无 Background）、Button 圆角（无 CornerRadius）、
+边框/阴影/内边距（面板暂无对应编辑器）。这些需要 WPF 专用的 Style/Template 通道，后续单独做。
+
 ## 六、测试计划
 
 | 层 | 内容 |
