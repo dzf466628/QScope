@@ -7,7 +7,7 @@
   "assembly": "QScope.Arch.Html.dll",
   "kind": "web",
   "badge": "HTML",
-  "badgeColor": "#3B82F6",
+  "badgeColor": "#C2410C",
   "dependencies": [
     { "id": "qscope.sdk", "mode": "shell", "version": "1.0.3" }
   ]

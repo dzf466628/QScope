@@ -176,6 +176,21 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 宿主保存一直等到超时 | `WaitForLogAsync` 超时要返回 `null`；返回空串会被宿主当成有结果 |
 | 启动到了 bin 里另一个 exe | 产物定位必须按 csproj `AssemblyName` 匹配，找不到就构建，不要取“任意最新 exe” |
 | 新架构的选中/悬停高亮各画各的 | 统一规范：选中 `#FF3296`、悬停 `#3B82F6`，1.5px 虚线；不要用实线粗框 |
+| 工程卡片徽标按标签文字写 DataTrigger | 颜色必须由包自己声明：`arch.json` 的 `badgeColor`；宿主按 kind 读，改文案/加架构都不用改 XAML |
+
+## 工程卡片徽标配色
+
+`arch.json` 必填 `badgeColor`（`#RRGGBB`），主壳用 `ArchitectureRegistry.BadgeColorFor(kind)` 读取；
+缺省或非法值回退中性灰 `#5F5E5A`。当前四个包的分配：
+
+| 架构 | badgeColor | 依据 | 白字对比度 |
+|---|---|---|---|
+| PyQt | `#3776AB` | Python 官方蓝 | 4.84 |
+| WPF | `#512BD4` | .NET 官方紫 | 7.94 |
+| HTML | `#C2410C` | HTML5 橙加深 | 5.18 |
+| Android | `#2E7D32` | Android 绿加深 | 5.13 |
+
+新增架构：选一个与上表色相明显不同的颜色，并保证白字对比度 ≥ 4.5。宿主不写死任何 kind 分支。
 
 ---
 

@@ -252,6 +252,22 @@ public static class ArchitectureRegistry
     }
 
     /// <summary>工程卡片徽标文字；认不出的 kind 返回 null，由调用方决定兜底文案。</summary>
+    /// <summary>未知架构的徽标兜底色（中性灰）。</summary>
+    public const string DefaultBadgeColor = "#5F5E5A";
+
+    /// <summary>
+    /// 徽标底色：由功能包清单自己声明（arch.json 的 badgeColor），
+    /// 主壳不再按 Kind 写死分支——新增架构不用回来改宿主。
+    /// </summary>
+    public static string BadgeColorFor(string? kind)
+    {
+        string color = FindByKind(kind)?.Manifest.BadgeColor ?? "";
+        if (color.Length == 7 && color[0] == '#'
+            && color.Skip(1).All(Uri.IsHexDigit))
+            return color;
+        return DefaultBadgeColor;
+    }
+
     public static string? BadgeFor(string? kind)
     {
         var badge = FindByKind(kind)?.Manifest.Badge;

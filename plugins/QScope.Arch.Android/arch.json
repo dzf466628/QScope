@@ -7,7 +7,7 @@
   "assembly": "QScope.Arch.Android.dll",
   "kind": "android",
   "badge": "Android",
-  "badgeColor": "#2F5FA8",
+  "badgeColor": "#2E7D32",
   "dependencies": [
     { "id": "qscope.sdk", "version": "5", "mode": "shell" }
   ]

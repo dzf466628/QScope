@@ -617,9 +617,10 @@ internal static class ScenesWeb
             }
         }
 
-        // ---------- 首页工程卡片的类型徽章（用户反馈"背景不同看不出来"） ----------
-        // 用真实 DataTemplate 渲染三张卡片（PyQt / HTML / 安卓），截图 + 断言徽章底色:
-        // PyQt 深玫红 #C9244D、HTML 深绿 #1F7A5A、安卓蓝紫 #2F5FA8——色相拉开，白字对比够。
+        // ---------- 首页工程卡片的类型徽章 ----------
+        // 用真实 DataTemplate 渲染四张卡片（PyQt / HTML / 安卓 / WPF），断言徽章底色:
+        // PyQt 蓝 #3776AB、HTML 橙 #C2410C、安卓绿 #2E7D32、WPF 紫 #512BD4；
+        // 颜色来自各包 arch.json 的 badgeColor，宿主不再按 Kind 写死。
         RenderKindBadges();
     }
 
@@ -639,14 +640,18 @@ internal static class ScenesWeb
         {
             Path = @"C://demo//ceshiAndroid", Name = "ceshiAndroid", Kind = "android",
         });
+        var wpf = new ProjectCard(new ProjectRecord
+        {
+            Path = @"C://demo//wpf_demo", Name = "wpf_demo", Kind = "wpf", Entry = "WpfDemo.csproj",
+        });
         var host = new System.Windows.Controls.Grid();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             host.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition());
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             var cp = new System.Windows.Controls.ContentPresenter
             {
-                Content = i == 0 ? pyqt : i == 1 ? web : (object)android,
+                Content = i == 0 ? pyqt : i == 1 ? web : i == 2 ? (object)android : wpf,
                 ContentTemplate = tpl,
                 Margin = new Thickness(6),
             };
@@ -659,25 +664,26 @@ internal static class ScenesWeb
             Padding = new Thickness(10),
             Child = host,
         };
-        host.Measure(new Size(1140, 260));
-        host.Arrange(new Rect(0, 0, 1140, 260));
-        bg.Measure(new Size(1160, 280));
-        bg.Arrange(new Rect(0, 0, 1160, 280));
+        host.Measure(new Size(1480, 260));
+        host.Arrange(new Rect(0, 0, 1480, 260));
+        bg.Measure(new Size(1500, 280));
+        bg.Arrange(new Rect(0, 0, 1500, 280));
         host.UpdateLayout();
 
         var badgePyqt = FindKindBadge(host, 0);
         var badgeWeb = FindKindBadge(host, 1);
         var badgeAndroid = FindKindBadge(host, 2);
-        Ctx.Check("首页徽章：PyQt 深玫红实色底（#C9244D）",
-            badgePyqt == "#FFC9244D", "实际 " + badgePyqt);
-        Ctx.Check("首页徽章：HTML 深绿实色底（#1F7A5A）",
-            badgeWeb == "#FF1F7A5A", "实际 " + badgeWeb);
-        Ctx.Check("首页徽章：安卓蓝紫实色底（#2F5FA8）",
-            badgeAndroid == "#FF2F5FA8", "实际 " + badgeAndroid);
+        var badgeWpf = FindKindBadge(host, 3);
+        Ctx.Check("首页徽章：PyQt 蓝（#3776AB）", badgePyqt == "#FF3776AB", "实际 " + badgePyqt);
+        Ctx.Check("首页徽章：HTML 橙（#C2410C）", badgeWeb == "#FFC2410C", "实际 " + badgeWeb);
+        Ctx.Check("首页徽章：Android 绿（#2E7D32）", badgeAndroid == "#FF2E7D32", "实际 " + badgeAndroid);
+        Ctx.Check("首页徽章：WPF 紫（#512BD4）", badgeWpf == "#FF512BD4", "实际 " + badgeWpf);
+        Ctx.Check("首页徽章：四框架颜色互不相同",
+            new[] { badgePyqt, badgeWeb, badgeAndroid, badgeWpf }.Distinct().Count() == 4);
         Ctx.Check("首页徽章：Android 卡片显示 Android 而不是 PyQt",
             android.KindLabel == "Android", "实际 " + android.KindLabel);
 
-        Ctx.Element("card-badges", bg, 1160);
+        Ctx.Element("card-badges", bg, 1500);
     }
 
     /// <summary>在卡片模板里找类型徽章的 Border，返回其背景色字符串。</summary>

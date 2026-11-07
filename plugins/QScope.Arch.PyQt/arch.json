@@ -7,7 +7,7 @@
   "assembly": "QScope.Arch.PyQt.dll",
   "kind": "pyqt",
   "badge": "PyQt",
-  "badgeColor": "#FF3296",
+  "badgeColor": "#3776AB",
   "dependencies": [
     { "id": "qscope.sdk", "mode": "shell", "version": "1.0.3" }
   ]

@@ -20,6 +20,24 @@ public sealed class ProjectCard
     {
         Record = record;
         ThumbSource = LoadThumb(ProjectStore.ThumbnailPath(record.Path));
+        BadgeBrush = CreateBrush(ArchitectureRegistry.BadgeColorFor(record.Kind));
+    }
+
+    /// <summary>徽标底色，来自功能包清单；未知架构用中性灰。</summary>
+    public Brush BadgeBrush { get; }
+
+    private static Brush CreateBrush(string hex)
+    {
+        try
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            brush.Freeze();
+            return brush;
+        }
+        catch
+        {
+            return new SolidColorBrush(Color.FromRgb(0x5F, 0x5E, 0x5A));
+        }
     }
 
     public string Name => Record.DisplayName;

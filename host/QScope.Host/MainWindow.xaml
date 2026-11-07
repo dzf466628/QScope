@@ -57,7 +57,8 @@
                                  颜色差（玫红 vs 绿），缩略图上一眼分不出——用户反馈"看不出来"。
                                  现在 PyQt 深玫红 / HTML 深绿，色相拉开且白字对比够。 -->
                             <Border x:Name="KindBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                    Margin="8,8,0,0" CornerRadius="4" Padding="7,2" Background="#C9244D">
+                                    Margin="8,8,0,0" CornerRadius="4" Padding="7,2"
+                                    Background="{Binding BadgeBrush}">
                                 <TextBlock x:Name="KindText" Text="{Binding KindLabel}"
                                            FontSize="10" FontWeight="SemiBold" Foreground="White"/>
                             </Border>
@@ -87,14 +88,6 @@
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Pinned}" Value="True">
                     <Setter TargetName="PinBadge" Property="Visibility" Value="Visible"/>
-                </DataTrigger>
-                <!-- HTML 工程换绿色徽章底，一眼区分（PyQt = 深玫红 #C9244D） -->
-                <DataTrigger Binding="{Binding KindLabel}" Value="HTML">
-                    <Setter TargetName="KindBadge" Property="Background" Value="#1F7A5A"/>
-                </DataTrigger>
-                <!-- Android 工程：蓝紫底，和 PyQt 的玫红、HTML 的绿拉开色相 -->
-                <DataTrigger Binding="{Binding KindLabel}" Value="Android">
-                    <Setter TargetName="KindBadge" Property="Background" Value="#2F5FA8"/>
                 </DataTrigger>
                 <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
                     <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
