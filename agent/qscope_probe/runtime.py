@@ -1479,8 +1479,10 @@ class ProbeRuntime:
     # QSS 覆盖键 → 属性名：撤销这些属性时移除覆盖即回到原状
     _QSS_KEY_OF_PROP = {
         "fg": "color", "bg": "background-color",
-        "fontSize": "font-size", "bold": "font-weight", "italic": "font-style",
+        "fontSize": "font-size", "fontFamily": "font-family",
+        "bold": "font-weight", "italic": "font-style",
         "underline": "text-decoration", "strikeout": "text-decoration",
+        "radius": "border-radius",
     }
     _FONT_PROPS = ("fontSize", "bold", "italic", "underline", "strikeout")
     # 状态样式（:hover / 滚动条子控件）属性的撤销映射：prop → (状态组, QSS 键)
@@ -1550,6 +1552,14 @@ class ProbeRuntime:
                 group, key = self._STATE_KEY_OF_PROP[prop]
                 cur = ((self._state_overrides.get(w) or {}).get(group) or {}).get(key)
                 return None if cur is None else ("state", group, key, cur)
+            if prop == "radius":
+                cur = (self._style_overrides.get(w) or {}).get("border-radius")
+                return None if cur is None else ("css", "border-radius", cur)
+            if prop == "fontFamily":
+                cur = (self._style_overrides.get(w) or {}).get("font-family")
+                if cur is None:
+                    return None
+                return ("fontfamily", w.font().family(), cur)
             if prop == "fontSize":
                 cur = (self._style_overrides.get(w) or {}).get("font-size")
                 if cur is None:
@@ -1579,6 +1589,9 @@ class ProbeRuntime:
                 return str(round(float(op()), 3)) if callable(op) else _UNSUPPORTED
             if prop == "enabled":
                 return "1" if w.isEnabled() else "0"
+            if prop == "visible":
+                vis = getattr(w, "isVisible", None)
+                return ("1" if vis() else "0") if callable(vis) else _UNSUPPORTED
             if prop == "checked":
                 getter = getattr(w, "isChecked", None)
                 return ("1" if getter() else "0") if callable(getter) else _UNSUPPORTED
@@ -1634,6 +1647,11 @@ class ProbeRuntime:
             st = self._state_overrides.setdefault(w, {}).setdefault(old[1], {})
             st[old[2]] = old[3]
             self._apply_overrides(w)
+        elif isinstance(old, tuple) and old[0] == "fontfamily":
+            self._set_font(w, family=old[1])
+            ov = self._style_overrides.setdefault(w, {})
+            ov["font-family"] = old[2]
+            self._apply_overrides(w)
         elif isinstance(old, tuple) and old[0] == "font":
             self._set_font_attr(w, prop, old[1])
             ov = self._style_overrides.setdefault(w, {})
@@ -1654,6 +1672,8 @@ class ProbeRuntime:
                 return old[3]
             if old[0] == "font":
                 return str(old[1]) if prop == "fontSize" else ("1" if old[1] else "0")
+            if old[0] == "fontfamily":
+                return old[2]
         return str(old)
 
     def _push_undo(self, w, prop: str) -> None:

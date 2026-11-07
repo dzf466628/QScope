@@ -75,6 +75,23 @@ checks["全部撤销后改动记录已清空"] = len(rt._user_changes) == 0
 checks["无可撤销时不误改"] = rt.apply_unset(lab, "fg") is False
 
 # 8) 读不到原值的属性不进撤销历史（否则会出现"撤销了但没还原"的假象）
+# 7b) fontFamily / radius：首次改动也要能撤销（这两个此前漏了撤销栈）
+rt.handle_set(f"{hexid}:fontFamily:Arial")
+checks["fontFamily 生效（font-family 覆盖）"] = "font-family" in lab.styleSheet()
+rt.handle_unset(f"{hexid}:fontFamily")
+checks["fontFamily 撤销无覆盖残留"] = "font-family" not in lab.styleSheet()
+
+rt.handle_set(f"{hexid}:radius:12")
+checks["radius 生效（border-radius 覆盖）"] = "border-radius: 12px" in lab.styleSheet()
+rt.handle_unset(f"{hexid}:radius")
+checks["radius 首改撤销回到原样式"] = lab.styleSheet() == base_ss
+
+# 7c) visible：隐藏/恢复（此前撤销栈漏了可见性）
+rt.handle_set(f"{hexid}:visible:0")
+checks["visible 隐藏生效"] = not lab.isVisible()
+rt.handle_unset(f"{hexid}:visible")
+checks["visible 撤销恢复显示"] = lab.isVisible()
+
 # 8) 不支持的属性不进撤销历史（svgStroke 只在 SVG 文本时可用，常态读不到原值）
 rt.handle_set(f"{hexid}:svgStroke:#FF0000")
 checks["不支持撤销的属性不进历史"] = "svgStroke" not in (rt._undo_history.get(lab) or {})
