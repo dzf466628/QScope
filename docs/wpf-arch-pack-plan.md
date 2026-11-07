@@ -422,6 +422,23 @@ Python 27；工程库仍为 3 个。仍未处理：重复保存后 TextBlock 背
 
 仍未处理：关闭阴影/删除圆角模板的源码回写（需要删除已有的属性元素）；带子元素的非自闭合标签结构补丁。
 
+## 5.25 选中高亮全架构统一（2026-11-08）
+
+以 Qt 探针的现有视觉为基准，统一三套架构在目标程序里的高亮：
+
+| 状态 | 颜色 | 线型 | 实现 |
+|---|---|---|---|
+| 树选中 | `#FF3296` | 1.5px 虚线 | Qt overlay；WPF Adorner；网页定位闪烁 |
+| 拾取悬停 | `#3B82F6` | 1.5px 虚线 | Qt `QEvent.MouseMove`；WPF `PreviewMouseMove`；网页 `mousemove` |
+
+- WPF：`PickBox` 从 2px 实线红改为 1.5px 虚线，按状态传色；拾取点击后保持选中色；
+- 网页：overlay 从 2px 实线 + 10% 填充改为 1.5px 虚线、无填充，悬停蓝 / 定位闪烁粉；
+- Qt：原本就是该规范，未改动；
+- Android：设备端没有 overlay 通道（只有坐标拾取），本轮不伪造；若需要，得做“截图叠加”方案。
+
+测试：WpfSmoke **71 项**（新增选中/悬停颜色断言），WpfHostSmoke 30；HostSmoke/UiSmoke/WebSmoke/
+Viewport/Python 全绿（Viewport 有一次 WebView2 清理卡住，单跑通过，属既有环境抖动）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

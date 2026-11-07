@@ -179,6 +179,18 @@ internal static class Program
                 && n.Fg == "#00FF00" && n.Bg == "#112233");
         }, 8_000);
         Check("悬浮态：前景/背景生效", hoverOk);
+        string probeLog = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_" + session.Session + ".log");
+        bool hoverBoxOk = WaitUntil(() =>
+        {
+            try
+            {
+                return File.Exists(probeLog) && File.ReadAllText(probeLog)
+                    .Contains("hover-highlight: ", StringComparison.Ordinal)
+                    && File.ReadAllText(probeLog).Contains("#3B82F6", StringComparison.Ordinal);
+            }
+            catch { return false; }
+        }, 4_000);
+        Check("高亮样式与 Qt 统一（悬停 #3B82F6）", hoverBoxOk);
 
         var hoverOff = SendAndWait(session, "HOVER_OFF");
         var backNode = hoverOff == null ? null : Flatten(hoverOff)
@@ -343,7 +355,6 @@ internal static class Program
         Check("选中预览：PNG 头正确",
             previewSig.Length == 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
 
-        string probeLog = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_" + session.Session + ".log");
         bool highlightOk = WaitUntil(() =>
         {
             try { return File.Exists(probeLog) && File.ReadAllText(probeLog)
@@ -351,8 +362,10 @@ internal static class Program
             catch { return false; }
         }, 4_000);
         string logText = File.Exists(probeLog) ? File.ReadAllText(probeLog) : "";
-        Check("选中即高亮：目标窗口画了红框", highlightOk,
+        Check("选中即高亮：目标窗口画了框", highlightOk,
             logText.Contains("select-highlight-skip", StringComparison.Ordinal) ? "no adorner layer" : "no log");
+        Check("高亮样式与 Qt 统一（选中 #FF3296）",
+            logText.Contains("select-highlight: " + titleNode.Id + " #FF3296", StringComparison.Ordinal));
 
         // ---- M4：缩略图与拾取 ----
         string thumb = Path.Combine(Path.GetTempPath(), "wpf-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");

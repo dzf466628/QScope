@@ -175,6 +175,7 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 连续改多个属性，部分不生效 | 命令通道若是“覆盖写文件 + 定时轮询”，中间命令会被吃掉；必须追加队列（`序号|命令`）按序消费 |
 | 宿主保存一直等到超时 | `WaitForLogAsync` 超时要返回 `null`；返回空串会被宿主当成有结果 |
 | 启动到了 bin 里另一个 exe | 产物定位必须按 csproj `AssemblyName` 匹配，找不到就构建，不要取“任意最新 exe” |
+| 新架构的选中/悬停高亮各画各的 | 统一规范：选中 `#FF3296`、悬停 `#3B82F6`，1.5px 虚线；不要用实线粗框 |
 
 ---
 

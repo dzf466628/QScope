@@ -396,24 +396,26 @@
     if (ov && ov.isConnected) return ov;
     ov = document.createElement("div");
     ov.setAttribute("data-qscope", "1"); // 枚举时排除
+    // 与 Qt/WPF 统一：1.5px 虚线；悬停蓝、选中/定位粉
     ov.style.cssText = "position:fixed;pointer-events:none;display:none;z-index:2147483647;" +
-                       "border:2px solid #FF3296;background:rgba(255,50,150,.10);margin:0;padding:0;";
+                       "border:1.5px dashed #3B82F6;background:transparent;margin:0;padding:0;box-sizing:border-box;";
     var host = document.body || document.documentElement;
     if (!host) return null;
     host.appendChild(ov);
     return ov;
   }
 
-  function showOverlay(el) {
+  function showOverlay(el, color) {
     var o = ensureOverlay();
     if (!o) return;
     var r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) { o.style.display = "none"; return; }
+    o.style.borderColor = color || "#3B82F6";   // 悬停蓝、选中/定位粉
     o.style.display = "block";
-    o.style.left = (r.x - 2) + "px";
-    o.style.top = (r.y - 2) + "px";
-    o.style.width = (r.width + 4) + "px";
-    o.style.height = (r.height + 4) + "px";
+    o.style.left = (r.x - 1.5) + "px";
+    o.style.top = (r.y - 1.5) + "px";
+    o.style.width = (r.width + 3) + "px";
+    o.style.height = (r.height + 3) + "px";
   }
 
   function hideOverlay() { if (ov) ov.style.display = "none"; }
@@ -478,7 +480,7 @@
     var el = resolve(path);
     if (!el) return { ok: false, err: "not found" };
     el.scrollIntoView({ block: "center", behavior: "instant" });
-    showOverlay(el);
+    showOverlay(el, "#FF3296");
     setTimeout(hideOverlay, 1600);
     return { ok: true };
   }

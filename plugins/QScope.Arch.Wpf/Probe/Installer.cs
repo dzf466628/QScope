@@ -38,6 +38,9 @@ public static class Installer
     private static bool _picking;
     private static bool _pickHandlerReady;
     private static Adorner? _pickAdorner;
+    // 与 Qt 架构统一：选中 #FF3296、悬停 #3B82F6，1.5px 虚线
+    private static readonly Color SelectHighlight = Color.FromRgb(0xFF, 0x32, 0x96);
+    private static readonly Color HoverHighlight = Color.FromRgb(0x3B, 0x82, 0xF6);
     private static FrameworkElement? _hoverElement;
     private static FrameworkElement? _selectedElement;   // 树选中的元素：非拾取状态也画红框
     /// 下划线/删除线状态（框架没有统一的“文本装饰”抽象，TextBlock 才有 TextDecorations）
@@ -288,7 +291,7 @@ public static class Installer
             _picking = false;
             _hoverElement = null;
             try { Mouse.OverrideCursor = null; } catch { }
-            if (_selectedElement != null && IsAlive(_selectedElement)) ShowAdorner(_selectedElement);
+            if (_selectedElement != null && IsAlive(_selectedElement)) ShowAdorner(_selectedElement, SelectHighlight);
             else RemoveAdorner();
             Log("pick off");
             return;
@@ -300,7 +303,9 @@ public static class Installer
             {
                 _selectedElement = fe;
                 RenderElement(fe, parts[2]);
-                Log(ShowAdorner(fe) ? "select-highlight: " + parts[1] : "select-highlight-skip: " + parts[1]);
+                Log(ShowAdorner(fe, SelectHighlight)
+                    ? $"select-highlight: {parts[1]} #FF3296"
+                    : "select-highlight-skip: " + parts[1]);
             }
             return;
         }
@@ -316,7 +321,12 @@ public static class Installer
             if (hp.Length == 3 && int.TryParse(hp[1], out int hx) && int.TryParse(hp[2], out int hy))
             {
                 var fe = FindAt(hx, hy);
-                if (fe != null) { ApplyHover(fe, true); Log("hover: " + (_byElement.TryGetValue(fe, out var hid) ? hid : "?")); }
+                if (fe != null)
+                {
+                    ApplyHover(fe, true);
+                    ShowAdorner(fe, HoverHighlight);
+                    Log("hover-highlight: " + (_byElement.TryGetValue(fe, out var hid) ? hid : "?") + " #3B82F6");
+                }
                 DumpTree();
             }
             return;
@@ -1056,7 +1066,7 @@ public static class Installer
                 var fe = FindNodeOwner(e.OriginalSource as DependencyObject);
                 if (fe == null || ReferenceEquals(fe, _hoverElement)) return;
                 _hoverElement = fe;
-                ShowAdorner(fe);
+                ShowAdorner(fe, HoverHighlight);
             }), true);
     }
 
@@ -1128,20 +1138,20 @@ public static class Installer
             var payload = new { id, cls = fe.GetType().Name, name = TextOf(fe) };
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json"),
                 JsonSerializer.Serialize(payload));
-            ShowAdorner(fe);
+            ShowAdorner(fe, SelectHighlight);
             Log("picked: " + id + " " + payload.cls);
         }
         catch (Exception ex) { Log("pick emit failed: " + ex.Message); }
     }
 
-    private static bool ShowAdorner(FrameworkElement fe)
+    private static bool ShowAdorner(FrameworkElement fe, Color color)
     {
         try
         {
             RemoveAdorner();
             var layer = AdornerLayer.GetAdornerLayer(fe);
             if (layer == null) return false;
-            _pickAdorner = new PickBox(fe);
+            _pickAdorner = new PickBox(fe, color);
             layer.Add(_pickAdorner);
             return true;
         }
@@ -1269,11 +1279,23 @@ public static class Installer
 
     private sealed class PickBox : Adorner
     {
-        public PickBox(UIElement adorned) : base(adorned) { IsHitTestVisible = false; }
+        private readonly Color _color;
+        public PickBox(UIElement adorned, Color color) : base(adorned)
+        {
+            _color = color;
+            IsHitTestVisible = false;
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
+            // 与 Qt 探针一致：1.5px 虚线，内缩半个线宽避免被裁掉
             var r = new Rect(AdornedElement.RenderSize);
-            dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0x33, 0x5E)), 2), r);
+            r.Inflate(-0.75, -0.75);
+            var pen = new Pen(new SolidColorBrush(_color), 1.5)
+            {
+                DashStyle = new DashStyle(new double[] { 4, 3 }, 0),
+            };
+            dc.DrawRectangle(null, pen, r);
         }
     }
 
