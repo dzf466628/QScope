@@ -6,6 +6,7 @@ internal static class Entry
         Ctx.Init();
         try { ScenesQt.Run(); } catch (System.Exception ex) { System.Console.WriteLine("SCENE-QT-ERROR|" + ex); }
         try { ScenesWeb.Run(); } catch (System.Exception ex) { System.Console.WriteLine("SCENE-WEB-ERROR|" + ex); }
+        try { ScenesColorPicker.Run(); } catch (System.Exception ex) { System.Console.WriteLine("SCENE-COLOR-ERROR|" + ex); }
         System.Console.WriteLine("RESULT|" + Ctx.Dump());
 
         // 双击 exe（交互式控制台）时停一下：否则窗口一闪而过，用户以为"打不开"——

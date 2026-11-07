@@ -162,8 +162,9 @@ internal static class ScenesWeb
             pc.Arrange(new Rect(0, 0, 360, Math.Max(1, pc.DesiredSize.Height)));
             pc.UpdateLayout();
             Ctx.Element("dlg-07-取色器", pc, 380);
-            Ctx.Check("取色器：有预设色块 + RGB 滑杆",
-                Ctx.Count<Border>(pc) >= 8 && Ctx.Count<Slider>(pc) == 3);
+            Ctx.Check("取色器：有 40 色色板 + SV/色相控件（无 RGB 滑杆）",
+                Ctx.Count<Border>(pc) >= 40 && Ctx.Count<Slider>(pc) == 0,
+                $"borders={Ctx.Count<Border>(pc)} sliders={Ctx.Count<Slider>(pc)}");
         }
         catch (Exception ex) { Ctx.Check("取色器：可离屏渲染", false, ex.Message); }
 

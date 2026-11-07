@@ -127,23 +127,23 @@ IEnumerable<UiNode> AllNodes(UiNode n)
     yield return n;
     foreach (var c in n.Children ?? new()) foreach (var k in AllNodes(c)) yield return k;
 }
-var hoverTarget = snap!.Windows.SelectMany(w => AllNodes(w))
+var hoverTarget = snap!.Windows!.SelectMany(w => AllNodes(w))
     .FirstOrDefault(n => n.Cls == "QPushButton");
 if (hoverTarget != null)
 {
-    session.SendCommand($"SET:{hoverTarget.Id[1..]}:hoverBg:#336699");
-    session.SendCommand($"SET:{hoverTarget.Id[1..]}:hoverFg:#FFFFFF");
+    session.SendCommand($"SET:{hoverTarget!.Id[1..]}:hoverBg:#336699");
+    session.SendCommand($"SET:{hoverTarget!.Id[1..]}:hoverFg:#FFFFFF");
     var swHover = System.Diagnostics.Stopwatch.StartNew();
     while (swHover.ElapsedMilliseconds < 8000)
     {
         session.SendCommand("TREE");
         Thread.Sleep(300);
-        var again = snap!.Windows.SelectMany(w => AllNodes(w))
-            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        var again = snap!.Windows!.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget!.Id);
         if (again?.HoverBg == "#336699" && again?.HoverFg == "#FFFFFF") { hoverOk = true; break; }
     }
-    var againDbg = snap!.Windows.SelectMany(w => AllNodes(w))
-        .FirstOrDefault(n => n.Id == hoverTarget.Id);
+    var againDbg = snap!.Windows!.SelectMany(w => AllNodes(w))
+        .FirstOrDefault(n => n.Id == hoverTarget!.Id);
     hoverDetail = $"{hoverTarget.HoverBg}/{hoverTarget.HoverFg} ss={againDbg?.StyleSheet ?? "null"}";
 }
 Console.WriteLine($"  [{(hoverOk ? "+OK" : "FAIL")}] 悬浮态 SET 生效并回显" + (hoverOk ? "" : $"：{hoverDetail}"));
@@ -153,15 +153,15 @@ bool hoverUndoOk = false;
 string hoverUndoDetail = "";
 if (hoverOk)
 {
-    session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:hoverBg");
-    session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:hoverFg");
+    session.SendCommand($"UNSET:{hoverTarget!.Id[1..]}:hoverBg");
+    session.SendCommand($"UNSET:{hoverTarget!.Id[1..]}:hoverFg");
     var swUndo = System.Diagnostics.Stopwatch.StartNew();
     while (swUndo.ElapsedMilliseconds < 8000)
     {
         session.SendCommand("TREE");
         Thread.Sleep(300);
-        var after = snap!.Windows.SelectMany(w => AllNodes(w))
-            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        var after = snap!.Windows!.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget!.Id);
         if (string.IsNullOrEmpty(after?.HoverBg) && string.IsNullOrEmpty(after?.HoverFg))
         { hoverUndoOk = true; break; }
         hoverUndoDetail = $"{after?.HoverBg}/{after?.HoverFg}";
@@ -173,30 +173,30 @@ if (hoverOk)
 bool layoutUndoOk = false;
 string layoutUndoDetail = "no target";
 {
-    var layTarget = snap!.Windows.SelectMany(w => AllNodes(w))
-        .FirstOrDefault(n => n.Id == hoverTarget.Id);
+    var layTarget = snap!.Windows!.SelectMany(w => AllNodes(w))
+        .FirstOrDefault(n => n.Id == hoverTarget!.Id);
     int oldSpacing = (int)Math.Round((double)(layTarget?.ParentLayout?.Spacing ?? -1));
-    session.SendCommand($"SET:{hoverTarget.Id[1..]}:spacing:20");
+    session.SendCommand($"SET:{hoverTarget!.Id[1..]}:spacing:20");
     var swLay = System.Diagnostics.Stopwatch.StartNew();
     int applied = -1;
     while (swLay.ElapsedMilliseconds < 8000)
     {
         session.SendCommand("TREE");
         Thread.Sleep(300);
-        var after = snap!.Windows.SelectMany(w => AllNodes(w))
-            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        var after = snap!.Windows!.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget!.Id);
         applied = (int)Math.Round((double)(after?.ParentLayout?.Spacing ?? -1));
         if (applied == 20) break;
     }
     if (applied == 20)
     {
-        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:spacing");
+        session.SendCommand($"UNSET:{hoverTarget!.Id[1..]}:spacing");
         while (swLay.ElapsedMilliseconds < 12000)
         {
             session.SendCommand("TREE");
             Thread.Sleep(300);
-            var back = snap!.Windows.SelectMany(w => AllNodes(w))
-                .FirstOrDefault(n => n.Id == hoverTarget.Id);
+            var back = snap!.Windows!.SelectMany(w => AllNodes(w))
+                .FirstOrDefault(n => n.Id == hoverTarget!.Id);
             int now = (int)Math.Round((double)(back?.ParentLayout?.Spacing ?? -1));
             if (now == oldSpacing) { layoutUndoOk = true; break; }
             layoutUndoDetail = $"now={now} old={oldSpacing}";
@@ -210,7 +210,7 @@ string layoutUndoDetail = "no target";
 bool imageUndoOk = false;
 string imageUndoDetail = "no QLabel";
 {
-    var imgTarget = snap!.Windows.SelectMany(w => AllNodes(w))
+    var imgTarget = snap!.Windows!.SelectMany(w => AllNodes(w))
         .FirstOrDefault(n => n.Cls == "QLabel");
     string pngPath = Path.Combine(Path.GetTempPath(), "qscope_px_" + Guid.NewGuid().ToString("N")[..6] + ".png");
     File.WriteAllBytes(pngPath, Convert.FromBase64String(
@@ -224,7 +224,7 @@ string imageUndoDetail = "no QLabel";
         {
             session.SendCommand("TREE");
             Thread.Sleep(300);
-            var after = snap!.Windows.SelectMany(w => AllNodes(w))
+            var after = snap!.Windows!.SelectMany(w => AllNodes(w))
                 .FirstOrDefault(n => n.Id == imgTarget.Id);
             if (after?.HasPixmap == true) { set = true; break; }
         }
@@ -235,7 +235,7 @@ string imageUndoDetail = "no QLabel";
             {
                 session.SendCommand("TREE");
                 Thread.Sleep(300);
-                var back = snap!.Windows.SelectMany(w => AllNodes(w))
+                var back = snap!.Windows!.SelectMany(w => AllNodes(w))
                     .FirstOrDefault(n => n.Id == imgTarget.Id);
                 if (back?.HasPixmap != true) { imageUndoOk = true; break; }
             }
@@ -251,27 +251,27 @@ bool setManyOk = false;
 string setManyDetail = "no target";
 {
     string manyJson = "[[\"fg\",\"#FF8800\"],[\"radius\",\"8\"]]";
-    session.SendCommand($"SETMANY:{hoverTarget.Id[1..]}:{manyJson}");
+    session.SendCommand($"SETMANY:{hoverTarget!.Id[1..]}:{manyJson}");
     var swMany = System.Diagnostics.Stopwatch.StartNew();
     while (swMany.ElapsedMilliseconds < 8000)
     {
         session.SendCommand("TREE");
         Thread.Sleep(300);
-        var after = snap!.Windows.SelectMany(w => AllNodes(w))
-            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        var after = snap!.Windows!.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget!.Id);
         if (after?.Fg == "#FF8800" && after?.Radius == "8") { setManyOk = true; break; }
         setManyDetail = $"{after?.Fg}/{after?.Radius}";
     }
     if (setManyOk)
     {
-        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:fg");
-        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:radius");
+        session.SendCommand($"UNSET:{hoverTarget!.Id[1..]}:fg");
+        session.SendCommand($"UNSET:{hoverTarget!.Id[1..]}:radius");
         while (swMany.ElapsedMilliseconds < 12000)
         {
             session.SendCommand("TREE");
             Thread.Sleep(300);
-            var back = snap!.Windows.SelectMany(w => AllNodes(w))
-                .FirstOrDefault(n => n.Id == hoverTarget.Id);
+            var back = snap!.Windows!.SelectMany(w => AllNodes(w))
+                .FirstOrDefault(n => n.Id == hoverTarget!.Id);
             if (string.IsNullOrEmpty(back?.Radius) || back?.Radius == "0") { break; }
         }
     }

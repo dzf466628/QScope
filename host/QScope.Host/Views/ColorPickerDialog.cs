@@ -1,33 +1,38 @@
 // Copyright (C) 2026 dudu <https://duadu.cc>
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using QScope.Host.Services;
 
 namespace QScope.Host.Views;
 
 /// <summary>
-/// 深色风格取色弹窗：预设色板 + R/G/B 滑杆 + 实时预览。
+/// 取色对话框：SV 色盘 + 色相条 + 可编辑 Hex + 40 色相色板 + 我的颜色 + 屏幕吸管。
+///
+/// 交互与色板移植自 dudu-craft 的 code/app/color_picker.py（PyQt6 控件无法直接复用，
+/// 这里按同一套规范用 WPF 重写）。差异：QScope 保留「确定/取消」模态语义，
+/// 点色块只改当前色，确认后才返回给调用方。
 /// </summary>
 public class ColorPickerDialog : Window
 {
     private Color _current;
-    private readonly Border _preview;
-    private readonly TextBlock _hexText;
-    private readonly Slider _rBar, _gBar, _bBar;
     private bool _syncing;
-
-    private static readonly string[] Presets =
-    {
-        "#1B1B1F", "#26262C", "#33333D", "#45454F", "#666670", "#9AA0A6", "#C9C9D4", "#FFFFFF",
-        "#EE335E", "#FF7A9A", "#C22573", "#AF52DE", "#7B61FF", "#3B82F6", "#34C759", "#FFB020",
-        "#FF453A", "#FF6B6B", "#FF9F43", "#F7DC6F", "#2ECC71", "#1ABC9C", "#48DBFB", "#54A0FF",
-        "#0F0F12", "#18181C", "#222228", "#2D2D35", "#3D2A35", "#5B5F6B", "#718096", "#E8ECF2",
-        "#1A3A5F", "#14452F", "#4A1F2D", "#3A1F4A", "#1F3A3A", "#4A3A1F", "#2A2A35", "#121214",
-    };
+    private readonly Border _preview;
+    private readonly TextBox _hexBox;
+    private readonly SvBox _sv;
+    private readonly HueBar _hue;
+    private readonly WrapPanel _minePanel;
+    private ScreenColorPicker? _screenPicker;
 
     public Color Selected { get; private set; }
+
+    /// <summary>当前颜色（不确认也会随色盘变化）；测试与吸管回写用。</summary>
+    public Color CurrentColor => _current;
 
     public ColorPickerDialog(Color initial)
     {
@@ -35,16 +40,16 @@ public class ColorPickerDialog : Window
         Selected = initial;
 
         Title = "选取颜色";
-        Width = 420;
-        Height = 480;
+        Width = 470;
+        SizeToContent = SizeToContent.Height;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1F));
         Foreground = Brushes.White;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new FontFamily("Microsoft YaHei UI");
-        ShowInTaskbar = false;
 
-        var root = new DockPanel { Margin = new Thickness(14) };
-
+        var root = new DockPanel { Margin = new Thickness(16) };
         var btnBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -52,9 +57,16 @@ public class ColorPickerDialog : Window
             Margin = new Thickness(0, 12, 0, 0),
         };
         DockPanel.SetDock(btnBar, Dock.Bottom);
-        var btnStyle = (Style)Application.Current.FindResource("Btn");
-        var ok = new Button { Content = "确定", MinWidth = 80, Margin = new Thickness(0, 0, 8, 0), Style = btnStyle };
-        var cancel = new Button { Content = "取消", MinWidth = 80, Style = btnStyle };
+        var ok = new Button
+        {
+            Content = "确定", MinWidth = 84, Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)Application.Current.FindResource("AccentBtn"), IsDefault = true,
+        };
+        var cancel = new Button
+        {
+            Content = "取消", MinWidth = 84, IsCancel = true,
+            Style = (Style)Application.Current.FindResource("Btn"),
+        };
         ok.Click += (_, _) => { Selected = _current; DialogResult = true; Close(); };
         cancel.Click += (_, _) => { DialogResult = false; Close(); };
         btnBar.Children.Add(ok);
@@ -63,113 +75,224 @@ public class ColorPickerDialog : Window
 
         var body = new StackPanel();
 
-        var topRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        // ---- 顶部：预览 + Hex 输入 + 吸管 ----
+        var top = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10),
+        };
         _preview = new Border
         {
-            Width = 56, Height = 36, CornerRadius = new CornerRadius(4),
+            Width = 54, Height = 36, CornerRadius = new CornerRadius(4),
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F)),
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(_current),
-        };
-        _hexText = new TextBlock
-        {
-            Text = $"#{_current.R:X2}{_current.G:X2}{_current.B:X2}",
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 0, 0),
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 14,
         };
-        topRow.Children.Add(_preview);
-        topRow.Children.Add(_hexText);
-        body.Children.Add(topRow);
-
-        body.Children.Add(MakeLabel("预设色板"));
-        var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-        foreach (var hex in Presets)
+        _hexBox = new TextBox
         {
-            var c = (Color)ColorConverter.ConvertFromString(hex);
-            var cc = c;
-            var sw = new Border
-            {
-                Width = 36, Height = 26, Margin = new Thickness(0, 0, 4, 4),
-                CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(c),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F)),
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = hex,
-            };
-            sw.MouseLeftButtonUp += (_, _) => SetColor(cc);
-            wrap.Children.Add(sw);
-        }
-        body.Children.Add(wrap);
+            Width = 128, Height = 30, Margin = new Thickness(10, 0, 10, 0),
+            Text = ColorUtil.ToHex(_current), FontFamily = new FontFamily("Consolas"),
+            FontSize = 13, VerticalContentAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2C)),
+            Foreground = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F)),
+            Padding = new Thickness(8, 0, 8, 0),
+            ToolTip = "支持 #RGB / #RRGGBB，回车或失焦生效",
+        };
+        _hexBox.LostFocus += (_, _) => CommitHex();
+        _hexBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { CommitHex(); _hexBox.SelectAll(); e.Handled = true; }
+        };
+        var pickBtn = new Button
+        {
+            Content = "吸管取色", Height = 30, Padding = new Thickness(12, 0, 12, 0),
+            Style = (Style)Application.Current.FindResource("Btn"),
+            ToolTip = "从屏幕上任意位置取色（Esc / 右键取消）",
+        };
+        pickBtn.Click += (_, _) => PickFromScreen();
+        top.Children.Add(_preview);
+        top.Children.Add(_hexBox);
+        top.Children.Add(pickBtn);
+        body.Children.Add(top);
 
-        body.Children.Add(MakeLabel("RGB"));
-        _rBar = MakeChannelRow(body, "R");
-        _gBar = MakeChannelRow(body, "G");
-        _bBar = MakeChannelRow(body, "B");
+        // ---- SV 方块 + 色相条 ----
+        body.Children.Add(MakeLabel("饱和度 / 明度"));
+        _sv = new SvBox();
+        _sv.Changed += (_, _) => SyncFromHsv();
+        body.Children.Add(_sv);
 
-        // 构造末尾统一设初值，避免 ValueChanged 时 _gBar/_bBar 还是 null
-        _syncing = true;
-        _rBar.Value = initial.R;
-        _gBar.Value = initial.G;
-        _bBar.Value = initial.B;
-        _syncing = false;
+        body.Children.Add(MakeLabel("色相"));
+        _hue = new HueBar();
+        _hue.Changed += (_, _) =>
+        {
+            _sv.SetHsv(_hue.Hue, _sv.Saturation, _sv.Value);
+            SyncFromHsv();
+        };
+        body.Children.Add(_hue);
+
+        // ---- 预设色板 ----
+        body.Children.Add(MakeLabel("预设色板（按色相排列）"));
+        var palette = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        foreach (string hex in ColorPalette.DefaultColors)
+            palette.Children.Add(MakeSwatch(hex));
+        body.Children.Add(palette);
+
+        // ---- 我的颜色 ----
+        var mineHeader = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4),
+        };
+        mineHeader.Children.Add(new TextBlock
+        {
+            Text = "我的颜色", Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC9, 0xD4)),
+            FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+        });
+        var addBtn = new Button
+        {
+            Content = "＋", Width = 26, Height = 22, Margin = new Thickness(8, 0, 0, 0),
+            Style = (Style)Application.Current.FindResource("Btn"),
+            Padding = new Thickness(0), ToolTip = "把当前颜色收藏到「我的颜色」",
+        };
+        addBtn.Click += (_, _) =>
+        {
+            ColorPalette.Remember(_current);
+            RefreshMine();
+        };
+        mineHeader.Children.Add(addBtn);
+        body.Children.Add(mineHeader);
+
+        _minePanel = new WrapPanel { MinHeight = 26 };
+        body.Children.Add(_minePanel);
+        body.Children.Add(new TextBlock
+        {
+            Text = "最多保存 20 个；点击色块直接套用，＋ 收藏当前色",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6)),
+            FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap,
+        });
 
         root.Children.Add(body);
         Content = root;
+
+        ApplyColor(initial, updateHsv: true);
+        RefreshMine();
     }
 
-    private static TextBlock MakeLabel(string t) => new()
+    private static TextBlock MakeLabel(string text) => new()
     {
-        Text = t,
+        Text = text,
         Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC9, 0xD4)),
-        Margin = new Thickness(0, 4, 0, 4),
+        Margin = new Thickness(0, 4, 0, 6),
+        FontSize = 12,
     };
 
-    private Slider MakeChannelRow(StackPanel body, string name)
+    private Border MakeSwatch(string hex)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
-        row.Children.Add(new TextBlock
+        var color = ColorUtil.TryParse(hex, out var c) ? c : Colors.White;
+        var border = new Border
         {
-            Text = name, Width = 20, VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xC9, 0xD4)),
-        });
-        var sl = new Slider
-        {
-            Minimum = 0, Maximum = 255, Width = 300,
-            VerticalAlignment = VerticalAlignment.Center,
+            Width = 34, Height = 24, Margin = new Thickness(0, 0, 4, 4),
+            CornerRadius = new CornerRadius(3),
+            Background = new SolidColorBrush(color),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4F)),
+            BorderThickness = new Thickness(1),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = ColorUtil.ToHex(color),
         };
-        sl.ValueChanged += OnChannelChanged;
-        row.Children.Add(sl);
-        body.Children.Add(row);
-        return sl;
+        border.MouseLeftButtonUp += (_, _) => ApplyColor(color, updateHsv: true);
+        return border;
     }
 
-    private void OnChannelChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void RefreshMine()
+    {
+        _minePanel.Children.Clear();
+        var colors = ColorPalette.LoadUserColors();
+        if (colors.Count == 0)
+        {
+            _minePanel.Children.Add(new TextBlock
+            {
+                Text = "还没有收藏的颜色", Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6)),
+                FontSize = 11, Margin = new Thickness(0, 4, 0, 0),
+            });
+            return;
+        }
+        foreach (string hex in colors)
+            _minePanel.Children.Add(MakeSwatch(hex));
+    }
+
+    private void CommitHex()
+    {
+        string text = _hexBox.Text?.Trim() ?? "";
+        if (ColorUtil.TryParse(text, out var color))
+            ApplyColor(color, updateHsv: true);
+        else
+            _hexBox.Text = ColorUtil.ToHex(_current);   // 非法输入回退，不弹窗打断调色
+    }
+
+    private void SyncFromHsv()
     {
         if (_syncing) return;
-        _current = Color.FromRgb(
-            (byte)_rBar.Value,
-            (byte)_gBar.Value,
-            (byte)_bBar.Value);
-        UpdatePreview();
+        ApplyColor(HsvColor.ToColor(_hue.Hue, _sv.Saturation, _sv.Value), updateHsv: false);
     }
 
-    private void SetColor(Color c)
+    private void ApplyColor(Color color, bool updateHsv)
     {
-        _current = c;
-        _syncing = true;
-        _rBar.Value = c.R;
-        _gBar.Value = c.G;
-        _bBar.Value = c.B;
-        _syncing = false;
-        UpdatePreview();
+        _current = color;
+        _preview.Background = new SolidColorBrush(color);
+        string hex = ColorUtil.ToHex(color);
+        if (_hexBox.Text != hex)
+        {
+            _syncing = true;
+            _hexBox.Text = hex;
+            _syncing = false;
+        }
+        if (updateHsv)
+        {
+            double h = 0, s = 0, v = 0;
+            ColorToHsv(color, out h, out s, out v);
+            _hue.SetHue(h);
+            _sv.SetHsv(h, s, v);
+        }
     }
 
-    private void UpdatePreview()
+    private void PickFromScreen()
     {
-        _preview.Background = new SolidColorBrush(_current);
-        _hexText.Text = $"#{_current.R:X2}{_current.G:X2}{_current.B:X2}";
+        if (_screenPicker != null) { _screenPicker.Activate(); return; }
+        var picker = new ScreenColorPicker();
+        _screenPicker = picker;
+        picker.Picked += hex =>
+        {
+            if (ColorUtil.TryParse(hex, out var c)) ApplyColor(c, updateHsv: true);
+            Activate();
+        };
+        picker.Cancelled += () => Activate();
+        picker.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_screenPicker, picker)) _screenPicker = null;
+            Activate();
+        };
+        picker.Start();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        // 对话框被外部关掉时，吸管的全局钩子必须一起卸，否则会吞掉全系统点击
+        try { _screenPicker?.Close(); } catch { }
+        _screenPicker = null;
+        base.OnClosed(e);
+    }
+
+    private static void ColorToHsv(Color color, out double h, out double s, out double v)
+    {
+        double r = color.R / 255.0, g = color.G / 255.0, b = color.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+        double delta = max - min;
+        v = max;
+        s = max <= 0 ? 0 : delta / max;
+        if (delta <= 0) { h = 0; return; }
+        if (max == r) h = ((g - b) / delta) / 6;
+        else if (max == g) h = (2 + (b - r) / delta) / 6;
+        else h = (4 + (r - g) / delta) / 6;
+        if (h < 0) h += 1;
     }
 }
