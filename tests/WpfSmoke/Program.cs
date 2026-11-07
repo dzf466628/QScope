@@ -354,11 +354,12 @@ internal static class Program
         bool gotPreview = previewTcs.Task.Wait(TimeSpan.FromSeconds(6));
         session.OnPreview -= OnPreviewPath;
         string previewPath = gotPreview ? previewTcs.Task.Result : "";
-        byte[] previewSig = gotPreview && File.Exists(previewPath) ? File.ReadAllBytes(previewPath).Take(4).ToArray() : Array.Empty<byte>();
+        // 探针写 PNG 与宿主读文件可能撞在同一瞬间（IOException），这里按“长度稳定”重读
+        byte[] previewSig = gotPreview && File.Exists(previewPath) ? ReadStable(previewPath) : Array.Empty<byte>();
         Check("选中预览：收到图片", gotPreview && File.Exists(previewPath) && new FileInfo(previewPath).Length > 500,
             previewPath.Length > 0 ? previewPath : "timeout");
         Check("选中预览：PNG 头正确",
-            previewSig.Length == 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
+            previewSig.Length >= 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
 
         bool highlightOk = WaitUntil(() =>
         {
@@ -530,6 +531,24 @@ internal static class Program
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, overwrite: true);
         }
+    }
+
+    /// <summary>探针可能在写文件，读取重试到“读得到且长度稳定”。</summary>
+    private static byte[] ReadStable(string path)
+    {
+        byte[]? last = null;
+        for (int i = 0; i < 20; i++)
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(path);
+                if (bytes.Length > 0 && bytes.Length == last?.Length) return bytes;
+                last = bytes;
+            }
+            catch { }
+            Thread.Sleep(100);
+        }
+        return last ?? Array.Empty<byte>();
     }
 
     private static bool WaitUntil(Func<bool> cond, int timeoutMs)

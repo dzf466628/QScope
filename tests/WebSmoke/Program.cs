@@ -936,6 +936,9 @@ public static class Program
 
     // 5) 源码回写链路（纯逻辑：HtmlLocator + WebPatcher，对 demo 副本操作）
     Console.WriteLine("---- 源码回写 ----");
+    string sampleHtml = "<html>\n<body>\n<div id=\"x\">hi</div>\n</body>\n</html>";
+    int? sampleLine = QScope.Arch.Html.HtmlLocator.FindLine(sampleHtml, "body > div:nth-of-type(1)");
+    Check("源码定位：HTML 行号可计算", sampleLine == 3, "line=" + (sampleLine?.ToString() ?? "null"));
     var demoCopy = Path.Combine(Path.GetTempPath(), "qscope_ws_patch_" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(demoCopy);
     foreach (var f in Directory.GetFiles(root))

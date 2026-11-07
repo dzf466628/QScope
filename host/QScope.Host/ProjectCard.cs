@@ -47,8 +47,14 @@ public sealed class ProjectCard
     /// 新增架构包不需要回来加 case；只有安卓还没成包，暂时由主壳兜底。
     /// </summary>
     public string KindLabel => ArchitectureRegistry.BadgeFor(Record.Kind)
-        ?? (Record.Kind == "android" ? "Android"
-            : string.IsNullOrEmpty(Record.Kind) ? "PyQt" : Record.Kind);
+        ?? (Record.Kind switch
+        {
+            "android" => "Android",
+            "wpf" => "WPF",
+            "web" => "HTML",
+            "pyqt" or "" or null => "PyQt",
+            _ => Record.Kind,
+        });
 
     public string PathText => Record.Path;
 

@@ -176,6 +176,19 @@ public static class HtmlLocator
     public static Element? FindByPath(List<Element> roots, string cssPath)
         => FindByPath(roots, cssPath, null);
 
+    /// <summary>按 CSS/元素身份路径找回源码行号（1 起）；定位不到返回 null。</summary>
+    public static int? FindLine(string html, string cssPath,
+        IReadOnlyList<ElementIdentity>? identityPath = null)
+    {
+        var roots = Parse(html);
+        var el = FindByPath(roots, cssPath, identityPath);
+        if (el == null) return null;
+        int line = 1;
+        for (int i = 0; i < el.TagNameStart && i < html.Length; i++)
+            if (html[i] == '\n') line++;
+        return line;
+    }
+
     public static Element? FindByPath(List<Element> roots, string cssPath,
         IReadOnlyList<ElementIdentity>? identityPath)
     {

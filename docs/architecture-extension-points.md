@@ -192,6 +192,20 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 
 新增架构：选一个与上表色相明显不同的颜色，并保证白字对比度 ≥ 4.5。宿主不写死任何 kind 分支。
 
+## 架构一致性清单（2026-11-08 交叉检查结果）
+
+四套架构（PyQt / WPF / 网页 / Android）的公共能力对齐情况：
+
+| 能力 | PyQt | WPF | 网页 | Android |
+|---|---|---|---|---|
+| 选中/悬停高亮（#FF3296 / #3B82F6，1.5 虚线） | overlay | Adorner | 页面 overlay | 宿主截图框 |
+| 源码定位 | 探针上报 文件:行号 | x:Name 索引 → 文件:行号 | HtmlLocator → 入口 HTML 行号 | 布局索引 → XML |
+| 徽标颜色 | arch.json | arch.json | arch.json | arch.json |
+| 未保存计数 | OnChangedCount | OnChangedCount | ChangesCount（保存按钮计数） | 改动即写 XML |
+| 架构专属文案隔离 | “Qt 内部创建”仅 Qt 用 | 有 WPF 专用措辞 | 自有面板 | 自有对话框 |
+
+规则：新增架构时，以上能力要么实现，要么在面板里明确说明“为什么没有”，不要借用别的架构的兜底文案。
+
 ---
 
 ## 五、开发纪律（新架构必读）

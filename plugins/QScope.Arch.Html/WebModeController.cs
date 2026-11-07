@@ -737,6 +737,22 @@ public class WebModeController : IWebModeController
 
     // ---------------- 属性面板（复用主窗口 PropsPanel） ----------------
 
+    /// <summary>按 CSS/元素身份路径在入口 HTML 里找回源码位置（行号）。</summary>
+    private (string File, int Line)? LocateSource(WebNode n)
+    {
+        if (_url != null || string.IsNullOrEmpty(_workdir)) return null;
+        try
+        {
+            string file = Path.Combine(_workdir, _currentPage);
+            if (!File.Exists(file)) return null;
+            string html = File.ReadAllText(file);
+            int? line = HtmlLocator.FindLine(html, n.Path, n.IdentityPath);
+            return line is { } l ? (file, l) : null;
+        }
+        catch { return null; }
+    }
+
+
     private void RenderProps(WebNode n)
     {
         // 面板重建会销毁正在编辑的输入框（WPF 中点树时 SelectedItemChanged 先于
@@ -837,6 +853,28 @@ public class WebModeController : IWebModeController
         if (n.State.Open.HasValue) AddRow(idGroup, "展开状态", n.State.Open.Value ? "已展开" : "已收起");
         if (!string.IsNullOrEmpty(n.State.Src)) AddRow(idGroup, "资源地址", n.State.Src);
         if (n.State.Broken) AddRow(idGroup, "图片", "加载失败（破图：有 src，却解码不出尺寸）");
+
+        // 源码定位：本地静态页才可能定位；动态/压缩 HTML 给出明确解释，不假装有
+        var srcGroup = NewCollapsibleGroup("源码定位");
+        var srcLoc = LocateSource(n);
+        if (srcLoc is { } loc)
+        {
+            AddRow(srcGroup, "创建位置", $"{loc.File}:{loc.Line}");
+            var copySrc = new Button
+            {
+                Content = "复制路径", Style = (Style)Application.Current.FindResource("Btn"),
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0),
+            };
+            string srcPath = loc.File;
+            copySrc.Click += (_, _) => { try { Clipboard.SetText(srcPath); } catch { } };
+            AddRow(srcGroup, "", copySrc);
+        }
+        else
+        {
+            AddRow(srcGroup, "创建位置", _url != null
+                ? "未找到（通过网址打开，源码不在本地）"
+                : "未找到（页面是动态生成/压缩 HTML，或元素不在入口文件里）");
+        }
 
         // 文字与颜色（文本 / 字体 / 颜色 三段在网页侧合成一组）
         bool textish = Has(PanelSection.Text) || Has(PanelSection.Font) || Has(PanelSection.Color);

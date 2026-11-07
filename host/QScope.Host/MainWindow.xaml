@@ -512,8 +512,8 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <!-- 安卓：截图上的选中框（不挡点击，坐标换算在 code-behind） -->
                     <Canvas x:Name="PreviewOverlay" IsHitTestVisible="False">
-                        <Rectangle x:Name="PreviewMark" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
-                                   Fill="#33FF3296" Visibility="Collapsed"/>
+                        <Rectangle x:Name="PreviewMark" Stroke="#FF3296" StrokeThickness="1.5"
+                                   StrokeDashArray="4 3" Fill="Transparent" Visibility="Collapsed"/>
                     </Canvas>
                     <TextBlock x:Name="PreviewLabel" Foreground="{StaticResource TextDimBrush}" FontSize="11"
                                HorizontalAlignment="Center" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"/>
@@ -577,8 +577,8 @@
                     <Image x:Name="AndroidScreenImage" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <Canvas IsHitTestVisible="False">
-                        <Rectangle x:Name="AndroidScreenMark" Stroke="{StaticResource AccentBrush}"
-                                   StrokeThickness="2" Fill="#33FF3296" Visibility="Collapsed"/>
+                        <Rectangle x:Name="AndroidScreenMark" Stroke="#FF3296" StrokeThickness="1.5"
+                                   StrokeDashArray="4 3" Fill="Transparent" Visibility="Collapsed"/>
                     </Canvas>
                 </Grid>
             </DockPanel>
