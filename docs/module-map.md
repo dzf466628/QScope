@@ -27,7 +27,7 @@
 
 | 文件 | 负责 | 与包的边界 |
 |---|---|---|
-| `MainWindow.xaml(.cs)` | 布局、模式切换、打开工程、缩略图、MCP 路由 | 只调 `IProbeSession` / `IWebModeController` / `IAndroidWorkspace` |
+| `MainWindow.xaml(.cs)` | 布局、模式切换、打开工程、缩略图、MCP 路由。列宽规则：无浏览器/模拟器时属性列固定 360（可拖到 420 上限），树列吃剩余；浏览器/安卓模式树列固定、属性与画面按比例 | 只调 `IProbeSession` / `IWebModeController` / `IAndroidWorkspace` |
 | `MainWindow.AndroidWorkspace.cs` | 安卓**呈现**：树同步、截图、标注、触摸拾取回调 | 设备交互全部走 `_android`（门面） |
 | `MainWindow.Props.cs` | 属性面板；三种模式的分支 | 网页走 `_web`，安卓走 `_android`，PyQt 用本地树 |
 | `MainWindow.Mcp.cs` | MCP 工具分发 | 安卓快照走 `_android.WriteMcpTree` |

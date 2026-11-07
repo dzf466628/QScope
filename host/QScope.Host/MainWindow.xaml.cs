@@ -1483,6 +1483,11 @@ public partial class MainWindow : Window, IHostServices
         // ---- 浏览器列：动态挂载/移除（先于树切换，避免布局竞态） ----
         if (web)
         {
+            // 从“树列自适应”切回“树列固定 + 属性/浏览器按比例”：先按当前实际宽固定树列
+            TreeColDef.Width = new GridLength(Math.Clamp(TreeColDef.ActualWidth, 220, 700));
+            TreeColDef.MaxWidth = 700;
+            PropsColDef.MinWidth = 400;
+            PropsColDef.MaxWidth = double.PositiveInfinity;
             AndroidScreenBorder.Visibility = Visibility.Collapsed;   // 安卓画面与网页互斥，同一列
             if (!BrowserHost.Children.Contains(_web.View))
                 BrowserHost.Children.Add(_web.View);
@@ -1509,6 +1514,10 @@ public partial class MainWindow : Window, IHostServices
             BrowserBorder.Visibility = Visibility.Collapsed;
             if (android)
             {
+                TreeColDef.Width = new GridLength(Math.Clamp(TreeColDef.ActualWidth, 220, 700));
+                TreeColDef.MaxWidth = 700;
+                PropsColDef.MinWidth = 400;
+                PropsColDef.MaxWidth = double.PositiveInfinity;
                 // 安卓复用网页模式那一列来放真机画面：1080×2400 的截图塞进属性面板顶部
                 // 180px 的预览框里根本看不清，整列铺开才是能用的尺寸。
                 AndroidScreenBorder.Visibility = Visibility.Visible;
@@ -1520,7 +1529,14 @@ public partial class MainWindow : Window, IHostServices
             else
             {
                 AndroidScreenBorder.Visibility = Visibility.Collapsed;
-                PropsColDef.Width = new GridLength(1, GridUnitType.Star);
+                // 没有浏览器/模拟器时：属性面板固定 360，把多余宽度给控件树。
+                // 之前属性列是 Star，窗口一窄它仍占 400，树被挤成 320，看着“属性比树还宽”。
+                TreeColDef.MinWidth = 220;
+                TreeColDef.MaxWidth = double.PositiveInfinity;
+                TreeColDef.Width = new GridLength(1, GridUnitType.Star);
+                PropsColDef.MinWidth = 320;
+                PropsColDef.MaxWidth = 420;   // 允许用户拖宽一点，但不能无限吃窗口
+                PropsColDef.Width = new GridLength(360);
             }
         }
 
@@ -1674,9 +1690,12 @@ public partial class MainWindow : Window, IHostServices
     private void FitWindowToMode()
     {
         double chrome = 24;   // 窗口边框 + 树/属性面板滚动条的余量
+        // 星号列 Width.Value 恒为 1，必须用 MinWidth 估算；固定列才用实际像素
+        double tree = TreeColDef.Width.IsStar ? TreeColDef.MinWidth : TreeColDef.Width.Value;
+        double props = PropsColDef.Width.IsStar ? PropsColDef.MinWidth : PropsColDef.Width.Value;
         double needed = IconBar.Width
-                        + TreeColDef.Width.Value
-                        + PropsColDef.MinWidth
+                        + tree
+                        + props
                         + SplitterColDef.Width.Value
                         + BrowserColDef.MinWidth
                         + chrome;

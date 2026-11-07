@@ -88,6 +88,15 @@ internal static class Program
                 (Field(win, "_workdir") as string) ?? "null");
             if (!opened) return FinishAndRestore(projectsDir, projectsBackup, temp);
 
+            var propsDef = (System.Windows.Controls.ColumnDefinition)Field(win, "PropsColDef");
+            var treeDef = (System.Windows.Controls.ColumnDefinition)Field(win, "TreeColDef");
+            Check("布局：无非浏览器时属性列固定 360",
+                propsDef.Width.IsAbsolute && Math.Abs(propsDef.Width.Value - 360) < 0.1,
+                propsDef.Width.ToString());
+            Check("布局：控件树吃剩余宽度", treeDef.Width.IsStar, treeDef.Width.ToString());
+            Check("布局：最小窗口宽不再被属性列 400 撑大", win.MinWidth < 900, win.MinWidth.ToString("0"));
+
+
             var session = (IProbeSession)Field(win, "_session");
             Check("宿主：按 kind 切到 WPF 会话", session.GetType().Name.Contains("WpfProbe", StringComparison.Ordinal),
                 session.GetType().Name);
