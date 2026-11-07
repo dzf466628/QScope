@@ -712,9 +712,26 @@ public static class Installer
 
         string? old = record ? ReadProp(fe, prop) : null;
         string key = id + "|" + prop;
-        if (record && old != null && !_orig.ContainsKey(key)) _orig[key] = old;
+        // 首次改动也要进撤销栈：旧值为 null 记成 ""，UNSET 时空串 = 清除该效果
+        if (record && !_orig.ContainsKey(key)) _orig[key] = old ?? "";
         try
         {
+            // 撤销到“从未改过”：清除效果，而不是把空串当合法值写入
+            if (value.Length == 0)
+            {
+                if (prop is "hoverFg" or "hoverBg" && _hover.TryGetValue(fe, out var hs))
+                {
+                    if (prop == "hoverFg") hs.Fg = ""; else hs.Bg = "";
+                    return "";
+                }
+                if (prop is "shadow" or "shadowColor" or "shadowBlur" or "shadowDepth")
+                {
+                    if (_origEffect.TryGetValue(fe, out var origEff)) { fe.Effect = origEff; _origEffect.Remove(fe); }
+                    else fe.Effect = null;
+                    return "";
+                }
+                if (prop == "radius" && fe is Button rb) { RestoreButtonTemplate(rb); return ""; }
+            }
             switch (prop)
             {
                 case "text":

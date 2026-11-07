@@ -142,6 +142,14 @@ internal static class Program
                 && n.Radius == "8" && n.Name == "主要按钮");
         }, 8_000);
         Check("Button 圆角生效且内容/名字不变", roundOk);
+        SendAndWait(session, $"UNSET:{namedBtn.Id[1..]}:radius");
+        bool radiusUndo = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            var n = t == null ? null : Flatten(t).FirstOrDefault(x => x.ObjectName == "BtnPrimary");
+            return n?.Radius == "0";
+        }, 8_000);
+        Check("Button 圆角可撤销（首次改动也有旧值）", radiusUndo);
 
         // ---- 阴影：运行时 DropShadowEffect ----
         SendAndWait(session, $"SET:{namedBtn.Id[1..]}:shadow:1");
@@ -155,6 +163,13 @@ internal static class Program
                 && n.HasShadow && n.ShadowBlur == "12" && n.ShadowDepth == "3");
         }, 8_000);
         Check("阴影生效（开关/模糊/深度）", shadowOk);
+        SendAndWait(session, $"UNSET:{namedBtn.Id[1..]}:shadow");
+        bool shadowUndo = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "BtnPrimary" && !n.HasShadow);
+        }, 8_000);
+        Check("阴影可撤销（首次改动也有旧值）", shadowUndo);
 
         // ---- 下划线 / 删除线（Button 的字符串 Content 会被包成 TextBlock） ----
         var underTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:underline:1");
@@ -184,6 +199,15 @@ internal static class Program
                 && n.Fg == "#00FF00" && n.Bg == "#112233");
         }, 8_000);
         Check("悬浮态：前景/背景生效", hoverOk);
+        SendAndWait(session, $"UNSET:{unnamedBtn.Id[1..]}:hoverFg");
+        SendAndWait(session, $"UNSET:{unnamedBtn.Id[1..]}:hoverBg");
+        bool hoverUndo = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName)
+                && n.Fg == "#000000" && n.Bg == "#DDDDDD");
+        }, 8_000);
+        Check("悬浮态可撤销（首次改动也有旧值）", hoverUndo);
         string probeLog = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_" + session.Session + ".log");
         bool hoverBoxOk = WaitUntil(() =>
         {

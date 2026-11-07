@@ -1483,6 +1483,14 @@ class ProbeRuntime:
         "underline": "text-decoration", "strikeout": "text-decoration",
     }
     _FONT_PROPS = ("fontSize", "bold", "italic", "underline", "strikeout")
+    # 状态样式（:hover / 滚动条子控件）属性的撤销映射：prop → (状态组, QSS 键)
+    _STATE_KEY_OF_PROP = {
+        "hoverBg": ("hover", "background-color"),
+        "hoverFg": ("hover", "color"),
+        "scrollbarWidth": ("scrollbar", "width"),
+        "scrollbarHandle": ("scrollbar", "handle-bg"),
+        "scrollbarGroove": ("scrollbar", "groove-bg"),
+    }
 
     def _read_prop(self, w, prop: str):
         """读「撤销这一步要还原成什么」。
@@ -1509,6 +1517,10 @@ class ProbeRuntime:
                 key = self._QSS_KEY_OF_PROP[prop]
                 cur = (self._style_overrides.get(w) or {}).get(key)
                 return None if cur is None else ("css", key, cur)
+            if prop in self._STATE_KEY_OF_PROP:
+                group, key = self._STATE_KEY_OF_PROP[prop]
+                cur = ((self._state_overrides.get(w) or {}).get(group) or {}).get(key)
+                return None if cur is None else ("state", group, key, cur)
             if prop == "fontSize":
                 cur = (self._style_overrides.get(w) or {}).get("font-size")
                 if cur is None:
@@ -1586,6 +1598,10 @@ class ProbeRuntime:
             ov = self._style_overrides.setdefault(w, {})
             ov[old[1]] = old[2]
             self._apply_overrides(w)
+        elif isinstance(old, tuple) and old[0] == "state":
+            st = self._state_overrides.setdefault(w, {}).setdefault(old[1], {})
+            st[old[2]] = old[3]
+            self._apply_overrides(w)
         elif isinstance(old, tuple) and old[0] == "font":
             self._set_font_attr(w, prop, old[1])
             ov = self._style_overrides.setdefault(w, {})
@@ -1602,6 +1618,8 @@ class ProbeRuntime:
         if isinstance(old, tuple):
             if old[0] == "css":
                 return old[2]
+            if old[0] == "state":
+                return old[3]
             if old[0] == "font":
                 return str(old[1]) if prop == "fontSize" else ("1" if old[1] else "0")
         return str(old)
@@ -1622,6 +1640,13 @@ class ProbeRuntime:
 
     def _restore_original(self, w, prop: str) -> None:
         """把属性恢复到"我们从未覆盖过"的状态：移除 QSS 覆盖 + 还原字体属性。"""
+        state_key = self._STATE_KEY_OF_PROP.get(prop)
+        if state_key is not None:
+            group, key = state_key
+            st = (self._state_overrides.get(w) or {}).get(group) or {}
+            st.pop(key, None)
+            self._apply_overrides(w)
+            return
         key = self._QSS_KEY_OF_PROP.get(prop)
         if key:
             ov = self._style_overrides.get(w)

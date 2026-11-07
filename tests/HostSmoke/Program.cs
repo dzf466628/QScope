@@ -148,6 +148,27 @@ if (hoverTarget != null)
 }
 Console.WriteLine($"  [{(hoverOk ? "+OK" : "FAIL")}] 悬浮态 SET 生效并回显" + (hoverOk ? "" : $"：{hoverDetail}"));
 
+// 撤销：UNSET 后悬浮色回显必须清空（状态样式的撤销此前完全不支持）
+bool hoverUndoOk = false;
+string hoverUndoDetail = "";
+if (hoverOk)
+{
+    session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:hoverBg");
+    session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:hoverFg");
+    var swUndo = System.Diagnostics.Stopwatch.StartNew();
+    while (swUndo.ElapsedMilliseconds < 8000)
+    {
+        session.SendCommand("TREE");
+        Thread.Sleep(300);
+        var after = snap!.Windows.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        if (string.IsNullOrEmpty(after?.HoverBg) && string.IsNullOrEmpty(after?.HoverFg))
+        { hoverUndoOk = true; break; }
+        hoverUndoDetail = $"{after?.HoverBg}/{after?.HoverFg}";
+    }
+    Console.WriteLine($"  [{(hoverUndoOk ? "+OK" : "FAIL")}] 悬浮态 UNSET 生效" + (hoverUndoOk ? "" : $"：{hoverUndoDetail}"));
+}
+
 Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应生成预览且不报错）----");
 var main = snap.Windows.FirstOrDefault(w => w.WindowKind == "main");
 int clicksBeforeSelect = clickCount;
@@ -237,9 +258,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
