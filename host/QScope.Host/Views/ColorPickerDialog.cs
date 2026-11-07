@@ -236,7 +236,7 @@ public class ColorPickerDialog : Window
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
         });
-        return new Viewbox { Width = 16, Height = 16, Stretch = Stretch.Uniform, Child = canvas };
+        return new Viewbox { Width = 18, Height = 18, Stretch = Stretch.Uniform, Child = canvas };
     }
 
     private static ControlTemplate IconButtonTemplate()
