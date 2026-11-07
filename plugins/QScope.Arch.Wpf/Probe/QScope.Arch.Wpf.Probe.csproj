@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>QScope.Arch.Wpf.Probe</AssemblyName>
+    <RootNamespace>QScope.Arch.Wpf.Probe</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!-- net6 程序集在 .NET 6/7/8/9 上都能加载：一套二进制覆盖主流运行时 -->
+  </PropertyGroup>
+
+</Project>

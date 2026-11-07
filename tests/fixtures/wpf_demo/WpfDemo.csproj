@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WpfDemo</AssemblyName>
+    <RootNamespace>WpfDemo</RootNamespace>
+    <!-- fixture 只服务于自动化：不生成安装包、不参与主解决方案的常规构建 -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

@@ -129,6 +129,17 @@ plugins/QScope.Arch.Wpf/
 
 验收：能通过 `dotnet build` 构建；exe 路径可预测；启动后 3 秒内出树。
 
+## 5.5 M1 注入验证结果（2026-11-07 实测）
+
+- `DOTNET_STARTUP_HOOKS` 在 fixture（.NET 8.0.31）上验证通过：钩子先于 Main 执行，
+  日志 `QSCOPE_hook_<sid>.log` 记录 pid/runtime/base；钩子用 `Assembly.LoadFrom` 成功加载
+  net6.0-windows 探针（net6 程序集在 net8 运行时上可用，验证了「一套二进制覆盖 6/7/8/9」）。
+- **视觉树必须过滤模板**：原始 79 节点里大半是 Button/Window 模板内部的 Border/ContentPresenter/
+  templateRoot。规则：`TemplatedParent != null` 的元素**不建节点、但透传其子元素**
+  （整棵跳过会把窗口内容一起丢掉）。加上 TextBoxView/AdornerLayer 等基础设施黑名单后，
+  fixture 树收敛为 20 个节点，正好是用户 XAML 里写的控件。
+- 结论：M1 的「注入 + 读树」链路可行，下一步接协议（TREE/J 文件）与 WpfSmoke。
+
 ## 六、测试计划
 
 | 层 | 内容 |

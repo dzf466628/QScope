@@ -154,6 +154,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 包被拒：minShellVersion 不是合法版本号 | 写成 `1.3`/`v1.3.12` 之类；必须是 `x.y.z`（可带 `.0`） |
 | 宿主输出根目录出现包的运行时（WebView2/QRCoder…） | 主壳的 `ProjectReference` 没写 `Private="false"`——包的 NuGet 运行时会顺着引用漏进宿主 |
 | 包里多了别家架构的依赖，或宿主多了探针/资源 | 资源别用 `Content` 复制（会随 ProjectReference 流进宿主输出）；按包名在 targets / pack 脚本里拷 |
+| WPF 树里全是 Border/ContentPresenter，选不到真控件 | 视觉树把控件模板展开了：`TemplatedParent != null` 的元素不建节点、只透传子元素；再加 TextBoxView/AdornerLayer 黑名单 |
+| 启动钩子到底加载没有 | 钩子写 `%TEMP%\QSCOPE_hook_<sid>.log`（pid/runtime/base/probe-loaded）；探针写 `QSCOPE_wpf_<sid>.log` |
 
 ---
 
