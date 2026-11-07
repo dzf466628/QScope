@@ -192,6 +192,14 @@ M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
 
 已知限制：Adorner 只在有 AdornerLayer 的元素上显示（窗口根内容通常有）；拾取高亮不跟随鼠标悬停（v1 点击后才画框）。
 
+## 5.10 M5 打包与待实机验证（2026-11-07）
+
+- `pack-arch.ps1 -Arch wpf` 产出 `dist/qscope.arch.wpf-1.0.0.qs`（约 31KB）；`ArchPacks.targets`
+  的 Build/Publish 两段都会把 WPF 包按安装布局暂存到 `plugins/qscope.arch.wpf/`。
+- HostSmoke 覆盖：4 包注册、WPF kind/badge、fixture 分型、`RequiresPythonRuntime=false`。
+- **尚未做**：真实 QScope 界面点开 WPF 工程的端到端人工验收（打开→树→属性改→保存→预览→写回）、
+  从 NAS 安装/卸载 WPF 包的流程验证。建议用 fixture 的**副本**试写回，避免改动仓库文件。
+
 ## 六、测试计划
 
 | 层 | 内容 |
