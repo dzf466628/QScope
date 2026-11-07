@@ -362,7 +362,7 @@ WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 
 测试：WpfSmoke **59 项**（TextBlock 背景生效、id/名字不变、XAML 出现 Border 且 x:Name 保留、绑定提示进日志），
 WpfHostSmoke **24 项**（面板改 TextBlock 背景、写回 XAML 结构合法）。全量回归全绿。
 
-仍不支持：Button 圆角（需换 ControlTemplate）、阴影（需 Effect 属性元素，尚无编辑器）。
+仍不支持：阴影（需 Effect 属性元素，尚无编辑器）。
 
 ## 5.21 Button 圆角：受控模板（2026-11-07）
 
