@@ -18,7 +18,9 @@ namespace QScope.Host;
 
 public partial class MainWindow : Window, IHostServices
 {
-    private readonly IProbeSession _session = ArchitectureRegistry.CreateProbeSession() ?? new OfflineProbeSession();
+    // 会话按工程类型切换：PyQt / WPF 各有自己的实现（见 SwitchProbeSession）
+    private IProbeSession _session = new OfflineProbeSession();
+    private string? _sessionKind;
     private readonly ObservableCollection<UiNode> _rootList = new();
     private bool _showHidden = false; // 默认不显示隐藏控件（灰色节点）
     private bool _showInternal = false;
@@ -171,57 +173,7 @@ public partial class MainWindow : Window, IHostServices
             ProgressBar.Value = _progressValue;
             TxtProgressPct.Text = _progressValue + "%";
         };
-        _session.OnLog += msg => Dispatcher.Invoke(() =>
-        {
-            if (CanApplySessionCallbacks()) AppendLog(msg);
-        });
-        _session.OnTree += snap => Dispatcher.BeginInvoke(() =>
-        {
-            if (CanApplySessionCallbacks()) RenderTree(snap);
-        });
-        _session.OnClick += node => Dispatcher.Invoke(() =>
-        {
-            if (CanApplySessionCallbacks()) SelectFromProbe(node);
-        });
-        // 补丁生成后始终显示预览窗口；实际写入由预览窗口中的“保存修改”执行。
-        _session.OnPatch += patch => Dispatcher.BeginInvoke(new Action(() =>
-        {
-            if (!CanApplySessionCallbacks()) return;
-            try
-            {
-                AppendLog("补丁已生成，打开源码回写预览…");
-                ShowPatchDialog(patch);
-            }
-            catch (Exception ex)
-            {
-                AppendLog("打开源码回写预览失败：" + ex.Message);
-                BtnSaveAll.IsEnabled = true;
-                SetBusy(false);
-            }
-        }));
-        _session.OnStateChanged += running => Dispatcher.Invoke(() =>
-        {
-            if (CanApplySessionCallbacks()) SetRunning(running);
-        });
-        _session.OnPreview += path => Dispatcher.Invoke(() =>
-        {
-            if (CanApplySessionCallbacks()) UpdatePreview(path);
-        });
-        // 所有 SET 都经过会话层发出：在这里统一记撤销栈，各编辑器不必逐个改造
-        _session.CommandSent += cmd => Dispatcher.Invoke(() => RecordPyQtUndo(cmd));
-        // 未保存改动的控件数（探针每次收树上报）：回首页前用它判断要不要拦一下
-        _session.OnChangedCount += n => Dispatcher.Invoke(() =>
-        {
-            if (!CanApplySessionCallbacks()) return;
-            _changedCount = n;
-            if (!_inLibrary && _current != null)
-            {
-                // 顺手在标题上提示，用户随时知道"还有多少没存"
-                TxtProjectName.Text = n > 0
-                    ? $"{_current.DisplayName}（{n} 处未保存）"
-                    : _current.DisplayName;
-            }
-        });
+        AttachSession(_session);
 
         // ---- 网页模式控制器（复用同一棵树、同一属性面板，仅浏览器列专属） ----
         _web = ArchitectureRegistry.CreateWebController(
@@ -851,6 +803,8 @@ public partial class MainWindow : Window, IHostServices
         }
         else
         {
+            // 先按工程类型换会话：WPF 工程如果沿用 PyQt 会话，会拿空 python 去启动而报错
+            SwitchProbeSession(rec.Kind);
             SetMode("pyqt", force: true);
             _workdir = rec.Path;
             TxtWorkdir.Text = _workdir;
@@ -1419,6 +1373,83 @@ public partial class MainWindow : Window, IHostServices
     /// 浏览器是 HwndHost（Win32 子窗口）：PyQt 模式必须整体移出可视树，
     /// 只靠 Visibility/列宽收起会留下黑色残影盖住 WPF 内容。
     /// </summary>
+    /// <summary>把会话事件接到 UI；切换架构包时对新会话重新调用。</summary>
+    private void AttachSession(IProbeSession session)
+    {
+        session.OnLog += msg => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) AppendLog(msg);
+        });
+        session.OnTree += snap => Dispatcher.BeginInvoke(() =>
+        {
+            if (CanApplySessionCallbacks()) RenderTree(snap);
+        });
+        session.OnClick += node => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) SelectFromProbe(node);
+        });
+        // 补丁生成后始终显示预览窗口；实际写入由预览窗口中的“保存修改”执行。
+        session.OnPatch += patch => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!CanApplySessionCallbacks()) return;
+            try
+            {
+                AppendLog("补丁已生成，打开源码回写预览…");
+                ShowPatchDialog(patch);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("打开源码回写预览失败：" + ex.Message);
+                BtnSaveAll.IsEnabled = true;
+                SetBusy(false);
+            }
+        }));
+        session.OnStateChanged += running => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) SetRunning(running);
+        });
+        session.OnPreview += path => Dispatcher.Invoke(() =>
+        {
+            if (CanApplySessionCallbacks()) UpdatePreview(path);
+        });
+        // 所有 SET 都经过会话层发出：在这里统一记撤销栈，各编辑器不必逐个改造
+        session.CommandSent += cmd => Dispatcher.Invoke(() => RecordPyQtUndo(cmd));
+        // 未保存改动的控件数（探针每次收树上报）：回首页前用它判断要不要拦一下
+        session.OnChangedCount += n => Dispatcher.Invoke(() =>
+        {
+            if (!CanApplySessionCallbacks()) return;
+            _changedCount = n;
+            if (!_inLibrary && _current != null)
+            {
+                // 顺手在标题上提示，用户随时知道"还有多少没存"
+                TxtProjectName.Text = n > 0
+                    ? $"{_current.DisplayName}（{n} 处未保存）"
+                    : _current.DisplayName;
+            }
+        });
+
+    }
+
+    /// <summary>按工程类型切换探针会话：同类型复用，换类型时停旧建新并重订事件。</summary>
+    private void SwitchProbeSession(string? kind)
+    {
+        if (string.Equals(_sessionKind, kind, StringComparison.OrdinalIgnoreCase)
+            && _session is not OfflineProbeSession)
+            return;
+
+        var next = ArchitectureRegistry.CreateProbeSession(kind) ?? new OfflineProbeSession();
+        if (ReferenceEquals(next, _session))
+        {
+            _sessionKind = kind;
+            return;
+        }
+        try { _session.Stop(); } catch { }
+        try { (_session as IDisposable)?.Dispose(); } catch { }
+        _session = next;
+        _sessionKind = kind;
+        AttachSession(next);
+    }
+
     private void SetMode(string mode) => SetMode(mode, force: false);
 
     private void SetMode(string mode, bool force)

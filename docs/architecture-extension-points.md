@@ -165,6 +165,7 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 回写补丁行号对不上 | 补丁按原文件偏移生成、按偏移倒序应用；行号只用于预览展示，不要拿它做写入定位 |
 | 一进拾取模式就自动选中上次的控件 | 拾取结果文件按 mtime 轮询；进入拾取时先把基准时间戳设为“现在”，否则旧文件会被当成新点击 |
 | 缩略图/命令都写同一个 cmd 文件，偶发丢命令 | 每条命令带自增序号，探针按整文件内容判断新旧；写文件前不要并发覆盖 |
+| 打开新架构工程启动报 `file name has not been provided` | 主壳按第一个 provider 建了会话；必须按 `Manifest.Kind` 选会话（`CreateProbeSession(kind)`），指定 kind 找不到包时不要退回别的会话 |
 
 ---
 

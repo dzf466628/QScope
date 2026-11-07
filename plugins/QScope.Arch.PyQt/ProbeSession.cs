@@ -206,6 +206,14 @@ public class ProbeSession : IProbeSession
     public bool Start(string agentDir, string pythonExe, string workdir, string entry,
                       string? dataDir = null, int? lastPid = null, DateTime? lastStartTime = null)
     {
+        // 防御：主壳按工程类型选错会话时（例如把 WPF 工程交给 PyQt 会话），
+        // pythonExe 会是空串。这里给出可读原因，别把 Process.Start 的英文异常抛给用户。
+        if (string.IsNullOrWhiteSpace(pythonExe) || !File.Exists(pythonExe))
+        {
+            Log("未找到可用的 python.exe，无法启动 PyQt 工程；请点「更改」选择解释器");
+            return false;
+        }
+
         if (IsRunning)
         {
             Log("目标程序已在运行，请先停止");

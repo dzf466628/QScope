@@ -138,6 +138,25 @@ public static class ArchitectureRegistry
         return null;
     }
 
+    /// <summary>按工程类型创建对应探针会话；kind 为空时退回第一个实现（兼容旧调用）。</summary>
+    public static IProbeSession? CreateProbeSession(string? kind)
+    {
+        IProbeEngineProvider? first = null;
+        foreach (var d in Descriptors)
+        {
+            if (d is not IProbeEngineProvider provider) continue;
+            first ??= provider;
+            if (string.IsNullOrWhiteSpace(kind)) continue;
+            if (!string.Equals(d.Manifest.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+            try { return provider.CreateProbeSession(); }
+            catch { return null; }
+        }
+        if (!string.IsNullOrWhiteSpace(kind)) return null;   // 指定了类型但没包认领：绝不拿别的会话顶替
+        if (first == null) return null;
+        try { return first.CreateProbeSession(); }
+        catch { return null; }
+    }
+
     /// <summary>该 kind 的探针是否需要外部 Python（PyQt 是，WPF 等进程内探针不是）。</summary>
     public static bool RequiresPythonRuntime(string kind)
     {

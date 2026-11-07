@@ -200,6 +200,22 @@ M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
 - **尚未做**：真实 QScope 界面点开 WPF 工程的端到端人工验收（打开→树→属性改→保存→预览→写回）、
   从 NAS 安装/卸载 WPF 包的流程验证。建议用 fixture 的**副本**试写回，避免改动仓库文件。
 
+## 5.11 启动失败修复（2026-11-07）
+
+现象：打开 WPF 工程点启动，报 `Cannot start process because a file name has not been provided.`
+
+根因：主壳的 `_session` 在构造时取**第一个**探针提供者（PyQt），与工程类型无关；WPF 工程被交给
+PyQt 会话，`RuntimePath` 为空 → `ProcessStartInfo.FileName` 为空 → 该英文异常。
+
+修复：
+
+1. `ArchitectureRegistry.CreateProbeSession(kind)`：按 `Manifest.Kind` 选会话；指定 kind 但无包认领时返回 null
+   （绝不拿别的会话顶替）。
+2. 主壳 `_session` 改为可切换；`AttachSession()` 抽出事件订阅；打开非网页工程时 `SwitchProbeSession(rec.Kind)`。
+3. PyQt 会话加防御：`pythonExe` 为空/不存在时给出中文错误，不再抛 `Process.Start` 英文异常。
+4. 回归：HostSmoke 新增 3 条会话选择断言；UiSmoke 改为断言“首页 Offline + pyqt/wpf 分别创建对应会话”。
+   全量：0 警告、HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、Python 27。
+
 ## 六、测试计划
 
 | 层 | 内容 |

@@ -266,13 +266,25 @@ internal static class ScenesWeb
             Ctx.Check("架构：网页控制器由 HTML 包提供",
                 webImpl?.GetType().FullName == "QScope.Arch.Html.WebModeController",
                 webImpl?.GetType().FullName ?? "null");
-            Ctx.Check("架构：探针会话由 PyQt 包提供",
-                probeImpl?.GetType().FullName == "QScope.Arch.PyQt.ProbeSession",
+            // 会话改成“打开工程时按 kind 创建”：启动停在首页时是 Offline，不能要求已是 PyQt
+            Ctx.Check("架构：首页会话为空实现（未打开工程）",
+                probeImpl?.GetType().Name == "OfflineProbeSession",
                 probeImpl?.GetType().FullName ?? "null");
-            Ctx.Check("架构：三个包都可用（缺失原因应为空）",
+            var pyQtSession = ArchitectureRegistry.CreateProbeSession("pyqt");
+            Ctx.Check("架构：pyqt 会话由 PyQt 包提供",
+                pyQtSession?.GetType().FullName == "QScope.Arch.PyQt.ProbeSession",
+                pyQtSession?.GetType().FullName ?? "null");
+            var wpfSession = ArchitectureRegistry.CreateProbeSession("wpf");
+            Ctx.Check("架构：wpf 会话由 WPF 包提供",
+                wpfSession?.GetType().FullName == "QScope.Arch.Wpf.WpfProbeSession",
+                wpfSession?.GetType().FullName ?? "null");
+            (pyQtSession as IDisposable)?.Dispose();
+            (wpfSession as IDisposable)?.Dispose();
+            Ctx.Check("架构：四个包都可用（缺失原因应为空）",
                 ArchitectureRegistry.MissingReason("web") == ""
                 && ArchitectureRegistry.MissingReason("pyqt") == ""
-                && ArchitectureRegistry.MissingReason("android") == "",
+                && ArchitectureRegistry.MissingReason("android") == ""
+                && ArchitectureRegistry.MissingReason("wpf") == "",
                 ArchitectureRegistry.MissingReason("web") + " / " + ArchitectureRegistry.MissingReason("pyqt"));
         }
         catch (Exception ex) { Ctx.Check("架构：探针可创建", false, ex.Message); }

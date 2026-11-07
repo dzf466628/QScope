@@ -2421,6 +2421,19 @@ static bool RunArchitecturePortChecks()
         Check("WPF 分型器认领 fixture（fixture 缺失，跳过）", true);
     Check("WPF 不要求 Python 运行时",
         wpf is IProbeEngineProvider wp && !wp.RequiresPythonRuntime);
+
+    // 会话选择：WPF 工程必须拿到 WPF 会话，否则会拿空 python 去启动（英文异常）
+    var wpfSession = ArchitectureRegistry.CreateProbeSession("wpf");
+    Check("会话选择：wpf → WpfProbeSession",
+        wpfSession?.GetType().Name.Contains("WpfProbe", StringComparison.Ordinal) == true,
+        wpfSession?.GetType().Name ?? "null");
+    var pyqtSession = ArchitectureRegistry.CreateProbeSession("pyqt");
+    Check("会话选择：pyqt → QScope.Arch.PyQt.ProbeSession",
+        pyqtSession?.GetType().FullName?.Contains("QScope.Arch.PyQt", StringComparison.Ordinal) == true,
+        pyqtSession?.GetType().FullName ?? "null");
+    Check("会话选择：未知 kind 不顶替", ArchitectureRegistry.CreateProbeSession("no_such_kind") == null);
+    (wpfSession as IDisposable)?.Dispose();
+    (pyqtSession as IDisposable)?.Dispose();
     Check("MCP：未知工具返回 null",
         ArchitectureRegistry.HandleMcpTool("no_such_tool", "{}") == null);
 
