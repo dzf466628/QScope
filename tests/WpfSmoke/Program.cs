@@ -128,6 +128,28 @@ internal static class Program
         session.OnTree -= OnSecond;
         Check("第二条 TREE 能刷新", refreshed);
 
+        // ---- M4：缩略图与拾取 ----
+        string thumb = Path.Combine(Path.GetTempPath(), "wpf-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
+        bool thumbOk = session.CaptureThumbnailAsync(thumb, 6000).GetAwaiter().GetResult();
+        byte[] sig = thumbOk && File.Exists(thumb) ? File.ReadAllBytes(thumb).Take(4).ToArray() : Array.Empty<byte>();
+        Check("缩略图：抓取成功", thumbOk && File.Exists(thumb) && new FileInfo(thumb).Length > 2000,
+            File.Exists(thumb) ? new FileInfo(thumb).Length.ToString() : "missing");
+        Check("缩略图：PNG 头正确",
+            sig.Length == 4 && sig[0] == 0x89 && sig[1] == 0x50 && sig[2] == 0x4E && sig[3] == 0x47);
+        try { File.Delete(thumb); } catch { }
+
+        var pickTcs = new TaskCompletionSource<UiNode>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPickNode(UiNode n) => pickTcs.TrySetResult(n);
+        session.OnClick += OnPickNode;
+        int cx = titleNode.ScreenX + Math.Max(1, titleNode.W) / 2;
+        int cy = titleNode.ScreenY + Math.Max(1, titleNode.H) / 2;
+        session.SendCommand($"PICKAT:{cx}:{cy}");
+        bool gotPick = pickTcs.Task.Wait(TimeSpan.FromSeconds(6));
+        session.OnClick -= OnPickNode;
+        Check("拾取：命中标题节点", gotPick && pickTcs.Task.Result.ObjectName == "TxtTitle",
+            gotPick ? pickTcs.Task.Result.ObjectName : "timeout");
+        session.SendCommand("PICK_OFF");
+
         session.Stop();
         Check("停止后不在运行", !session.IsRunning);
 

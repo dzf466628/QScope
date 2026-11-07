@@ -7,7 +7,10 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace QScope.Arch.Wpf.Probe;
@@ -29,6 +32,11 @@ public static class Installer
     private static readonly Dictionary<string, string> _orig = new();
     /// 尚未写回源码的改动（id|prop → 原值/新值）；PATCH_ALL 时由此生成 XAML 补丁
     private static readonly Dictionary<string, DiffEntry> _diff = new();
+    /// 控件 → 节点 id（拾取时从命中元素往上找）；每次出树重建
+    private static readonly Dictionary<FrameworkElement, string> _byElement = new(ReferenceEqualityComparer.Instance);
+    private static bool _picking;
+    private static bool _pickHandlerReady;
+    private static Adorner? _pickAdorner;
 
     public static void Install()
     {
@@ -65,6 +73,7 @@ public static class Installer
     private static void DumpTree()
     {
         _nodes.Clear();
+        _byElement.Clear();
         var roots = new List<Node>();
         int wi = 0;
         foreach (Window w in Application.Current.Windows)
@@ -117,6 +126,7 @@ public static class Installer
             Font = FontOf(fe),
         };
         _nodes[id] = new WeakReference<FrameworkElement>(fe);
+        _byElement[fe] = id;
 
         try
         {
@@ -128,6 +138,9 @@ public static class Installer
                 node.Y = (int)p.Y;
                 node.W = (int)fe.ActualWidth;
                 node.H = (int)fe.ActualHeight;
+                var screen = fe.PointToScreen(new Point(0, 0));
+                node.ScreenX = (int)screen.X;
+                node.ScreenY = (int)screen.Y;
             }
         }
         catch { /* 未布局/不在树上 */ }
@@ -210,6 +223,33 @@ public static class Installer
                         if (err.Length > 0) Log("set rejected: " + err);
                     }
                     DumpTree();
+                    return;
+                }
+                if (cmd.Equals("PICK_ON", StringComparison.OrdinalIgnoreCase))
+                {
+                    EnsurePickHandler();
+                    _picking = true;
+                    Log("pick on");
+                    return;
+                }
+                if (cmd.Equals("PICK_OFF", StringComparison.OrdinalIgnoreCase))
+                {
+                    _picking = false;
+                    RemoveAdorner();
+                    Log("pick off");
+                    return;
+                }
+                if (cmd.StartsWith("THUMB|", StringComparison.Ordinal))
+                {
+                    var parts = cmd.Split('|', 3);
+                    if (parts.Length >= 2) CaptureThumb(parts[1]);
+                    return;
+                }
+                if (cmd.StartsWith("PICKAT|", StringComparison.Ordinal))
+                {
+                    var parts = cmd.Split('|', 3);
+                    if (parts.Length == 3 && int.TryParse(parts[1], out int px) && int.TryParse(parts[2], out int py))
+                        PickAt(px, py);
                     return;
                 }
                 if (cmd.Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
@@ -443,6 +483,123 @@ public static class Installer
         else if (fe is TextBlock t) t.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
     }
 
+    // ---------------- 缩略图 / 拾取 ----------------
+
+    private static void CaptureThumb(string path)
+    {
+        try
+        {
+            Window? win = Application.Current.Windows.Cast<Window>().FirstOrDefault(w => w.IsActive)
+                ?? Application.Current.Windows.Cast<Window>().FirstOrDefault();
+            if (win == null) { Log("thumb: no window"); return; }
+            int w = Math.Max(1, (int)win.ActualWidth);
+            int h = Math.Max(1, (int)win.ActualHeight);
+            var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(win);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+            encoder.Save(fs);
+            Log("thumb: " + path + " " + w + "x" + h);
+        }
+        catch (Exception ex) { Log("thumb failed: " + ex.Message); }
+    }
+
+    private static void EnsurePickHandler()
+    {
+        if (_pickHandlerReady) return;
+        _pickHandlerReady = true;
+        EventManager.RegisterClassHandler(typeof(UIElement), UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler((s, e) =>
+            {
+                if (!_picking) return;
+                var fe = FindNodeOwner(e.OriginalSource as DependencyObject);
+                if (fe == null) return;
+                e.Handled = true;
+                EmitPick(fe);
+            }), true);
+    }
+
+    private static FrameworkElement? FindNodeOwner(DependencyObject? obj)
+    {
+        while (obj != null && obj is not FrameworkElement fe)
+            obj = VisualTreeHelper.GetParent(obj);
+        while (obj is FrameworkElement cur)
+        {
+            if (_byElement.ContainsKey(cur)) return cur;
+            obj = VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur);
+            if (obj == null) break;
+            while (obj != null && obj is not FrameworkElement) obj = VisualTreeHelper.GetParent(obj);
+        }
+        return null;
+    }
+
+    private static void PickAt(int screenX, int screenY)
+    {
+        try
+        {
+            foreach (Window win in Application.Current.Windows)
+            {
+                if (!win.IsVisible) continue;
+                var p = win.PointFromScreen(new Point(screenX, screenY));
+                if (p.X < 0 || p.Y < 0 || p.X > win.ActualWidth || p.Y > win.ActualHeight) continue;
+                var hit = VisualTreeHelper.HitTest(win, p)?.VisualHit;
+                var fe = FindNodeOwner(hit);
+                if (fe != null) { EmitPick(fe); return; }
+            }
+            Log("pickat: no hit");
+        }
+        catch (Exception ex) { Log("pickat failed: " + ex.Message); }
+    }
+
+    private static void EmitPick(FrameworkElement fe)
+    {
+        try
+        {
+            if (!_byElement.TryGetValue(fe, out string? id)) return;
+            var payload = new { id, cls = fe.GetType().Name, name = TextOf(fe) };
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json"),
+                JsonSerializer.Serialize(payload));
+            ShowAdorner(fe);
+            Log("picked: " + id + " " + payload.cls);
+        }
+        catch (Exception ex) { Log("pick emit failed: " + ex.Message); }
+    }
+
+    private static void ShowAdorner(FrameworkElement fe)
+    {
+        try
+        {
+            RemoveAdorner();
+            var layer = AdornerLayer.GetAdornerLayer(fe);
+            if (layer == null) return;
+            _pickAdorner = new PickBox(fe);
+            layer.Add(_pickAdorner);
+        }
+        catch { }
+    }
+
+    private static void RemoveAdorner()
+    {
+        try
+        {
+            if (_pickAdorner == null) return;
+            AdornerLayer.GetAdornerLayer(_pickAdorner.AdornedElement)?.Remove(_pickAdorner);
+            _pickAdorner = null;
+        }
+        catch { }
+    }
+
+    private sealed class PickBox : Adorner
+    {
+        public PickBox(UIElement adorned) : base(adorned) { IsHitTestVisible = false; }
+        protected override void OnRender(DrawingContext dc)
+        {
+            var r = new Rect(AdornedElement.RenderSize);
+            dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0x33, 0x5E)), 2), r);
+        }
+    }
+
     private static string DiffPath()
         => Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
 
@@ -502,6 +659,8 @@ public static class Installer
         public int Y { get; set; }
         public int W { get; set; }
         public int H { get; set; }
+        public int ScreenX { get; set; }
+        public int ScreenY { get; set; }
         public bool Visible { get; set; }
         public bool Enabled { get; set; }
         public string WindowTitle { get; set; } = "";

@@ -180,6 +180,18 @@ M1 收官，下一步 M2（属性面板 + DP 热改 + 撤销）。
 
 已知限制：①未命名元素 v1 不回写（符合“名字不是用户设置项”的约定，但会降低命中率，M3.1 可加树路径回退）；②XAML 里没有对应属性时采用“插入属性”，不处理属性元素语法（`<Button.Content>`）；③绑定属性会被本地值覆盖，UI 提示待补。
 
+## 5.9 M4 缩略图与拾取（2026-11-07 已完成）
+
+| 能力 | 实现 |
+|---|---|
+| 缩略图 | 会话 `CaptureThumbnailAsync` → 命令 `THUMB\|path` → 探针 `RenderTargetBitmap` 渲染活动窗口 → PNG 落盘（约 600×480，实测 >2KB） |
+| 拾取（真实鼠标） | `PICK_ON` 时注册 `UIElement.PreviewMouseLeftButtonDownEvent` 类处理器；命中元素向上找节点 → 写 `QSCOPE_wpf_pick_<sid>.json` → 会话轮询转 `OnClick`；命中期间吞掉点击，避免误触业务按钮 |
+| 拾取（自动化/坐标） | `PICKAT\|x\|y`：屏幕坐标 → `PointFromScreen` + `HitTest`，与鼠标路径共用 `EmitPick`，WpfSmoke 用它做回归 |
+| 高亮 | 拾取后给目标元素加 `Adorner`（2px 品牌红描边），`PICK_OFF`/`CLEAR` 移除 |
+| 测试 | WpfSmoke **35 项**：缩略图成功/PNG 头、PICKAT 命中 `TxtTitle` |
+
+已知限制：Adorner 只在有 AdornerLayer 的元素上显示（窗口根内容通常有）；拾取高亮不跟随鼠标悬停（v1 点击后才画框）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

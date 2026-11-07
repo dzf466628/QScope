@@ -29,6 +29,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private string? _dataDir;
     private readonly List<XamlPatcher.Op> _ops = new();
     private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
+    private string _pickFile = "";
+    private CancellationTokenSource? _pickPoll;
     private int? _pid;
     private DateTime? _startTime;
 
@@ -70,6 +72,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _treeFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_tree_" + _sid + ".json");
             _cmdFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_cmd_" + _sid + ".txt");
             _diffFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
+            _pickFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json");
             _dataDir = context.DataDir;
 
             string? project = ResolveProject(context.WorkDir, context.Entry);
@@ -155,6 +158,30 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             {
                 wire = "UNDO";
             }
+            else if (cmd.StartsWith("PICKAT:", StringComparison.Ordinal))
+            {
+                var parts = cmd.Split(':');
+                if (parts.Length == 3)
+                {
+                    wire = $"PICKAT|{parts[1]}|{parts[2]}";
+                    StartPickPoll();
+                }
+            }
+            else if (cmd.Trim().Equals("PICK_ON", StringComparison.OrdinalIgnoreCase))
+            {
+                wire = "PICK_ON";
+                StartPickPoll();
+            }
+            else if (cmd.Trim().Equals("PICK_OFF", StringComparison.OrdinalIgnoreCase))
+            {
+                StopPickPoll();
+                wire = "PICK_OFF";
+            }
+            else if (cmd.Trim().Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
+            {
+                StopPickPoll();
+                wire = "CLEAR";
+            }
             else if (cmd.Trim().Equals("PATCH_ALL", StringComparison.OrdinalIgnoreCase))
             {
                 BuildPatches();
@@ -209,7 +236,77 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     }
 
     public Task<bool> CaptureThumbnailAsync(string outPath, int timeoutMs = 8000)
-        => Task.FromResult(false);   // M4：RenderTargetBitmap
+    {
+        if (!IsRunning) return Task.FromResult(false);
+        try
+        {
+            try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+            File.WriteAllText(_cmdFile, $"THUMB|{outPath}|" + (++_cmdSeq));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                try
+                {
+                    if (File.Exists(outPath) && new FileInfo(outPath).Length > 0) return Task.FromResult(true);
+                }
+                catch { }
+                Thread.Sleep(100);
+            }
+        }
+        catch (Exception ex) { Log("缩略图失败：" + ex.Message); }
+        return Task.FromResult(false);
+    }
+
+    private void StartPickPoll()
+    {
+        StopPickPoll();
+        var cts = new CancellationTokenSource();
+        _pickPoll = cts;
+        _ = Task.Run(async () =>
+        {
+            // 从当前时间戳起算：否则进入拾取模式会把上一次的旧点击当成新事件
+            long last = File.Exists(_pickFile) ? File.GetLastWriteTimeUtc(_pickFile).Ticks : 0;
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    if (File.Exists(_pickFile))
+                    {
+                        long stamp = File.GetLastWriteTimeUtc(_pickFile).Ticks;
+                        if (stamp != last)
+                        {
+                            last = stamp;
+                            using var doc = JsonDocument.Parse(File.ReadAllText(_pickFile));
+                            string id = doc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+                            var node = FindNode(id);
+                            if (node != null) OnClick?.Invoke(node);
+                        }
+                    }
+                }
+                catch { }
+                await Task.Delay(120, cts.Token).ContinueWith(_ => { });
+            }
+        });
+    }
+
+    private void StopPickPoll()
+    {
+        try { _pickPoll?.Cancel(); } catch { }
+        _pickPoll = null;
+    }
+
+    private UiNode? FindNode(string id)
+    {
+        UiNode? found = null;
+        void Walk(UiNode n)
+        {
+            if (found != null) return;
+            if (n.Id == id) { found = n; return; }
+            foreach (var c in n.Children ?? new()) Walk(c);
+        }
+        foreach (var w in _lastTree?.Windows ?? new()) Walk(w);
+        return found;
+    }
 
     public Task<string?> WaitForLogAsync(string prefix, int timeoutMs = 5000)
     {
@@ -353,6 +450,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
 
     public void Stop()
     {
+        StopPickPoll();
         try
         {
             if (_proc is { HasExited: false })
@@ -532,6 +630,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             Y = Int(e, "Y"),
             W = Int(e, "W"),
             H = Int(e, "H"),
+            ScreenX = Int(e, "ScreenX"),
+            ScreenY = Int(e, "ScreenY"),
             Visible = Bool(e, "Visible"),
             Enabled = Bool(e, "Enabled", true),
             WindowTitle = Str(e, "WindowTitle"),

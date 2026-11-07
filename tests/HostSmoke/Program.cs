@@ -2419,6 +2419,8 @@ static bool RunArchitecturePortChecks()
         Check("WPF 分型器认领 fixture", wpf?.Prober.Detect(wpfFixture)?.Kind == "wpf");
     else
         Check("WPF 分型器认领 fixture（fixture 缺失，跳过）", true);
+    Check("WPF 不要求 Python 运行时",
+        wpf is IProbeEngineProvider wp && !wp.RequiresPythonRuntime);
     Check("MCP：未知工具返回 null",
         ArchitectureRegistry.HandleMcpTool("no_such_tool", "{}") == null);
 
