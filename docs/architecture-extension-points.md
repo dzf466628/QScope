@@ -157,15 +157,62 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 
 ---
 
-## 五、现状与 P3 的差别
+## 五、开发纪律（新架构必读）
 
-| 环节 | 现在（P2） | P3 |
-|---|---|---|
-| 注册 | 内置为空；两个包全部来自 `plugins/*/arch.json` + 反射创建 | 同上 |
-| 查看 | 工具 → **支持的架构…**（注册表 + 未加载包原因，只读，`Views/ArchitecturesDialog.cs`） | 列表 + 安装 / 卸载 / 更新 |
-| 加载失败 | 单包隔离：清单不合法 / 缺程序集 / 无实现类 → 进 `Rejected`，不影响其它包；`MissingReason(kind)` 把原因带到打开工程的提示里 | 同上 + 日志 |
-| 会话（PyQt/网页） | 主壳只依赖 `IProbeSession` / `IWebModeController`；由能力接口（`IProbeEngineProvider` / `IWebEngineProvider`）在窗口构造时创建，缺失时降级为空实现 | 安装/卸载 UI |
-| 卸载（任一并） | 「支持的架构」→ 卡片「卸载…」→ `ArchitectureInstaller.Uninstall`；只删 `plugins/` 下带 `arch.json` 的目录 | 入口自动隐藏 + 提示 |
-| 安装 | 「支持的架构」→「安装功能包…」选 `.qs`；或「检查远程更新…」从 NAS 的 packs 目录逐包安装/更新 | 更强校验（清单/签名） |
+### 5.1 先写测试程序，再写包
+
+- 每个新架构必须自带最小 **fixture**：`tests/fixtures/<kind>_demo/`（参照 `tests/fixtures/pyqt_demo`）。
+- fixture 至少包含：主窗口；按钮 / 输入框 / 文本 / 列表 / 嵌套布局各一；
+  **有名字和无名字的控件都要有**（分别验证回写锚点与回退策略）；至少一个可回写属性样本。
+- 开发顺序固定：分型器认领 fixture → 读树 → 属性修改 → 回写 → 断言；
+  **只允许对 fixture 操作**，不拿用户工程当试验田。
+- 用例必须挂进 `run_all.py` 或 `HostSmoke`；没有自动化用例的包不合并。
+
+### 5.2 隔离红线
+
+- 包只能通过 SDK 契约与主壳交互；“要改主壳才能适配” = 先停下，改契约（升 `ArchitectureApi.Version`）
+  或改设计，不许绕过去。
+- 优化主程序不得破坏既有架构：改完主壳必须跑全部既有回归
+  （UiSmoke / HostSmoke / WebSmoke / ViewportSmoke / `run_all.py`），“修 A 坏 B”不算完成。
+- 共享面（`App.xaml` 主题键、`ModalShell`、`QSCOPE_*` 协议）只增不改语义；必须改时对所有架构做行为/截图对比。
+- 依赖只进自己的包：包内 NuGet 运行时靠 `Private="false"` 防漏进宿主；包间不得互相引用；
+  测试数据与临时目录按 kind 命名空间隔离。
+
+### 5.3 模拟器优先（实时画面与验收环境）
+
+“指哪修哪”以能实时看到目标界面为准，取材从省事到费事：
+
+1. **平台模拟器 / 无头模式优先**：Android 用 AVD（对包来说就是一个 adb 设备）；Qt 用
+   `QT_QPA_PLATFORM=offscreen`；HTML 用本地 dev server / `file://`。
+2. **.NET 系的“模拟器”就是目标程序本体**：fixture 本地启动 + 启动钩子注入，树与截图都从它来。
+3. **真机 / 真实环境是加分项，不是门槛**；真机专属路径（驱动、签名、厂商系统）不得成为测试依赖。
+
+渲染能力阶梯（新架构按此逐步补齐，HTML 包是体验基线）：
+
+树与属性面板 → 回写 + 确认 diff → 截图/缩略图（复用 `IProbeSession` 的 thumbnail / screenshot 事件）
+→ 拾取 overlay（参考 PyQt `_Overlay`）→ 右侧列实时画面（参考 Android 整列投屏）。
+
+### 5.4 其它硬约束
+
+- **协议版本化**：`QSCOPE_*` JSON 需带版本号并向后兼容（用户可能只升级宿主，或只升级包）。
+- **MCP 工具命名空间**：包自带工具用 `<kind>_` 前缀（先例 `android_tap`），避免跨包撞名。
+- **降级完整**：包缺失时相关入口隐藏（先例「按网址打开」），`Offline*` 实现必须齐全。
+- **性能预算**：5000 节点内秒级出树；诞生栈抓取要有开关，且只记录用户工程栈帧
+  （参考 Qt 版按 workdir 过滤）。
+- **文档同步**：新包在本文端口表加一行自己的条目；契约版本变了，
+  三处一起改——`ArchitectureApi.Version`、各包 `arch.json`、本文示例。
+
+---
+
+## 六、实现现状
+
+| 环节 | 现在 |
+|---|---|
+| 注册 | 内置为空；三个包全部来自 `plugins/*/arch.json` + 反射创建 |
+| 查看 | 工具 → **支持的架构…**：本地卡片 + 远端未安装卡片（可安装/卸载/更新） |
+| 加载失败 | 单包隔离：清单不合法 / 缺程序集 / 无实现类 → 跳过该包，`MissingReason(kind)` 把原因带到打开工程的提示 |
+| 会话（PyQt/网页） | 主壳只依赖 `IProbeSession` / `IWebModeController`；由能力接口在窗口构造时创建，缺失时降级为空实现 |
+| 安装 / 卸载 / 更新 | 卡片按钮 + `.qs` 校验；卸载写墓碑（`.uninstalled-<id>`），扫描器跳过；装卸后需重启生效 |
+| 远程 | `PackUpdates` 从 NAS `packs/` 目录拉取清单与包，按 id 取最高版本 |
 
 相关文档：`docs/plugin-architecture-plan.md`（决策与实施记录）、`docs/optimization-backlog.md`（OPT-060）。
