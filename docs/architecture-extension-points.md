@@ -203,7 +203,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 徽标颜色 | arch.json | arch.json | arch.json | arch.json |
 | 未保存计数 | OnChangedCount | OnChangedCount | ChangesCount（保存按钮计数） | 改动即写 XML |
 | 悬浮态改色（hover） | QSS `:hover` 规则块 | MouseEnter/Leave 事件 | 注入 `<style>` 的 `:hover` 规则 | 无（触屏无 hover） |
-| 撤销（UNSET/Ctrl+Z） | 全属性含状态样式（本轮补齐） | 全属性；首次改动旧值 null 记空串=清除（本轮补齐） | UndoPlan | 写入即源码，历史可回滚 |
+| 撤销（UNSET/Ctrl+Z） | 全属性：状态样式/布局参数/图片替换均入栈（本轮补齐） | 全属性；首次改动旧值 null 记空串=清除（本轮补齐） | UndoPlan | 写入即源码，历史可回滚 |
+| 源码回写覆盖 | 常态样式/文本/几何/布局参数/图片路径；styleSheet 整段替换（含 :hover） | 常态属性+结构（Template/Effect）；悬浮态暂不支持（有明确跳过原因） | 常态样式+文本+hover 规则（需 id） | 属性写回 XML + 可选构建安装 |
 | 架构专属文案隔离 | “Qt 内部创建”仅 Qt 用 | 有 WPF 专用措辞 | 自有面板 | 自有对话框 |
 
 规则：新增架构时，以上能力要么实现，要么在面板里明确说明“为什么没有”，不要借用别的架构的兜底文案。

@@ -134,7 +134,13 @@ public static class XamlPatcher
             if (roundButton && kv.Key == "radius") continue;   // 下面整段生成 Template
             if (kv.Key is "shadow" or "shadowColor" or "shadowBlur" or "shadowDepth") continue;  // Effect 属性元素
             string? attr = AttributeFor(cls, kv.Key);
-            if (attr == null) { ignored.Add($"{elementName}.{kv.Key}：XAML 不支持的属性"); continue; }
+            if (attr == null)
+            {
+                ignored.Add(kv.Key is "hoverFg" or "hoverBg"
+                    ? $"{elementName}.{kv.Key}：悬浮态是运行时效果，源码回写需 Style.Triggers（暂不支持）"
+                    : $"{elementName}.{kv.Key}：XAML 不支持的属性");
+                continue;
+            }
             string v = XmlEscape(FormatValue(kv.Key, kv.Value));
             var hit = Regex.Match(tag, @"\b" + Regex.Escape(attr) + @"\s*=\s*""[^""]*""");
             if (hit.Success)

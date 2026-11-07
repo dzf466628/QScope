@@ -169,6 +169,83 @@ if (hoverOk)
     Console.WriteLine($"  [{(hoverUndoOk ? "+OK" : "FAIL")}] 悬浮态 UNSET 生效" + (hoverUndoOk ? "" : $"：{hoverUndoDetail}"));
 }
 
+// ---- 布局参数撤销：SET spacing → UNSET spacing 应回到旧值 ----
+bool layoutUndoOk = false;
+string layoutUndoDetail = "no target";
+{
+    var layTarget = snap!.Windows.SelectMany(w => AllNodes(w))
+        .FirstOrDefault(n => n.Id == hoverTarget.Id);
+    int oldSpacing = (int)Math.Round((double)(layTarget?.ParentLayout?.Spacing ?? -1));
+    session.SendCommand($"SET:{hoverTarget.Id[1..]}:spacing:20");
+    var swLay = System.Diagnostics.Stopwatch.StartNew();
+    int applied = -1;
+    while (swLay.ElapsedMilliseconds < 8000)
+    {
+        session.SendCommand("TREE");
+        Thread.Sleep(300);
+        var after = snap!.Windows.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        applied = (int)Math.Round((double)(after?.ParentLayout?.Spacing ?? -1));
+        if (applied == 20) break;
+    }
+    if (applied == 20)
+    {
+        session.SendCommand($"UNSET:{hoverTarget.Id[1..]}:spacing");
+        while (swLay.ElapsedMilliseconds < 12000)
+        {
+            session.SendCommand("TREE");
+            Thread.Sleep(300);
+            var back = snap!.Windows.SelectMany(w => AllNodes(w))
+                .FirstOrDefault(n => n.Id == hoverTarget.Id);
+            int now = (int)Math.Round((double)(back?.ParentLayout?.Spacing ?? -1));
+            if (now == oldSpacing) { layoutUndoOk = true; break; }
+            layoutUndoDetail = $"now={now} old={oldSpacing}";
+        }
+    }
+    else layoutUndoDetail = "spacing 未生效：" + applied;
+    Console.WriteLine($"  [{(layoutUndoOk ? "+OK" : "FAIL")}] 布局 spacing 撤销回到旧值" + (layoutUndoOk ? "" : $"：{layoutUndoDetail}"));
+}
+
+// ---- 图片替换撤销：SET pixmapPath → UNSET 清空（首次改动也要能撤） ----
+bool imageUndoOk = false;
+string imageUndoDetail = "no QLabel";
+{
+    var imgTarget = snap!.Windows.SelectMany(w => AllNodes(w))
+        .FirstOrDefault(n => n.Cls == "QLabel");
+    string pngPath = Path.Combine(Path.GetTempPath(), "qscope_px_" + Guid.NewGuid().ToString("N")[..6] + ".png");
+    File.WriteAllBytes(pngPath, Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+    if (imgTarget != null)
+    {
+        session.SendCommand($"SET:{imgTarget.Id[1..]}:pixmapPath:{pngPath}");
+        var swImg = System.Diagnostics.Stopwatch.StartNew();
+        bool set = false;
+        while (swImg.ElapsedMilliseconds < 8000)
+        {
+            session.SendCommand("TREE");
+            Thread.Sleep(300);
+            var after = snap!.Windows.SelectMany(w => AllNodes(w))
+                .FirstOrDefault(n => n.Id == imgTarget.Id);
+            if (after?.HasPixmap == true) { set = true; break; }
+        }
+        if (set)
+        {
+            session.SendCommand($"UNSET:{imgTarget.Id[1..]}:pixmapPath");
+            while (swImg.ElapsedMilliseconds < 12000)
+            {
+                session.SendCommand("TREE");
+                Thread.Sleep(300);
+                var back = snap!.Windows.SelectMany(w => AllNodes(w))
+                    .FirstOrDefault(n => n.Id == imgTarget.Id);
+                if (back?.HasPixmap != true) { imageUndoOk = true; break; }
+            }
+        }
+        else imageUndoDetail = "set 未生效";
+        try { File.Delete(pngPath); } catch { }
+    }
+    Console.WriteLine($"  [{(imageUndoOk ? "+OK" : "FAIL")}] 图片替换撤销" + (imageUndoOk ? "" : $"：{imageUndoDetail}"));
+}
+
 Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应生成预览且不报错）----");
 var main = snap.Windows.FirstOrDefault(w => w.WindowKind == "main");
 int clicksBeforeSelect = clickCount;
@@ -258,9 +335,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk && layoutUndoOk && imageUndoOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / layout-undo ok / image-undo ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();

@@ -1517,6 +1517,35 @@ class ProbeRuntime:
                 key = self._QSS_KEY_OF_PROP[prop]
                 cur = (self._style_overrides.get(w) or {}).get(key)
                 return None if cur is None else ("css", key, cur)
+            if prop == "pixmapPath":
+                ptr = self._ptr(w)
+                cur = self.widget_pixmap_paths.get(ptr) or self.widget_pixmap_paths.get(id(w))
+                return cur if cur else None
+            if prop == "iconPath":
+                ptr = self._ptr(w)
+                cur = self.widget_icon_paths.get(ptr) or self.widget_icon_paths.get(id(w))
+                return cur if cur else None
+            if prop == "pixmapWidth":
+                pm = getattr(w, "pixmap", lambda: None)()
+                return str(pm.width()) if pm is not None and not pm.isNull() else _UNSUPPORTED
+            if prop == "pixmapHeight":
+                pm = getattr(w, "pixmap", lambda: None)()
+                return str(pm.height()) if pm is not None and not pm.isNull() else _UNSUPPORTED
+            if prop in ("marginL", "marginT", "marginR", "marginB", "spacing", "stretch"):
+                from .serializer import _find_parent_layout
+                lay, idx = _find_parent_layout(w)
+                if lay is None:
+                    return _UNSUPPORTED
+                if prop == "stretch":
+                    from PyQt6.QtWidgets import QBoxLayout
+                    if not isinstance(lay, QBoxLayout):
+                        return _UNSUPPORTED
+                    return str(lay.stretch(idx))
+                if prop == "spacing":
+                    return str(lay.spacing())
+                m = lay.contentsMargins()
+                return str({"marginL": m.left(), "marginT": m.top(),
+                            "marginR": m.right(), "marginB": m.bottom()}[prop])
             if prop in self._STATE_KEY_OF_PROP:
                 group, key = self._STATE_KEY_OF_PROP[prop]
                 cur = ((self._state_overrides.get(w) or {}).get(group) or {}).get(key)
@@ -1640,6 +1669,18 @@ class ProbeRuntime:
 
     def _restore_original(self, w, prop: str) -> None:
         """把属性恢复到"我们从未覆盖过"的状态：移除 QSS 覆盖 + 还原字体属性。"""
+        if prop in ("pixmapPath", "iconPath"):
+            # 恢复到“从未设置过”：清掉图片/图标（空 pixmap / 空 icon）
+            try:
+                if prop == "pixmapPath":
+                    from PyQt6.QtGui import QPixmap
+                    w.setPixmap(QPixmap())
+                else:
+                    from PyQt6.QtGui import QIcon
+                    w.setIcon(QIcon())
+            except Exception:
+                pass
+            return
         state_key = self._STATE_KEY_OF_PROP.get(prop)
         if state_key is not None:
             group, key = state_key
