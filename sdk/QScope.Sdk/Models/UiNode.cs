@@ -91,6 +91,11 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("radiusEditable")] public bool RadiusEditable { get; set; } = true;
     /// <summary>是否支持背景色。WPF 的 TextBlock 没有 Background，置 false 隐藏编辑器。</summary>
     [JsonPropertyName("bgEditable")] public bool BgEditable { get; set; } = true;
+    /// <summary>是否展示 WPF 专用样式段（内边距 / 边框）。Qt 走 QSS，不需要。</summary>
+    [JsonPropertyName("styleEditable")] public bool StyleEditable { get; set; }
+    [JsonPropertyName("padding")] public string? Padding { get; set; }
+    [JsonPropertyName("borderBrush")] public string? BorderBrush { get; set; }
+    [JsonPropertyName("borderThickness")] public string? BorderThickness { get; set; }
     /// <summary>数值能不能改（QLCDNumber 有 value() 却没有 setValue）。</summary>
     [JsonPropertyName("valueEditable")] public bool ValueEditable { get; set; } = true;
 

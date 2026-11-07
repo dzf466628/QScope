@@ -511,7 +511,18 @@ public partial class MainWindow : Window
             AddRow(sbGroup, "宽度", MakeNumericEditor("", "scrollbarWidth", n.Id, min: 4, max: 40, step: 1, width: 80));
             AddColorEditable(sbGroup, "滑块颜色", "#555560", "scrollbarHandle", n.Id);
             AddColorEditable(sbGroup, "轨道颜色", "#1B1B1F", "scrollbarGroove", n.Id);
-            PropsPanel.Children.Add(sbGroup);
+        }
+
+        // WPF 专用样式：Qt 走 QSS，不看这一段；属性都是 Control/Border 真有的，不做假象
+        if (n.StyleEditable)
+        {
+            var wpfStyle = NewGroup("WPF 样式（回车实时改）");
+            if (n.Padding != null)
+                AddRow(wpfStyle, "内边距", MakeEditor(n.Padding, "padding", n.Id));
+            if (n.BorderThickness != null)
+                AddRow(wpfStyle, "边框粗细", MakeEditor(n.BorderThickness, "borderThickness", n.Id));
+            if (n.BorderBrush != null)
+                AddColorEditable(wpfStyle, "边框颜色", string.IsNullOrEmpty(n.BorderBrush) ? "#000000" : n.BorderBrush, "borderBrush", n.Id);
         }
 
         // 工具提示（所有控件）

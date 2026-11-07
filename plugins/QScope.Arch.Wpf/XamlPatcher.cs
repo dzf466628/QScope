@@ -69,6 +69,9 @@ public static class XamlPatcher
         "w" => "Width",
         "h" => "Height",
         "radius" => "CornerRadius",
+        "padding" => "Padding",
+        "borderBrush" => "BorderBrush",
+        "borderThickness" => "BorderThickness",
         _ => null,
     };
 

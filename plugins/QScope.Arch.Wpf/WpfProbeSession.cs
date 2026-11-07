@@ -712,6 +712,10 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             Value = e.TryGetProperty("Value", out var val) && val.ValueKind == JsonValueKind.Number
                 ? val.GetDouble() : null,
             Radius = Str(e, "Radius"),
+            StyleEditable = Bool(e, "StyleEditable"),
+            Padding = Str(e, "Padding") is { Length: > 0 } pad ? pad : null,
+            BorderBrush = Str(e, "BorderBrush") is { Length: > 0 } bbr ? bbr : null,
+            BorderThickness = Str(e, "BorderThickness") is { Length: > 0 } bth ? bth : null,
             Masked = Bool(e, "Masked") ? true : null,
             InLayout = Bool(e, "InLayout"),
             X = Int(e, "X"),

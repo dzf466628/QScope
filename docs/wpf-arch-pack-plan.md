@@ -308,6 +308,27 @@ WpfHostSmoke 17 项 PASS。若某控件没有 AdornerLayer，探针日志会写 
 仍不支持（UI 上已隐藏或明确拒绝）：TextBlock 背景色（无 Background）、Button 圆角（无 CornerRadius）、
 边框/阴影/内边距（面板暂无对应编辑器）。这些需要 WPF 专用的 Style/Template 通道，后续单独做。
 
+## 5.18 WPF 样式段 + “改完弹回”根因（2026-11-07）
+
+补上 WPF 专用样式段（面板“WPF 样式”）：
+
+| 属性 | 运行时 | XAML 回写 |
+|---|---|---|
+| 内边距 `padding` | Control/Border `Padding`，支持 `1` / `水平,垂直` / `左,上,右,下` | `Padding` |
+| 边框粗细 `borderThickness` | Control/Border `BorderThickness` | `BorderThickness` |
+| 边框颜色 `borderBrush` | Control/Border `BorderBrush`（BrushConverter） | `BorderBrush` |
+
+**关键根因**：宿主增量刷新树用 `NodeDisplayChanged` 判断“要不要 CopyNodeData”。这个判定与拷贝清单是
+**逐字段硬编码**的，新加的字段（Radius / Padding / BorderBrush / BorderThickness / ScreenX 等）没加进去，
+于是探针明明改了、宿主却认为“没变化”，面板与树一直显示旧值——这才是“改了又弹回去”的通用原因，
+不只是某个属性没实现。已把新字段全部补进 `NodeDisplayChanged` 与 `CopyNodeData`。
+
+顺带修掉：`NewGroup()` 已自动把分组挂到 `PropsPanel`，滚动条样式段和 WPF 样式段又手动 `Add` 了一次，
+会抛“Visual 已经是另一个 Visual 的子级”；两个重复 Add 已删（滚动条那段是既有隐患）。
+
+测试：WpfSmoke **49 项**（内边距、边框粗细/颜色）、WpfHostSmoke **20 项**（面板改内边距后树里保持、
+写回包含 Padding）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

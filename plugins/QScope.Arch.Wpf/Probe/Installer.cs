@@ -131,6 +131,10 @@ public static class Installer
             Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
             Value = fe is RangeBase rb ? rb.Value : null,
             Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###") : "",
+            StyleEditable = fe is Control or Border,
+            Padding = fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null,
+            BorderBrush = BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null),
+            BorderThickness = fe is Control ct ? ThicknessText(ct.BorderThickness) : fe is Border bt ? ThicknessText(bt.BorderThickness) : null,
             InLayout = fe.Parent is Panel,
             Visible = fe.IsVisible,
             Enabled = fe.IsEnabled,
@@ -333,6 +337,27 @@ public static class Installer
         timer.Start();
     }
 
+    private static string ThicknessText(Thickness t)
+        => $"{t.Left:0.###},{t.Top:0.###},{t.Right:0.###},{t.Bottom:0.###}";
+
+    private static bool TryThickness(string text, out Thickness t)
+    {
+        t = default;
+        var parts = (text ?? "").Split(',', StringSplitOptions.TrimEntries);
+        try
+        {
+            if (parts.Length == 1 && double.TryParse(parts[0], out double a)) { t = new Thickness(a); return true; }
+            if (parts.Length == 2 && double.TryParse(parts[0], out double h) && double.TryParse(parts[1], out double v))
+            { t = new Thickness(h, v, h, v); return true; }
+            if (parts.Length == 4
+                && double.TryParse(parts[0], out double l) && double.TryParse(parts[1], out double tp)
+                && double.TryParse(parts[2], out double r) && double.TryParse(parts[3], out double b))
+            { t = new Thickness(l, tp, r, b); return true; }
+        }
+        catch { }
+        return false;
+    }
+
     private static Brush? ForegroundOf(FrameworkElement fe) => fe switch
     {
         TextBlock t => t.Foreground,
@@ -487,6 +512,34 @@ public static class Installer
                     if (fe is Border bd && double.TryParse(value, out var rv)) bd.CornerRadius = new CornerRadius(rv);
                     else return "圆角只支持 Border";
                     break;
+                case "padding":
+                    if (TryThickness(value, out var pad))
+                    {
+                        if (fe is Control pc) pc.Padding = pad;
+                        else if (fe is Border pb) pb.Padding = pad;
+                        else return "该控件没有内边距";
+                    }
+                    else return "内边距格式：1 或 左,上,右,下";
+                    break;
+                case "borderBrush":
+                    try
+                    {
+                        var bb = (Brush)new BrushConverter().ConvertFromString(value)!;
+                        if (fe is Control bc) bc.BorderBrush = bb;
+                        else if (fe is Border bb2) bb2.BorderBrush = bb;
+                        else return "该控件没有边框";
+                    }
+                    catch { return "边框颜色格式无效"; }
+                    break;
+                case "borderThickness":
+                    if (TryThickness(value, out var bt))
+                    {
+                        if (fe is Control tc) tc.BorderThickness = bt;
+                        else if (fe is Border tb) tb.BorderThickness = bt;
+                        else return "该控件没有边框";
+                    }
+                    else return "边框粗细格式：1 或 左,上,右,下";
+                    break;
                 case "opacity":
                     if (fe is UIElement uie && double.TryParse(value, out var op)) uie.Opacity = Math.Clamp(op, 0, 1);
                     else return "透明度需要 0~1 的数字";
@@ -596,6 +649,9 @@ public static class Installer
                 case "checked": return fe is System.Windows.Controls.Primitives.ToggleButton tc
                     ? (tc.IsChecked == true ? "1" : "0") : null;
                 case "radius": return fe is Border br ? br.CornerRadius.TopLeft.ToString("0.###") : null;
+                case "padding": return fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null;
+                case "borderBrush": return BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null);
+                case "borderThickness": return fe is Control ct ? ThicknessText(ct.BorderThickness) : fe is Border bt ? ThicknessText(bt.BorderThickness) : null;
                 case "opacity": return (fe as UIElement)?.Opacity.ToString("0.###");
                 case "visible": return fe.Visibility == Visibility.Visible ? "1" : "0";
                 case "enabled": return fe.IsEnabled ? "1" : "0";
@@ -1012,6 +1068,10 @@ public static class Installer
         public bool? Checked { get; set; }
         public double? Value { get; set; }
         public string Radius { get; set; } = "";
+        public bool StyleEditable { get; set; }
+        public string? Padding { get; set; }
+        public string? BorderBrush { get; set; }
+        public string? BorderThickness { get; set; }
         public bool Masked { get; set; }
         public bool InLayout { get; set; }
         public FontDto? Font { get; set; }

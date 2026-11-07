@@ -113,6 +113,20 @@ internal static class Program
             .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
         Check("未命名控件也能 SET（id 还原）", btnNode?.Name == "改过的按钮", btnNode?.Name ?? "null");
 
+        // ---- WPF 样式：内边距 / 边框 ----
+        var padTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:padding:20,6");
+        var padNode = padTree == null ? null : Flatten(padTree)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("内边距生效", padNode?.Padding == "20,6,20,6", padNode?.Padding ?? "null");
+
+        SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:borderThickness:2");
+        var borderTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:borderBrush:#FF0000");
+        var borderNode = borderTree == null ? null : Flatten(borderTree)
+            .FirstOrDefault(n => n.Cls == "Button" && string.IsNullOrEmpty(n.ObjectName));
+        Check("边框粗细/颜色生效",
+            borderNode?.BorderThickness == "2,2,2,2" && borderNode?.BorderBrush == "#FF0000",
+            $"{borderNode?.BorderThickness} / {borderNode?.BorderBrush}");
+
         // ---- 下划线 / 删除线（Button 的字符串 Content 会被包成 TextBlock） ----
         var underTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:underline:1");
         var underNode = underTree == null ? null : Flatten(underTree)

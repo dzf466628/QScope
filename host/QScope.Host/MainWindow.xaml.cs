@@ -2521,6 +2521,13 @@ public partial class MainWindow : Window, IHostServices
             || a.SizePolicy?.H != b.SizePolicy?.H || a.SizePolicy?.V != b.SizePolicy?.V
             || !FontEqual(a.Font, b.Font)
             || a.Fg != b.Fg || a.Bg != b.Bg || a.StyleSheet != b.StyleSheet
+            // 新增字段必须一起参与变化判定，否则 CopyNodeData 不会执行（表现为“改完弹回”）
+            || a.Radius != b.Radius || a.ScreenX != b.ScreenX || a.ScreenY != b.ScreenY
+            || a.Padding != b.Padding || a.BorderBrush != b.BorderBrush
+            || a.BorderThickness != b.BorderThickness
+            || a.StyleEditable != b.StyleEditable
+            || a.BgEditable != b.BgEditable || a.HoverEditable != b.HoverEditable
+            || a.RadiusEditable != b.RadiusEditable
             || a.Alignment != b.Alignment
             || a.HasPixmap != b.HasPixmap || !SizeEqual(a.PixmapSize, b.PixmapSize)
             || a.PixmapPath != b.PixmapPath || a.PixmapPathSource != b.PixmapPathSource
@@ -2614,6 +2621,16 @@ public partial class MainWindow : Window, IHostServices
         dst.SizePolicy = src.SizePolicy;
         dst.Font = src.Font;
         dst.Fg = src.Fg; dst.Bg = src.Bg;
+        // 后续新增字段曾漏在这里，导致面板改完“回树又弹回去”（合并时把新值丢了）
+        dst.Radius = src.Radius;
+        dst.ScreenX = src.ScreenX; dst.ScreenY = src.ScreenY;
+        dst.BgEditable = src.BgEditable;
+        dst.HoverEditable = src.HoverEditable;
+        dst.RadiusEditable = src.RadiusEditable;
+        dst.StyleEditable = src.StyleEditable;
+        dst.Padding = src.Padding;
+        dst.BorderBrush = src.BorderBrush;
+        dst.BorderThickness = src.BorderThickness;
         dst.StyleSheet = src.StyleSheet;
         dst.Alignment = src.Alignment;
         dst.HasPixmap = src.HasPixmap;

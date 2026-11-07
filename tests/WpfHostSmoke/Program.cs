@@ -108,10 +108,25 @@ internal static class Program
             Check("面板：Button 背景色编辑器存在", bgBox != null);
             int beforeBg = treeCount;
             if (bgBox != null) bgBox.Text = "#102030";
-            bool bgChanged = PumpUntil(() => treeCount > beforeBg, 8_000);
+            bool bgChanged = PumpUntil(() => Flatten(roots)
+                .Any(n => n.ObjectName == "BtnPrimary" && n.Bg == "#102030"), 8_000);
             var bgNode = Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
             Check("面板：改背景色后保持（不弹回）",
                 bgChanged && bgNode?.Bg == "#102030", bgNode?.Bg ?? "null");
+
+            // WPF 样式段：内边距
+            var padBox = EditorFor(btnProps, "内边距");
+            Check("面板：WPF 样式段有内边距", padBox != null);
+            int beforePad = treeCount;
+            if (padBox != null) padBox.Text = "20,6";
+            bool padChanged = PumpUntil(() => Flatten(roots)
+                .Any(n => n.ObjectName == "BtnPrimary" && n.Padding == "20,6,20,6"), 8_000);
+            var padNode = Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+            var lastTree = (TreeSnapshot?)session.GetType()
+                .GetField("_lastTree", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(session);
+            var sessionPad = lastTree == null ? null : Flatten(lastTree.Windows).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+            Check("面板：改内边距后保持", padChanged && padNode?.Padding == "20,6,20,6",
+                $"host={padNode?.Padding ?? "null"} probe={sessionPad?.Padding ?? "null"}");
 
             // ---- 选中预览：宿主 OnPreview 接线（真实界面选区走同一路径） ----
             var previewImage = (System.Windows.Controls.Image)Field(win, "PreviewImage");
@@ -136,6 +151,7 @@ internal static class Program
             string xaml = File.ReadAllText(Path.Combine(temp, "MainWindow.xaml"));
             Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
             Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
+            Check("宿主：写回包含内边距", xaml.Contains("Padding=\"20,6\""), "");
 
             // ---- 缩略图（首页卡片封面走同一个方法） ----
             string thumb = Path.Combine(Path.GetTempPath(), "wpf-host-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
@@ -281,16 +297,31 @@ internal static class Program
         return false;
     }
 
-    /// <summary>按行标签找同一行里的 TextBox（属性面板是“标签 + 编辑器”的 Grid）。</summary>
+    /// <summary>按行标签找同一行里的 TextBox：只看“这一行”的 Grid（一个 TextBox + 匹配标签）。</summary>
     private static System.Windows.Controls.TextBox EditorFor(DependencyObject panel, string label)
     {
-        foreach (var grid in All<System.Windows.Controls.Grid>(panel))
+        foreach (var box in All<System.Windows.Controls.TextBox>(panel))
         {
-            bool hasLabel = All<System.Windows.Controls.TextBlock>(grid)
+            var row = AncestorGrid(box);
+            if (row == null) continue;
+            if (All<System.Windows.Controls.TextBox>(row).Distinct().Count() != 1) continue;
+            bool hasLabel = All<System.Windows.Controls.TextBlock>(row)
                 .Any(t => (t.Text ?? "").Contains(label, StringComparison.Ordinal));
-            if (!hasLabel) continue;
-            var box = All<System.Windows.Controls.TextBox>(grid).FirstOrDefault();
-            if (box != null) return box;
+            if (hasLabel) return box;
+        }
+        return null;
+    }
+
+    private static System.Windows.Controls.Grid? AncestorGrid(DependencyObject? node)
+    {
+        while (node != null)
+        {
+            if (node is System.Windows.Controls.Grid g) return g;
+            // 离屏面板未连接 PresentationSource，VisualTreeHelper 可能返回 null，逻辑树兜底
+            node = System.Windows.LogicalTreeHelper.GetParent(node)
+                ?? (node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                    ? System.Windows.Media.VisualTreeHelper.GetParent(node)
+                    : null);
         }
         return null;
     }
