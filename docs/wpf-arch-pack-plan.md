@@ -381,6 +381,22 @@ WpfHostSmoke **27 项**（面板改圆角 → 树保持 → 写回含 `CornerRad
 
 限制：模板是静态的，不继承主题的按下边框色（用透明度代替）；带子元素的自闭合以外 Button 不支持回写。
 
+## 5.22 阴影（2026-11-07）
+
+同样走“运行时 + 源码”：
+
+| 项 | 实现 |
+|---|---|
+| 运行时 | `DropShadowEffect`：颜色（含 alpha）、模糊半径、深度；关闭时恢复控件原 Effect |
+| 面板 | WPF 样式段新增「阴影」开关、阴影颜色、阴影模糊、阴影深度（TextBlock 也展示，因为 Effect 挂在任意元素上） |
+| XAML | 自闭合元素生成 `<X.Effect><DropShadowEffect .../></X.Effect>`；与 Button 圆角模板可同时生成；TextBlock 背景+阴影生成 `Border > TextBlock + Effect` 组合 |
+| 安全 | 属性元素必须与真实标签同名；自定义控件（`local:Xxx`）会跳过并给出原因，避免生成非法 XAML |
+
+测试：WpfSmoke **65 项**（阴影运行时、Button Effect、TextBlock 背景+阴影合并、XDocument 结构合法），
+WpfHostSmoke **30 项**（面板勾选阴影 → 树保持 → 写回 Effect）。
+
+限制：只支持自闭合元素；关闭阴影暂不回写（需要删除已有 Effect）；自定义控件需手工改 XAML。
+
 ## 六、测试计划
 
 | 层 | 内容 |

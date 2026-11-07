@@ -148,6 +148,14 @@ internal static class Program
             Check("面板：Button 圆角生效", radiusOk,
                 Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary")?.Radius ?? "null");
 
+            // 阴影：面板勾选 → 运行时 Effect
+            var shadowChk = CheckBoxFor(btnProps, "阴影");
+            Check("面板：阴影开关存在", shadowChk != null);
+            if (shadowChk != null) shadowChk.IsChecked = true;
+            bool shadowOk = PumpUntil(() => Flatten(roots)
+                .Any(n => n.ObjectName == "BtnPrimary" && n.HasShadow), 8_000);
+            Check("面板：阴影生效", shadowOk);
+
             // TextBlock 背景（运行时包 Border）：重新渲染标题面板，别拿按钮的编辑器
             Call(win, "RenderPropsCore", title);
             var titlePanel = (System.Windows.Controls.Panel)Field(win, "PropsPanel");
@@ -199,6 +207,7 @@ internal static class Program
             Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
             Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
             Check("宿主：写回包含内边距", xaml.Contains("Padding=\"20,6\""), "");
+            Check("宿主：写回 Button 阴影", xaml.Contains("<Button.Effect>") && xaml.Contains("<DropShadowEffect"), "");
             Check("宿主：写回 Button 圆角模板",
                 xaml.Contains("CornerRadius=\"6\"") && xaml.Contains("<ControlTemplate TargetType=\"Button\">"), "");
             Check("宿主：写回 TextBlock 背景包 Border",
@@ -353,6 +362,26 @@ internal static class Program
     }
 
     /// <summary>按行标签找同一行里的 TextBox：只看“这一行”的 Grid（一个 TextBox + 匹配标签）。</summary>
+    private static System.Windows.Controls.CheckBox? CheckBoxFor(DependencyObject panel, string label)
+    {
+        foreach (var cb in All<System.Windows.Controls.CheckBox>(panel))
+        {
+            DependencyObject? cur = cb;
+            while (cur != null)
+            {
+                if (cur is System.Windows.Controls.Grid g
+                    && All<System.Windows.Controls.CheckBox>(g).Distinct().Count() == 1
+                    && All<System.Windows.Controls.TextBlock>(g)
+                        .Any(t => (t.Text ?? "").Contains(label, StringComparison.Ordinal)))
+                    return cb;
+                cur = System.Windows.LogicalTreeHelper.GetParent(cur)
+                    ?? (cur is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                        ? System.Windows.Media.VisualTreeHelper.GetParent(cur) : null);
+            }
+        }
+        return null;
+    }
+
     private static System.Windows.Controls.TextBox EditorFor(DependencyObject panel, string label)
     {
         foreach (var box in All<System.Windows.Controls.TextBox>(panel))

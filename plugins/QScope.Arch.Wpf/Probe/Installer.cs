@@ -10,6 +10,7 @@ using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -46,6 +47,8 @@ public static class Installer
     /// Button 圆角：受控小模板（保留背景/边框/内边距，加圆角与状态透明度）
     private static readonly Dictionary<FrameworkElement, double> _btnRadius = new();
     private static readonly Dictionary<FrameworkElement, ControlTemplate?> _btnOrigTemplate = new();
+    /// 阴影：记录原始 Effect，关闭时恢复（不影响控件原有特效）
+    private static readonly Dictionary<FrameworkElement, Effect?> _origEffect = new();
     private const string BgWrapTag = "qscope-bg-wrap";
     /// 悬浮态：进入时记下原色，离开恢复（WPF 没有 QSS :hover，改不了 Style 就用事件模拟）
     private static readonly Dictionary<FrameworkElement, HoverState> _hover = new();
@@ -142,7 +145,11 @@ public static class Installer
             Value = fe is RangeBase rb ? rb.Value : null,
             Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###")
                 : fe is Button btnR && _btnRadius.TryGetValue(btnR, out var rv) ? rv.ToString("0.###") : "",
-            StyleEditable = fe is Control or Border,
+            StyleEditable = fe is Control or Border or TextBlock,
+            HasShadow = fe.Effect is DropShadowEffect,
+            ShadowColor = fe.Effect is DropShadowEffect se ? ColorHex(se.Color) : "#80000000",
+            ShadowBlur = fe.Effect is DropShadowEffect sb ? sb.BlurRadius.ToString("0.#") : "10",
+            ShadowDepth = fe.Effect is DropShadowEffect sd ? sd.ShadowDepth.ToString("0.#") : "4",
             Padding = fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null,
             BorderBrush = BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null),
             BorderThickness = fe is Control ct ? ThicknessText(ct.BorderThickness) : fe is Border bt ? ThicknessText(bt.BorderThickness) : null,
@@ -435,6 +442,25 @@ public static class Installer
   </ControlTemplate.Triggers>
 </ControlTemplate>";
 
+    private static DropShadowEffect EnsureShadow(FrameworkElement fe)
+    {
+        if (fe.Effect is DropShadowEffect existing) return existing;
+        if (!_origEffect.ContainsKey(fe)) _origEffect[fe] = fe.Effect;
+        var eff = new DropShadowEffect
+        {
+            Color = Color.FromArgb(0x80, 0, 0, 0),
+            BlurRadius = 10,
+            ShadowDepth = 4,
+            Direction = 270,
+            Opacity = 1,
+        };
+        fe.Effect = eff;
+        return eff;
+    }
+
+    private static string ColorHex(Color c)
+        => c.A == 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+
     private static void ApplyButtonRadius(Button btn, double radius)
     {
         if (!_btnOrigTemplate.ContainsKey(btn)) _btnOrigTemplate[btn] = btn.Template;
@@ -716,6 +742,30 @@ public static class Installer
                     }
                     else return "圆角支持 Border / Button";
                     break;
+                case "shadow":
+                    if (value is "1" or "true") EnsureShadow(fe);
+                    else
+                    {
+                        if (_origEffect.TryGetValue(fe, out var origEff)) { fe.Effect = origEff; _origEffect.Remove(fe); }
+                        else fe.Effect = null;
+                    }
+                    break;
+                case "shadowColor":
+                    try
+                    {
+                        var eff = EnsureShadow(fe);
+                        eff.Color = (Color)ColorConverter.ConvertFromString(value)!;
+                    }
+                    catch { return "阴影颜色格式无效"; }
+                    break;
+                case "shadowBlur":
+                    if (double.TryParse(value, out var blur)) EnsureShadow(fe).BlurRadius = Math.Clamp(blur, 0, 100);
+                    else return "阴影模糊需要数字";
+                    break;
+                case "shadowDepth":
+                    if (double.TryParse(value, out var dep)) EnsureShadow(fe).ShadowDepth = Math.Clamp(dep, 0, 50);
+                    else return "阴影深度需要数字";
+                    break;
                 case "padding":
                     if (TryThickness(value, out var pad))
                     {
@@ -857,6 +907,10 @@ public static class Installer
                     if (fe is Button btn) return _btnRadius.TryGetValue(btn, out var r) ? r.ToString("0.###") : "0";
                     return null;
                 case "padding": return fe is Control cp ? ThicknessText(cp.Padding) : fe is Border bp ? ThicknessText(bp.Padding) : null;
+                case "shadow": return fe.Effect is DropShadowEffect ? "1" : "0";
+                case "shadowColor": return fe.Effect is DropShadowEffect sc ? ColorHex(sc.Color) : null;
+                case "shadowBlur": return fe.Effect is DropShadowEffect sbl ? sbl.BlurRadius.ToString("0.#") : null;
+                case "shadowDepth": return fe.Effect is DropShadowEffect sdp ? sdp.ShadowDepth.ToString("0.#") : null;
                 case "borderBrush": return BrushHex(fe is Control cb ? cb.BorderBrush : fe is Border bb ? bb.BorderBrush : null);
                 case "borderThickness": return fe is Control ct ? ThicknessText(ct.BorderThickness) : fe is Border bt ? ThicknessText(bt.BorderThickness) : null;
                 case "opacity": return (fe as UIElement)?.Opacity.ToString("0.###");
@@ -1279,6 +1333,10 @@ public static class Installer
         public string? Padding { get; set; }
         public string? BorderBrush { get; set; }
         public string? BorderThickness { get; set; }
+        public bool HasShadow { get; set; }
+        public string ShadowColor { get; set; } = "#80000000";
+        public string ShadowBlur { get; set; } = "10";
+        public string ShadowDepth { get; set; } = "4";
         public bool Masked { get; set; }
         public bool InLayout { get; set; }
         public FontDto? Font { get; set; }

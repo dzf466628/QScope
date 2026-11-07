@@ -2525,6 +2525,8 @@ public partial class MainWindow : Window, IHostServices
             || a.Radius != b.Radius || a.ScreenX != b.ScreenX || a.ScreenY != b.ScreenY
             || a.Padding != b.Padding || a.BorderBrush != b.BorderBrush
             || a.BorderThickness != b.BorderThickness
+            || a.HasShadow != b.HasShadow || a.ShadowColor != b.ShadowColor
+            || a.ShadowBlur != b.ShadowBlur || a.ShadowDepth != b.ShadowDepth
             || a.StyleEditable != b.StyleEditable
             || a.BgEditable != b.BgEditable || a.HoverEditable != b.HoverEditable
             || a.RadiusEditable != b.RadiusEditable
@@ -2631,6 +2633,8 @@ public partial class MainWindow : Window, IHostServices
         dst.Padding = src.Padding;
         dst.BorderBrush = src.BorderBrush;
         dst.BorderThickness = src.BorderThickness;
+        dst.HasShadow = src.HasShadow; dst.ShadowColor = src.ShadowColor;
+        dst.ShadowBlur = src.ShadowBlur; dst.ShadowDepth = src.ShadowDepth;
         dst.StyleSheet = src.StyleSheet;
         dst.Alignment = src.Alignment;
         dst.HasPixmap = src.HasPixmap;

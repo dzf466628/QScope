@@ -115,6 +115,7 @@ public static class XamlPatcher
         foreach (var kv in changes)
         {
             if (roundButton && kv.Key == "radius") continue;   // 下面整段生成 Template
+            if (kv.Key is "shadow" or "shadowColor" or "shadowBlur" or "shadowDepth") continue;  // Effect 属性元素
             string? attr = AttributeFor(cls, kv.Key);
             if (attr == null) { ignored.Add($"{elementName}.{kv.Key}：XAML 不支持的属性"); continue; }
             string v = XmlEscape(FormatValue(kv.Key, kv.Value));
@@ -130,53 +131,123 @@ public static class XamlPatcher
 
         int line = 1 + text.AsSpan(0, tagStart).Count('\n');
 
-        if (roundButton)
+        bool shadowOn =
+            (changes.TryGetValue("shadow", out var sv) && sv is "1" or "true")
+            || changes.ContainsKey("shadowColor")
+            || changes.ContainsKey("shadowBlur")
+            || changes.ContainsKey("shadowDepth");
+        if (changes.ContainsKey("shadow") && !shadowOn)
+            ignored.Add($"{elementName}.shadow：关闭阴影暂不回写（需要删除已有 Effect）");
+
+        bool wrap = changes.ContainsKey("bg") && cls == "TextBlock";
+
+        // 属性元素必须用 XAML 里的真实标签名（自定义控件是 local:Xxx，不能写 <Xxx.Effect>）
+        string tagName = original.TrimStart('<');
+        int nameEnd = tagName.IndexOfAny(new[] { ' ', '/', '>', '\n', '\r', '\t' });
+        if (nameEnd >= 0) tagName = tagName[..nameEnd];
+        if ((roundButton || shadowOn || wrap) && tagName != cls)
+        {
+            skip = $"{elementName}：自定义控件（{tagName}）的圆角/阴影/背景需要手工改 XAML";
+            return null;
+        }
+
+        if (roundButton || shadowOn)
         {
             if (!original.TrimEnd().EndsWith("/>", StringComparison.Ordinal))
             {
-                skip = $"{elementName}：Button 圆角只支持自闭合标签（有子元素的需要手工加 Template）";
+                skip = $"{elementName}：圆角/阴影只支持自闭合标签（有子元素的需要手工加模板/Effect）";
                 return null;
             }
             int lineStart0 = text.LastIndexOf('\n', Math.Max(0, tagStart - 1)) + 1;
             string ind = text[lineStart0..tagStart];
-            string r = XmlEscape(FormatValue("radius", changes["radius"]));
             string i1 = ind + "    ", i2 = ind + "        ", i3 = ind + "            ", i4 = ind + "                ";
-            // 原标签是自闭合，改成成对标签才能放 Button.Template
+
             string openTag = tag.TrimEnd();
             if (openTag.EndsWith("/>", StringComparison.Ordinal))
-                openTag = openTag[..^2].TrimEnd() + ">";
-            string body =
-                $"{ind}{openTag}\n" +
-                $"{i1}<Button.Template>\n" +
-                $"{i2}<ControlTemplate TargetType=\"Button\">\n" +
-                $"{i3}<Border x:Name=\"bd\" Background=\"{{TemplateBinding Background}}\" BorderBrush=\"{{TemplateBinding BorderBrush}}\" BorderThickness=\"{{TemplateBinding BorderThickness}}\" Padding=\"{{TemplateBinding Padding}}\" CornerRadius=\"{r}\" SnapsToDevicePixels=\"True\">\n" +
-                $"{i4}<ContentPresenter HorizontalAlignment=\"{{TemplateBinding HorizontalContentAlignment}}\" VerticalAlignment=\"{{TemplateBinding VerticalContentAlignment}}\" RecognizesAccessKey=\"True\"/>\n" +
-                $"{i3}</Border>\n" +
-                $"{i3}<ControlTemplate.Triggers>\n" +
-                $"{i4}<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.92\"/></Trigger>\n" +
-                $"{i4}<Trigger Property=\"IsPressed\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.82\"/></Trigger>\n" +
-                $"{i4}<Trigger Property=\"IsEnabled\" Value=\"False\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.5\"/></Trigger>\n" +
-                $"{i3}</ControlTemplate.Triggers>\n" +
-                $"{i2}</ControlTemplate>\n" +
-                $"{i1}</Button.Template>\n" +
-                $"{ind}</Button>";
+                openTag = openTag[..^2].TrimEnd() + ">";   // 自闭合改成成对标签
+
+            // TextBlock 背景 + 阴影同时改：Border 包住 TextBlock，Effect 挂在 TextBlock 上
+            if (wrap)
+            {
+                string bg = XmlEscape(FormatValue("bg", changes["bg"]));
+                string color0 = XmlEscape(changes.TryGetValue("shadowColor", out var c0) ? c0 : "#80000000");
+                string blur0 = XmlEscape(changes.TryGetValue("shadowBlur", out var b0) ? b0 : "10");
+                string depth0 = XmlEscape(changes.TryGetValue("shadowDepth", out var d0) ? d0 : "4");
+                var wb = new System.Text.StringBuilder();
+                wb.Append(ind).Append($"<Border Background=\"{bg}\">\n")
+                  .Append(i1).Append(openTag).Append('\n')
+                  .Append($"{i2}<TextBlock.Effect>\n")
+                  .Append($"{i3}<DropShadowEffect Color=\"{color0}\" BlurRadius=\"{blur0}\" ShadowDepth=\"{depth0}\" Direction=\"270\"/>\n")
+                  .Append($"{i2}</TextBlock.Effect>\n")
+                  .Append(i1).Append("</TextBlock>\n")
+                  .Append(ind).Append("</Border>");
+                return new Op
+                {
+                    File = file,
+                    Element = elementName,
+                    Attribute = "Background+Effect",
+                    OldValue = "",
+                    NewValue = "",
+                    Offset = tagStart,
+                    Length = original.Length,
+                    OldSnippet = original,
+                    NewSnippet = $"<Border Background=\"{bg}\"> + <TextBlock.Effect>（{elementName}）",
+                    Replacement = wb.ToString(),
+                    Line = line,
+                };
+            }
+
+            var body = new System.Text.StringBuilder();
+            body.Append(ind).Append(openTag).Append('\n');
+
+            if (roundButton)
+            {
+                string r = XmlEscape(FormatValue("radius", changes["radius"]));
+                body.Append($"{i1}<Button.Template>\n")
+                    .Append($"{i2}<ControlTemplate TargetType=\"Button\">\n")
+                    .Append($"{i3}<Border x:Name=\"bd\" Background=\"{{TemplateBinding Background}}\" BorderBrush=\"{{TemplateBinding BorderBrush}}\" BorderThickness=\"{{TemplateBinding BorderThickness}}\" Padding=\"{{TemplateBinding Padding}}\" CornerRadius=\"{r}\" SnapsToDevicePixels=\"True\">\n")
+                    .Append($"{i4}<ContentPresenter HorizontalAlignment=\"{{TemplateBinding HorizontalContentAlignment}}\" VerticalAlignment=\"{{TemplateBinding VerticalContentAlignment}}\" RecognizesAccessKey=\"True\"/>\n")
+                    .Append($"{i3}</Border>\n")
+                    .Append($"{i3}<ControlTemplate.Triggers>\n")
+                    .Append($"{i4}<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.92\"/></Trigger>\n")
+                    .Append($"{i4}<Trigger Property=\"IsPressed\" Value=\"True\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.82\"/></Trigger>\n")
+                    .Append($"{i4}<Trigger Property=\"IsEnabled\" Value=\"False\"><Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.5\"/></Trigger>\n")
+                    .Append($"{i3}</ControlTemplate.Triggers>\n")
+                    .Append($"{i2}</ControlTemplate>\n")
+                    .Append($"{i1}</Button.Template>\n");
+            }
+
+            if (shadowOn)
+            {
+                string color = XmlEscape(changes.TryGetValue("shadowColor", out var sc) ? sc : "#80000000");
+                string blur = XmlEscape(changes.TryGetValue("shadowBlur", out var sb) ? sb : "10");
+                string depth = XmlEscape(changes.TryGetValue("shadowDepth", out var sd) ? sd : "4");
+                body.Append($"{i1}<{cls}.Effect>\n")
+                    .Append($"{i2}<DropShadowEffect Color=\"{color}\" BlurRadius=\"{blur}\" ShadowDepth=\"{depth}\" Direction=\"270\"/>\n")
+                    .Append($"{i1}</{cls}.Effect>\n");
+            }
+
+            body.Append(ind).Append("</").Append(cls).Append('>');
             return new Op
             {
                 File = file,
                 Element = elementName,
-                Attribute = "Template",
+                Attribute = roundButton ? "Template" : "Effect",
                 OldValue = "",
-                NewValue = r,
+                NewValue = "",
                 Offset = tagStart,
                 Length = original.Length,
                 OldSnippet = original,
-                NewSnippet = $"<Button.Template> 圆角={r}（{elementName}）",
-                Replacement = body,
+                NewSnippet = roundButton && shadowOn
+                    ? $"<{cls}.Template> 圆角 + <{cls}.Effect> 阴影（{elementName}）"
+                    : roundButton
+                        ? $"<{cls}.Template> 圆角（{elementName}）"
+                        : $"<{cls}.Effect> 阴影（{elementName}）",
+                Replacement = body.ToString(),
                 Line = line,
             };
         }
 
-        bool wrap = changes.ContainsKey("bg") && cls == "TextBlock";
         if (wrap)
         {
             if (!original.TrimEnd().EndsWith("/>", StringComparison.Ordinal))

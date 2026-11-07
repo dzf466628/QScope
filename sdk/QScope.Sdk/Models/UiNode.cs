@@ -96,6 +96,10 @@ public class UiNode : INotifyPropertyChanged
     [JsonPropertyName("padding")] public string? Padding { get; set; }
     [JsonPropertyName("borderBrush")] public string? BorderBrush { get; set; }
     [JsonPropertyName("borderThickness")] public string? BorderThickness { get; set; }
+    [JsonPropertyName("hasShadow")] public bool HasShadow { get; set; }
+    [JsonPropertyName("shadowColor")] public string? ShadowColor { get; set; }
+    [JsonPropertyName("shadowBlur")] public string? ShadowBlur { get; set; }
+    [JsonPropertyName("shadowDepth")] public string? ShadowDepth { get; set; }
     /// <summary>数值能不能改（QLCDNumber 有 value() 却没有 setValue）。</summary>
     [JsonPropertyName("valueEditable")] public bool ValueEditable { get; set; } = true;
 

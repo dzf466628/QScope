@@ -523,6 +523,13 @@ public partial class MainWindow : Window
                 AddRow(wpfStyle, "边框粗细", MakeEditor(n.BorderThickness, "borderThickness", n.Id));
             if (n.BorderBrush != null)
                 AddColorEditable(wpfStyle, "边框颜色", string.IsNullOrEmpty(n.BorderBrush) ? "#000000" : n.BorderBrush, "borderBrush", n.Id);
+            if (n.ShadowColor != null)
+            {
+                AddRow(wpfStyle, "阴影", MakeStyleCheck("启用", n.HasShadow, "shadow", n.Id));
+                AddColorEditable(wpfStyle, "阴影颜色", string.IsNullOrEmpty(n.ShadowColor) ? "#80000000" : n.ShadowColor, "shadowColor", n.Id);
+                AddRow(wpfStyle, "阴影模糊", MakeEditor(n.ShadowBlur ?? "10", "shadowBlur", n.Id));
+                AddRow(wpfStyle, "阴影深度", MakeEditor(n.ShadowDepth ?? "4", "shadowDepth", n.Id));
+            }
         }
 
         // 工具提示（所有控件）

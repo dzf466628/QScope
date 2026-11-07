@@ -138,6 +138,19 @@ internal static class Program
         }, 8_000);
         Check("Button 圆角生效且内容/名字不变", roundOk);
 
+        // ---- 阴影：运行时 DropShadowEffect ----
+        SendAndWait(session, $"SET:{namedBtn.Id[1..]}:shadow:1");
+        SendAndWait(session, $"SET:{namedBtn.Id[1..]}:shadowColor:#80000000");
+        var shadowTree = SendAndWait(session, $"SET:{namedBtn.Id[1..]}:shadowBlur:12");
+        SendAndWait(session, $"SET:{namedBtn.Id[1..]}:shadowDepth:3");
+        bool shadowOk = WaitUntil(() =>
+        {
+            var t = SendAndWait(session, "TREE");
+            return t != null && Flatten(t).Any(n => n.ObjectName == "BtnPrimary"
+                && n.HasShadow && n.ShadowBlur == "12" && n.ShadowDepth == "3");
+        }, 8_000);
+        Check("阴影生效（开关/模糊/深度）", shadowOk);
+
         // ---- 下划线 / 删除线（Button 的字符串 Content 会被包成 TextBlock） ----
         var underTree = SendAndWait(session, $"SET:{unnamedBtn.Id[1..]}:underline:1");
         var underNode = underTree == null ? null : Flatten(underTree)
@@ -231,7 +244,8 @@ internal static class Program
         SendAndWait(session, $"SET:{titleRaw}:toolTip:队列计数");
         Check("未保存计数：SET 后 > 0", lastChanged > 0, lastChanged.ToString());
         SendAndWait(session, "CLEAR");
-        bool cleared = WaitUntil(() => lastChanged == 0, 5_000);
+        SendAndWait(session, "TREE");   // 排空此前 SET 产生的滞后树
+        bool cleared = WaitUntil(() => lastChanged == 0, 12_000);
         Check("未保存计数：CLEAR 后归零", cleared, lastChanged.ToString());
 
         // ---- 面板能力位：WPF 没有 QSS hover；圆角只给 Border ----
@@ -333,6 +347,8 @@ internal static class Program
                 SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:bg:#445566");
                 var wbBtn = wbNodes.First(n => n.ObjectName == "BtnPrimary");
                 SendAndWait(wb, $"SET:{wbBtn.Id[1..]}:radius:8");
+                SendAndWait(wb, $"SET:{wbBtn.Id[1..]}:shadow:1");
+                SendAndWait(wb, $"SET:{wbTitle.Id[1..]}:shadow:1");
                 SendAndWait(wb, $"SET:{wbUnnamed.Id[1..]}:text:未命名不该回写");
 
                 var patchTcs = new TaskCompletionSource<SourcePatch>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -348,9 +364,13 @@ internal static class Program
                     string.Join(",", patch?.MultiFiles?.Select(f => f.File) ?? new List<string>()));
                 Check("写回：新值进入补丁",
                     patch?.MultiFiles?.Any(f => f.Edits?.Any(e =>
-                        e.New.Contains("包裹", StringComparison.Ordinal) || e.New.Contains("回写测试")) == true) == true);
+                        e.New.Contains("Border Background", StringComparison.Ordinal)
+                        || e.New.Contains("TextBlock.Effect", StringComparison.Ordinal)
+                        || e.New.Contains("回写测试")) == true) == true);
                 Check("写回：TextBlock 背景包 Border",
-                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e => e.New.Contains("包裹", StringComparison.Ordinal)) == true) == true);
+                    patch?.MultiFiles?.Any(f => f.Edits?.Any(e =>
+                        e.New.Contains("Border Background", StringComparison.Ordinal)
+                        || e.New.Contains("TextBlock.Effect", StringComparison.Ordinal)) == true) == true);
                 Check("写回：未命名控件被跳过",
                     patch?.Skipped?.Any(x => x.Contains("未命名")) == true,
                     string.Join("；", patch?.Skipped ?? new List<string>()));
@@ -364,6 +384,10 @@ internal static class Program
                 Check("写回：XAML 文件已更新", wbXaml.Contains("Text=\"回写测试\""));
                 Check("写回：XAML 出现 Border 包裹且 x:Name 保留",
                     wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("x:Name=\"TxtTitle\""));
+                Check("写回：阴影 Effect 写入",
+                    wbXaml.Contains("<Button.Effect>") && wbXaml.Contains("<DropShadowEffect"));
+                Check("写回：TextBlock 背景+阴影合并",
+                    wbXaml.Contains("<Border Background=\"#445566\">") && wbXaml.Contains("<TextBlock.Effect>"));
                 Check("写回：Button 圆角模板写入且 x:Name 保留",
                     wbXaml.Contains("CornerRadius=\"8\"") && wbXaml.Contains("<ControlTemplate TargetType=\"Button\">")
                     && wbXaml.Contains("x:Name=\"BtnPrimary\""));
