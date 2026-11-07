@@ -288,10 +288,45 @@ public static class XamlPatcher
                 skip = $"{elementName}：TextBlock 背景只支持自闭合标签（带子元素的需要手工包 Border）";
                 return null;
             }
+            string bg = XmlEscape(FormatValue("bg", changes["bg"]));
+
+            // 已经包在 Border 里（例如上次保存过）：更新父 Border 的背景，不要重复包裹
+            if (TryFindParentBorder(text, tagStart, tagEnd, out int bs, out int be, out int ce))
+            {
+                string borderTag = text[bs..(be + 1)];
+                string newBorderTag = UpsertAttribute(borderTag, "Background", bg);
+                string innerTag = original;
+                foreach (var kv in changes)
+                {
+                    if (kv.Key == "bg") continue;
+                    string? attr = AttributeFor(cls, kv.Key);
+                    if (attr == null) { ignored.Add($"{elementName}.{kv.Key}：XAML 不支持的属性"); continue; }
+                    innerTag = UpsertAttribute(innerTag, attr, XmlEscape(FormatValue(kv.Key, kv.Value)));
+                }
+                int bLineStart = text.LastIndexOf('\n', Math.Max(0, bs - 1)) + 1;
+                string bIndent = text[bLineStart..bs];
+                int iLineStart = text.LastIndexOf('\n', Math.Max(0, tagStart - 1)) + 1;
+                string iIndent = text[iLineStart..tagStart];
+                string block = newBorderTag + nl + iIndent + innerTag + nl + bIndent + "</Border>";
+                return new Op
+                {
+                    File = file,
+                    Element = elementName,
+                    Attribute = "Background",
+                    OldValue = "",
+                    NewValue = bg,
+                    Offset = bs,
+                    Length = ce - bs,
+                    OldSnippet = text[bs..ce],
+                    NewSnippet = $"更新父 Border 背景（{elementName}）",
+                    Replacement = block,
+                    Line = 1 + text.AsSpan(0, bs).Count('\n'),
+                };
+            }
+
             int lineStart = text.LastIndexOf('\n', Math.Max(0, tagStart - 1)) + 1;
             string indent = text[lineStart..tagStart];
             string inner = indent + "    ";
-            string bg = XmlEscape(FormatValue("bg", changes["bg"]));
             return new Op
             {
                 File = file,
@@ -344,6 +379,37 @@ public static class XamlPatcher
             else if (c == '>' && !inQuote) return i;
         }
         return -1;
+    }
+
+    private static string UpsertAttribute(string tag, string attr, string value)
+    {
+        var hit = Regex.Match(tag, @"\b" + Regex.Escape(attr) + @"\s*=\s*""[^""]*""");
+        if (hit.Success)
+            return tag.Remove(hit.Index, hit.Length).Insert(hit.Index, attr + "=\"" + value + "\"");
+        int at = tag.EndsWith("/>", StringComparison.Ordinal) ? tag.Length - 2 : tag.Length - 1;
+        return tag.Insert(at, " " + attr + "=\"" + value + "\"");
+    }
+
+    /// <summary>TextBlock 是否正好是某个 Border 的唯一子元素（用于避免重复包裹）。</summary>
+    private static bool TryFindParentBorder(string text, int tagStart, int tagEnd, out int borderStart, out int borderEnd, out int borderCloseEnd)
+    {
+        borderStart = borderEnd = borderCloseEnd = -1;
+        int i = tagStart - 1;
+        while (i >= 0 && char.IsWhiteSpace(text[i])) i--;
+        if (i < 0 || text[i] != '>') return false;
+        int gt = i;
+        int lt = text.LastIndexOf('<', gt);
+        if (lt < 0) return false;
+        string ptag = text[lt..(gt + 1)];
+        if (!ptag.TrimStart().StartsWith("<Border", StringComparison.Ordinal)) return false;
+        if (text[(gt + 1)..tagStart].Trim().Length != 0) return false;   // Border 里还有别的子元素
+
+        int close = text.IndexOf("</Border>", tagEnd, StringComparison.Ordinal);
+        if (close < 0) return false;
+        borderStart = lt;
+        borderEnd = gt;
+        borderCloseEnd = close + "</Border>".Length;
+        return true;
     }
 
     private static string WithNewline(string s, string nl)

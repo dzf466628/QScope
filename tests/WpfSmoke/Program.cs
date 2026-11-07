@@ -238,6 +238,37 @@ internal static class Program
         Check("CRLF：结构补丁保持 CRLF", crlfOk, crlfOp == null ? crlfSkip : "mixed LF");
         try { File.Delete(crlfFile); } catch { }
 
+        // 已经包在 Border 里的 TextBlock：再改背景应更新父 Border，不能套第二层
+        string nestedFile = Path.Combine(Path.GetTempPath(), "nested-" + Guid.NewGuid().ToString("N")[..6] + ".xaml");
+        string nestedText =
+            "<Window xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"\n"
+            + "        xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">\n"
+            + "    <Border Background=\"#111111\">\n"
+            + "        <TextBlock x:Name=\"T\" Text=\"x\"/>\n"
+            + "    </Border>\n"
+            + "</Window>\n";
+        File.WriteAllText(nestedFile, nestedText, new System.Text.UTF8Encoding(false));
+        var nestedOp = QScope.Arch.Wpf.XamlPatcher.BuildMerged(nestedFile, "T", "TextBlock",
+            new Dictionary<string, string> { ["bg"] = "#222222" }, out var nestedSkip, out var nestedIgnored);
+        bool nestedOk = false;
+        string nestedErr = nestedSkip;
+        if (nestedOp != null)
+        {
+            string applied = nestedText.Remove(nestedOp.Offset, nestedOp.Length).Insert(nestedOp.Offset, nestedOp.Replacement!);
+            int borderCount = applied.Split("<Border", StringSplitOptions.None).Length - 1;
+            try
+            {
+                System.Xml.Linq.XDocument.Parse(applied);
+                nestedOk = borderCount == 1
+                    && applied.Contains("Background=\"#222222\"", StringComparison.Ordinal)
+                    && applied.Contains("x:Name=\"T\"", StringComparison.Ordinal);
+                if (!nestedOk) nestedErr = "borderCount=" + borderCount;
+            }
+            catch (Exception ex) { nestedErr = ex.Message; }
+        }
+        Check("已包 Border：更新父级而不是重复包裹", nestedOk, nestedErr);
+        try { File.Delete(nestedFile); } catch { }
+
         // ---- 绑定覆盖提示：TxtBound 的 Text 是绑定，改它必须在宿主日志里看到提示 ----
         var notices = new List<string>();
         void OnLog(string m) { if (m.Contains("绑定驱动", StringComparison.Ordinal)) notices.Add(m); }
@@ -268,7 +299,8 @@ internal static class Program
         int lastChanged = -1;
         session.OnChangedCount += n => lastChanged = n;
         SendAndWait(session, $"SET:{titleRaw}:toolTip:队列计数");
-        Check("未保存计数：SET 后 > 0", lastChanged > 0, lastChanged.ToString());
+        bool countUp = WaitUntil(() => lastChanged > 0, 6_000);
+        Check("未保存计数：SET 后 > 0", countUp, lastChanged.ToString());
         SendAndWait(session, "CLEAR");
         SendAndWait(session, "TREE");   // 排空此前 SET 产生的滞后树
         bool cleared = WaitUntil(() => lastChanged == 0, 12_000);
@@ -312,9 +344,14 @@ internal static class Program
             previewSig.Length == 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
 
         string probeLog = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_" + session.Session + ".log");
+        bool highlightOk = WaitUntil(() =>
+        {
+            try { return File.Exists(probeLog) && File.ReadAllText(probeLog)
+                .Contains("select-highlight: " + titleNode.Id, StringComparison.Ordinal); }
+            catch { return false; }
+        }, 4_000);
         string logText = File.Exists(probeLog) ? File.ReadAllText(probeLog) : "";
-        Check("选中即高亮：目标窗口画了红框",
-            logText.Contains("select-highlight: " + titleNode.Id, StringComparison.Ordinal),
+        Check("选中即高亮：目标窗口画了红框", highlightOk,
             logText.Contains("select-highlight-skip", StringComparison.Ordinal) ? "no adorner layer" : "no log");
 
         // ---- M4：缩略图与拾取 ----

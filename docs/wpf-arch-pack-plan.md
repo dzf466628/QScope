@@ -412,6 +412,16 @@ WpfHostSmoke **30 项**（面板勾选阴影 → 树保持 → 写回 Effect）�
 测试：WpfSmoke **68 项**、WpfHostSmoke **30 项**；HostSmoke PASS、UiSmoke 122、WebSmoke/Viewport PASS、
 Python 27；工程库仍为 3 个。仍未处理：重复保存后 TextBlock 背景可能再包一层 Border（需要解析已有父 Border 并更新其 Background）。
 
+## 5.24 重复保存与测试稳定性（2026-11-07）
+
+- 已包 Border 的 TextBlock 再改背景：检测“TextBlock 是某个 Border 的唯一子元素”，直接更新父 Border 的
+  `Background`，不再套第二层；同时把该控件的其它属性写回内部 TextBlock。补单测（应用补丁后 `XDocument` 合法、
+  `<Border` 只出现一次）。
+- 消除两处测试竞态：未保存计数改为等事件到达；选中高亮改为等探针日志出现 `select-highlight`。
+  连续 3 次 WpfSmoke 全绿（69 项）。
+
+仍未处理：关闭阴影/删除圆角模板的源码回写（需要删除已有的属性元素）；带子元素的非自闭合标签结构补丁。
+
 ## 六、测试计划
 
 | 层 | 内容 |
