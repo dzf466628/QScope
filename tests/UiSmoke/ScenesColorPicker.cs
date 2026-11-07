@@ -73,7 +73,7 @@ internal static class ScenesColorPicker
         Ctx.Check("取色器：确定前 Selected 不提前变更", dlg.Selected == ColorFrom("#EE335E"),
             dlg.Selected.ToString());
 
-        Ctx.Element("color-01-picker", (System.Windows.FrameworkElement)dlg.Content, 470);
+        Ctx.Element("color-01-picker", (System.Windows.FrameworkElement)dlg.Content, 268);
 
         // ---- 吸管抓屏：BitBlt 路径不依赖 System.Drawing，这里单独钉住 ----
         try

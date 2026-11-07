@@ -121,10 +121,12 @@ internal sealed class ScreenColorPicker : Window
         bar.Children.Add(_chip);
         bar.Children.Add(_hexText);
         stack.Children.Add(bar);
+        // 与截图一致：默认不占一行提示；只有钩子装不上时才显示兜底说明
         _hint = new TextBlock
         {
-            Text = "左键取色 · 右键取消", Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6)),
+            Text = "", Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6)),
             FontSize = 10, Margin = new Thickness(2, 4, 2, 0), TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
         };
         stack.Children.Add(_hint);
         root.Child = stack;
@@ -142,7 +144,10 @@ internal sealed class ScreenColorPicker : Window
         try { _hook = SetWindowsHookEx(WhMouseLl, _proc, GetModuleHandle(null), 0); }
         catch { _hook = IntPtr.Zero; }
         if (_hook == IntPtr.Zero)
-            _hint.Text = "全局取色不可用：把光标放到目标上，按空格取色；Esc 取消";
+        {
+            _hint.Text = "全局取色不可用：光标放到目标上按空格取色；Esc 取消";
+            _hint.Visibility = Visibility.Visible;
+        }
     }
 
     public void Start()
