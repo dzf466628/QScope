@@ -85,6 +85,10 @@ public class UiNode : INotifyPropertyChanged
     /// 页签走 setTabText，这些都没有 setText）。false 时面板给只读行，
     /// 不做"看着能改、一改就报错"的假入口。</summary>
     [JsonPropertyName("textEditable")] public bool TextEditable { get; set; } = true;
+    /// <summary>是否支持悬浮态颜色（Qt QSS :hover）。WPF 没有等价通道，置 false 隐藏这两个编辑器。</summary>
+    [JsonPropertyName("hoverEditable")] public bool HoverEditable { get; set; } = true;
+    /// <summary>是否支持圆角（Qt QSS border-radius / WPF Border.CornerRadius）。</summary>
+    [JsonPropertyName("radiusEditable")] public bool RadiusEditable { get; set; } = true;
     /// <summary>数值能不能改（QLCDNumber 有 value() 却没有 setValue）。</summary>
     [JsonPropertyName("valueEditable")] public bool ValueEditable { get; set; } = true;
 

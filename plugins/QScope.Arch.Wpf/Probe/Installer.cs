@@ -37,6 +37,7 @@ public static class Installer
     private static bool _picking;
     private static bool _pickHandlerReady;
     private static Adorner? _pickAdorner;
+    private static FrameworkElement? _hoverElement;
 
     public static void Install()
     {
@@ -119,6 +120,11 @@ public static class Installer
             Text = TextOf(fe),
             Role = RoleOf(fe),
             Masked = fe is PasswordBox,
+            Fg = BrushHex(ForegroundOf(fe)),
+            Bg = BrushHex(BackgroundOf(fe)),
+            Checked = fe is System.Windows.Controls.Primitives.ToggleButton tb ? tb.IsChecked : null,
+            Value = fe is RangeBase rb ? rb.Value : null,
+            Radius = fe is Border brd ? brd.CornerRadius.TopLeft.ToString("0.###") : "",
             InLayout = fe.Parent is Panel,
             Visible = fe.IsVisible,
             Enabled = fe.IsEnabled,
@@ -229,14 +235,24 @@ public static class Installer
                 {
                     EnsurePickHandler();
                     _picking = true;
+                    try { Mouse.OverrideCursor = Cursors.Cross; } catch { }
                     Log("pick on");
                     return;
                 }
                 if (cmd.Equals("PICK_OFF", StringComparison.OrdinalIgnoreCase))
                 {
                     _picking = false;
+                    _hoverElement = null;
+                    try { Mouse.OverrideCursor = null; } catch { }
                     RemoveAdorner();
                     Log("pick off");
+                    return;
+                }
+                if (cmd.StartsWith("SELECT|", StringComparison.Ordinal))
+                {
+                    var parts = cmd.Split('|', 3);
+                    if (parts.Length == 3 && _nodes.TryGetValue(parts[1], out var wr) && wr.TryGetTarget(out var fe))
+                        RenderElement(fe, parts[2]);
                     return;
                 }
                 if (cmd.StartsWith("THUMB|", StringComparison.Ordinal))
@@ -257,6 +273,10 @@ public static class Installer
                     _undo.Clear();
                     _orig.Clear();
                     _diff.Clear();
+                    _picking = false;
+                    _hoverElement = null;
+                    try { Mouse.OverrideCursor = null; } catch { }
+                    RemoveAdorner();
                     try { File.Delete(DiffPath()); } catch { }
                     return;
                 }
@@ -280,6 +300,55 @@ public static class Installer
             catch (Exception ex) { Log("cmd failed: " + ex.Message); }
         };
         timer.Start();
+    }
+
+    private static Brush? ForegroundOf(FrameworkElement fe) => fe switch
+    {
+        TextBlock t => t.Foreground,
+        Control c => c.Foreground,
+        _ => null,
+    };
+
+    private static Brush? BackgroundOf(FrameworkElement fe) => fe switch
+    {
+        Window w => w.Background,
+        Border b => b.Background,
+        Panel p => p.Background,
+        Control c => c.Background,
+        _ => null,
+    };
+
+    private static string BrushHex(Brush? brush)
+    {
+        if (brush is not SolidColorBrush s) return "";
+        var c = s.Color;
+        return c.A == 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+    }
+
+    private static bool TrySetBrush(FrameworkElement fe, string value, bool foreground)
+    {
+        try
+        {
+            var brush = (Brush)new BrushConverter().ConvertFromString(value)!;
+            if (foreground)
+            {
+                switch (fe)
+                {
+                    case TextBlock t: t.Foreground = brush; return true;
+                    case Control c: c.Foreground = brush; return true;
+                    default: return false;
+                }
+            }
+            switch (fe)
+            {
+                case Window w: w.Background = brush; return true;
+                case Border b: b.Background = brush; return true;
+                case Panel p: p.Background = brush; return true;
+                case Control c: c.Background = brush; return true;
+                default: return false;
+            }
+        }
+        catch { return false; }
     }
 
     private static string RoleOf(FrameworkElement fe) => fe switch
@@ -339,6 +408,36 @@ public static class Installer
                     break;
                 case "toolTip":
                     fe.ToolTip = value;
+                    break;
+                case "fg":
+                    if (!TrySetBrush(fe, value, foreground: true)) return "前景色只支持支持文字的控件";
+                    break;
+                case "bg":
+                    if (!TrySetBrush(fe, value, foreground: false)) return "该控件没有背景色";
+                    break;
+                case "x":
+                    if (fe is Window wx && double.TryParse(value, out var xv)) wx.Left = xv; else return "X 只支持窗口";
+                    break;
+                case "y":
+                    if (fe is Window wy && double.TryParse(value, out var yv)) wy.Top = yv; else return "Y 只支持窗口";
+                    break;
+                case "w":
+                    if (double.TryParse(value, out var wv)) fe.Width = wv; else return "宽度需要数字";
+                    break;
+                case "h":
+                    if (double.TryParse(value, out var hv)) fe.Height = hv; else return "高度需要数字";
+                    break;
+                case "windowOpacity":
+                    if (fe is Window wo && double.TryParse(value, out var ov)) wo.Opacity = Math.Clamp(ov, 0, 1);
+                    else return "窗口透明度需要 0~1";
+                    break;
+                case "checked":
+                    if (fe is System.Windows.Controls.Primitives.ToggleButton tk) tk.IsChecked = value is "1" or "true";
+                    else return "该控件没有勾选状态";
+                    break;
+                case "radius":
+                    if (fe is Border bd && double.TryParse(value, out var rv)) bd.CornerRadius = new CornerRadius(rv);
+                    else return "圆角只支持 Border";
                     break;
                 case "opacity":
                     if (fe is UIElement uie && double.TryParse(value, out var op)) uie.Opacity = Math.Clamp(op, 0, 1);
@@ -434,6 +533,16 @@ public static class Installer
                     };
                 case "windowTitle": return fe is Window w2 ? w2.Title : null;
                 case "toolTip": return fe.ToolTip as string;
+                case "fg": return BrushHex(ForegroundOf(fe));
+                case "bg": return BrushHex(BackgroundOf(fe));
+                case "x": return fe is Window wx ? wx.Left.ToString("0.###") : null;
+                case "y": return fe is Window wy ? wy.Top.ToString("0.###") : null;
+                case "w": return fe.Width.ToString("0.###");
+                case "h": return fe.Height.ToString("0.###");
+                case "windowOpacity": return (fe as Window)?.Opacity.ToString("0.###");
+                case "checked": return fe is System.Windows.Controls.Primitives.ToggleButton tc
+                    ? (tc.IsChecked == true ? "1" : "0") : null;
+                case "radius": return fe is Border br ? br.CornerRadius.TopLeft.ToString("0.###") : null;
                 case "opacity": return (fe as UIElement)?.Opacity.ToString("0.###");
                 case "visible": return fe.Visibility == Visibility.Visible ? "1" : "0";
                 case "enabled": return fe.IsEnabled ? "1" : "0";
@@ -492,17 +601,40 @@ public static class Installer
             Window? win = Application.Current.Windows.Cast<Window>().FirstOrDefault(w => w.IsActive)
                 ?? Application.Current.Windows.Cast<Window>().FirstOrDefault();
             if (win == null) { Log("thumb: no window"); return; }
-            int w = Math.Max(1, (int)win.ActualWidth);
-            int h = Math.Max(1, (int)win.ActualHeight);
-            var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(win);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(rtb));
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
-            encoder.Save(fs);
-            Log("thumb: " + path + " " + w + "x" + h);
+            RenderToPng(win, (int)win.ActualWidth, (int)win.ActualHeight, path);
+            Log("thumb: " + path);
         }
         catch (Exception ex) { Log("thumb failed: " + ex.Message); }
+    }
+
+    /// <summary>选中控件的预览图：渲染元素本身；尺寸为 0（未布局）时退回窗口。</summary>
+    private static void RenderElement(FrameworkElement fe, string path)
+    {
+        try
+        {
+            int w = (int)Math.Round(fe.ActualWidth);
+            int h = (int)Math.Round(fe.ActualHeight);
+            if (w < 2 || h < 2)
+            {
+                var win = Window.GetWindow(fe);
+                if (win != null) { RenderToPng(win, (int)win.ActualWidth, (int)win.ActualHeight, path); return; }
+                w = 1; h = 1;
+            }
+            RenderToPng(fe, w, h, path);
+            Log("select: " + fe.GetType().Name + " " + w + "x" + h);
+        }
+        catch (Exception ex) { Log("select failed: " + ex.Message); }
+    }
+
+    private static void RenderToPng(Visual visual, int w, int h, string path)
+    {
+        w = Math.Max(1, w); h = Math.Max(1, h);
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+        encoder.Save(fs);
     }
 
     private static void EnsurePickHandler()
@@ -517,6 +649,17 @@ public static class Installer
                 if (fe == null) return;
                 e.Handled = true;
                 EmitPick(fe);
+            }), true);
+
+        // 悬停识别线：拾取模式下鼠标移到哪，红框就跟到哪（不用先点一下）
+        EventManager.RegisterClassHandler(typeof(UIElement), Mouse.PreviewMouseMoveEvent,
+            new MouseEventHandler((s, e) =>
+            {
+                if (!_picking) return;
+                var fe = FindNodeOwner(e.OriginalSource as DependencyObject);
+                if (fe == null || ReferenceEquals(fe, _hoverElement)) return;
+                _hoverElement = fe;
+                ShowAdorner(fe);
             }), true);
     }
 
@@ -666,6 +809,11 @@ public static class Installer
         public string WindowTitle { get; set; } = "";
         public int Depth { get; set; }
         public string Role { get; set; } = "";
+        public string Fg { get; set; } = "";
+        public string Bg { get; set; } = "";
+        public bool? Checked { get; set; }
+        public double? Value { get; set; }
+        public string Radius { get; set; } = "";
         public bool Masked { get; set; }
         public bool InLayout { get; set; }
         public FontDto? Font { get; set; }

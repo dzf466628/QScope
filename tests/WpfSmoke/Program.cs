@@ -128,6 +128,34 @@ internal static class Program
         session.OnTree -= OnSecond;
         Check("第二条 TREE 能刷新", refreshed);
 
+        // ---- 面板能力位：WPF 没有 QSS hover；圆角只给 Border ----
+        Check("面板：WPF 隐藏悬浮色编辑器", nodes.Where(n => n.Role == "Label").All(n => !n.HoverEditable));
+        Check("面板：TextBlock 不展示圆角", !titleNode.RadiusEditable);
+        Check("面板：Border 展示圆角", nodes.Any(n => n.Cls == "Border" && n.RadiusEditable));
+
+        // ---- 颜色 / 勾选 / 选中预览（“改了又回去”的主要来源） ----
+        var fgTree = SendAndWait(session, $"SET:{titleRaw}:fg:#123456");
+        var fgNode = fgTree == null ? null : Flatten(fgTree).FirstOrDefault(n => n.ObjectName == "TxtTitle");
+        Check("SET 前景色生效", fgNode?.Fg == "#123456", fgNode?.Fg ?? "null");
+
+        var chkNode = nodes.First(n => n.ObjectName == "ChkEnabled");
+        var chkTree = SendAndWait(session, $"SET:{chkNode.Id[1..]}:checked:1");
+        var chkAfter = chkTree == null ? null : Flatten(chkTree).FirstOrDefault(n => n.ObjectName == "ChkEnabled");
+        Check("SET 勾选生效", chkAfter?.Checked == true, chkAfter?.Checked?.ToString() ?? "null");
+
+        var previewTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPreviewPath(string path) => previewTcs.TrySetResult(path);
+        session.OnPreview += OnPreviewPath;
+        session.SendCommand($"SELECT:{titleRaw}");
+        bool gotPreview = previewTcs.Task.Wait(TimeSpan.FromSeconds(6));
+        session.OnPreview -= OnPreviewPath;
+        string previewPath = gotPreview ? previewTcs.Task.Result : "";
+        byte[] previewSig = gotPreview && File.Exists(previewPath) ? File.ReadAllBytes(previewPath).Take(4).ToArray() : Array.Empty<byte>();
+        Check("选中预览：收到图片", gotPreview && File.Exists(previewPath) && new FileInfo(previewPath).Length > 500,
+            previewPath.Length > 0 ? previewPath : "timeout");
+        Check("选中预览：PNG 头正确",
+            previewSig.Length == 4 && previewSig[0] == 0x89 && previewSig[1] == 0x50 && previewSig[2] == 0x4E && previewSig[3] == 0x47);
+
         // ---- M4：缩略图与拾取 ----
         string thumb = Path.Combine(Path.GetTempPath(), "wpf-thumb-" + Guid.NewGuid().ToString("N")[..8] + ".png");
         bool thumbOk = session.CaptureThumbnailAsync(thumb, 6000).GetAwaiter().GetResult();

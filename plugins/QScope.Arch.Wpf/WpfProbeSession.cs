@@ -31,6 +31,8 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private readonly List<(string Prefix, TaskCompletionSource<string> Tcs)> _logWaiters = new();
     private string _pickFile = "";
     private CancellationTokenSource? _pickPoll;
+    private string _previewPath = "";
+    private string _selectedId = "";
     private int? _pid;
     private DateTime? _startTime;
 
@@ -73,6 +75,7 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             _cmdFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_cmd_" + _sid + ".txt");
             _diffFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_diff_" + _sid + ".json");
             _pickFile = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_pick_" + _sid + ".json");
+            _previewPath = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_preview_" + _sid + ".png");
             _dataDir = context.DataDir;
 
             string? project = ResolveProject(context.WorkDir, context.Entry);
@@ -194,6 +197,12 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 ApplyPatches();
                 return;
             }
+            else if (cmd.StartsWith("SELECT:", StringComparison.Ordinal))
+            {
+                // 宿主：SELECT:<id 去掉首字符>；渲染选中控件预览图并通知宿主
+                _selectedId = NormalizeId(cmd[7..]);
+                wire = $"SELECT|{_selectedId}|{_previewPath}";
+            }
             else if (cmd.StartsWith("UNSET:", StringComparison.Ordinal))
             {
                 var parts = cmd.Split(':', 3);
@@ -215,15 +224,53 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
                 }
             }
             if (wire == null) return;
+            WriteCmd(wire);
 
-            File.WriteAllText(_cmdFile, wire + "\n#" + (++_cmdSeq));
-            _ = Task.Run(() =>
+            bool isSelect = cmd.StartsWith("SELECT:", StringComparison.Ordinal);
+            if (!isSelect)
             {
-                var snap = WaitForTree(TimeSpan.FromSeconds(3), forceNew: true);
-                if (snap != null) OnTree?.Invoke(snap);
-            });
+                _ = Task.Run(() =>
+                {
+                    var snap = WaitForTree(TimeSpan.FromSeconds(3), forceNew: true);
+                    if (snap != null) OnTree?.Invoke(snap);
+                    // 改完属性后刷新预览图，否则图片还是改之前的样子
+                    if (_selectedId.Length > 0) RefreshPreview();
+                });
+            }
+            else
+            {
+                _ = Task.Run(RefreshPreview);
+            }
         }
         catch (Exception ex) { Log("命令失败：" + ex.Message); }
+    }
+
+    private void WriteCmd(string wire)
+        => File.WriteAllText(_cmdFile, wire + "\n#" + (++_cmdSeq));
+
+    /// <summary>等预览图更新并通知宿主（同一路径覆盖写，宿主按内容重新加载）。</summary>
+    private void RefreshPreview()
+    {
+        try
+        {
+            if (_previewPath.Length == 0) return;
+            long before = File.Exists(_previewPath) ? File.GetLastWriteTimeUtc(_previewPath).Ticks : 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 2000)
+            {
+                if (File.Exists(_previewPath))
+                {
+                    long now = File.GetLastWriteTimeUtc(_previewPath).Ticks;
+                    if (now != before || before == 0)
+                    {
+                        OnPreview?.Invoke(_previewPath);
+                        return;
+                    }
+                }
+                Thread.Sleep(60);
+            }
+        }
+        catch { }
     }
 
     /// <summary>把宿主去掉首字符的 id 还原成探针的完整 id。</summary>
@@ -646,6 +693,15 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             // UiNode.Name 是显示文本（PyQt 语义），不是控件名：优先 Text，退回自动化名
             Name = Str(e, "Text") is { Length: > 0 } text ? text : Str(e, "Name"),
             Role = Str(e, "Role"),
+            Fg = Str(e, "Fg"),
+            HoverEditable = false,                       // WPF 无 QSS :hover 等价通道
+            RadiusEditable = Str(e, "Cls") == "Border",  // 只有 Border 有 CornerRadius
+            Bg = Str(e, "Bg"),
+            Checked = e.TryGetProperty("Checked", out var ck) && ck.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? ck.GetBoolean() : null,
+            Value = e.TryGetProperty("Value", out var val) && val.ValueKind == JsonValueKind.Number
+                ? val.GetDouble() : null,
+            Radius = Str(e, "Radius"),
             Masked = Bool(e, "Masked") ? true : null,
             InLayout = Bool(e, "InLayout"),
             X = Int(e, "X"),

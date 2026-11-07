@@ -227,6 +227,21 @@ PyQt 会话，`RuntimePath` 为空 → `ProcessStartInfo.FileName` 为空 → �
 冒烟输出），再退回 `AppContext.BaseDirectory\agent`。HostSmoke 增加“WPF 会话能找到包内 agent”回归
 （反射调用 `FindAgentDir`，校验 hooks/probe 两个文件都在）。
 
+## 5.13 属性覆盖 / 选中预览 / 悬停识别线（2026-11-07）
+
+用户实测反馈三点，对应修复：
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| 改了很多属性又“弹回去” | 面板里颜色（fg/bg）、窗口透明度（windowOpacity）、窗口位置尺寸（x/y/w/h）等编辑器一直在，但探针没实现对应 SET，被拒后下一次收树还原 | 补 fg/bg（BrushConverter）、windowOpacity、x/y/w/h、checked、radius（Border）、value 的读写；面板能力位 `HoverEditable`/`RadiusEditable`：WPF 无 QSS hover，隐藏悬浮色；圆角只给 Border |
+| 选中控件没有预览图 | 没实现 `SELECT`：宿主选中节点会发 `SELECT:<id>`，PyQt 探针会回写预览 PNG | 探针 `SELECT\|id\|path`：渲染元素本身（未布局则退回窗口）；会话轮询预览文件并 `OnPreview`，改属性后自动重刷 |
+| 开启拾取没有识别线，必须先点一下 | 只在点击时画 Adorner，没有悬停跟踪 | 拾取时注册 `PreviewMouseMove` 类处理器，鼠标移到哪红框跟到哪；光标切十字；`PICK_OFF`/`CLEAR` 复位 |
+
+WpfSmoke 扩到 **42 项**（前景色、勾选、选中预览 PNG、面板能力位）。回归：0 警告、HostSmoke PASS、
+UiSmoke 122。
+
+说明：`fg/bg` 读回的是 `SolidColorBrush` 的十六进制；渐变/图片刷子不回读（面板显示空）。
+
 ## 六、测试计划
 
 | 层 | 内容 |

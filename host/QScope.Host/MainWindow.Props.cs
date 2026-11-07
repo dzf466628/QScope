@@ -486,10 +486,11 @@ public partial class MainWindow : Window
         AddColorEditable(look, "背景色", string.IsNullOrEmpty(n.Bg) ? "#1B1B1F" : n.Bg!, "bg", n.Id);
 
         // 圆角：走 QSS border-radius（与颜色/字号同一条注入通道，回写进源码 setStyleSheet）
-        AddRow(look, "圆角", MakeNumericEditor(n.Radius, "radius", n.Id, min: 0, max: 500, step: 1, width: 80));
+        if (n.RadiusEditable)
+            AddRow(look, "圆角", MakeNumericEditor(n.Radius, "radius", n.Id, min: 0, max: 500, step: 1, width: 80));
 
         // 悬浮态（QSS :hover 伪状态）：有文字的控件才给（按钮/标签类最有意义）
-        if (hasText)
+        if (hasText && n.HoverEditable)
         {
             AddColorEditable(look, "悬浮文字", string.IsNullOrEmpty(n.HoverFg) ? "#FFFFFF" : n.HoverFg!, "hoverFg", n.Id);
             AddColorEditable(look, "悬浮背景", string.IsNullOrEmpty(n.HoverBg) ? "#2A2A34" : n.HoverBg!, "hoverBg", n.Id);
