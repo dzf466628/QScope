@@ -202,6 +202,7 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 源码定位 | 探针上报 文件:行号 | x:Name 索引 → 文件:行号 | HtmlLocator → 入口 HTML 行号 | 布局索引 → XML |
 | 徽标颜色 | arch.json | arch.json | arch.json | arch.json |
 | 未保存计数 | OnChangedCount | OnChangedCount | ChangesCount（保存按钮计数） | 改动即写 XML |
+| 悬浮态改色（hover） | QSS `:hover` 规则块 | MouseEnter/Leave 事件 | 注入 `<style>` 的 `:hover` 规则 | 无（触屏无 hover） |
 | 架构专属文案隔离 | “Qt 内部创建”仅 Qt 用 | 有 WPF 专用措辞 | 自有面板 | 自有对话框 |
 
 规则：新增架构时，以上能力要么实现，要么在面板里明确说明“为什么没有”，不要借用别的架构的兜底文案。

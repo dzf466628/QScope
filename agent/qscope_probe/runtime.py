@@ -1412,7 +1412,7 @@ class ProbeRuntime:
             key = "background-color" if prop == "hoverBg" else "color"
             st = self._state_overrides.setdefault(w, {}).setdefault("hover", {})
             st[key] = value
-            self._rebuild_qss(w)
+            self._apply_overrides(w)
             self._user_changes.setdefault(w, {})["styleSheet"] = w.styleSheet()
         elif prop in ("scrollbarWidth", "scrollbarHandle", "scrollbarGroove"):
             # 滚动条样式：QScrollBar:vertical / ::handle / ::groove 子控件规则
@@ -1420,7 +1420,7 @@ class ProbeRuntime:
             key = {"scrollbarWidth": "width", "scrollbarHandle": "handle-bg",
                    "scrollbarGroove": "groove-bg"}[prop]
             st[key] = value
-            self._rebuild_qss(w)
+            self._apply_overrides(w)
             self._user_changes.setdefault(w, {})["styleSheet"] = w.styleSheet()
         elif prop == "radius":
             # 圆角走与颜色/字号同一条 setStyleSheet 注入通道；
@@ -1737,50 +1737,54 @@ class ProbeRuntime:
             self._apply_rich_style(w, key, css_value)
 
     def _apply_overrides(self, w) -> None:
-        """按「原始样式表 + 当前覆盖」重建控件样式表；覆盖清空则原样还原。
+        """按「原始样式表 + 当前覆盖 + 状态样式」重建控件样式表。
 
         撤销时移除某条覆盖后必须走这里重建，否则控件上还留着旧声明
-        （表现为"撤了没反应"）。"""
+        （表现为"撤了没反应"）。状态样式（:hover / 滚动条）单独成规则块；
+        只有状态样式、没有常态覆盖时也要重建，否则"只改悬浮色"根本写不进去。"""
+        if w not in self._orig_stylesheet:
+            self._orig_stylesheet[w] = w.styleSheet() or ""
         base = self._orig_stylesheet.get(w) or ""
         ov = self._style_overrides.get(w) or {}
-        if not ov:
+        states = self._state_overrides.get(w) or {}
+        if not ov and not states:
             try:
                 w.setStyleSheet(base)
             except Exception:
                 pass
             return
-        declarations = " ".join(f"{k}: {v};" for k, v in ov.items())
-        if "{" in base:
-            selector = type(w).__name__
+
+        selector = type(w).__name__
+        try:
+            name = w.objectName() or ""
+        except Exception:
             name = ""
-            try:
-                name = w.objectName() or ""
-            except Exception:
-                pass
-            if name:
-                import re
-                safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", name)
-                selector += f"#{safe_name}"
-            css = base.rstrip() + f"\n{selector} {{ {declarations} }}"
-        else:
-            css = base.rstrip().rstrip(";")
-            if css:
-                css += "; "
-            css += declarations
-        # 状态样式（悬浮态 / 滚动条子控件）：作为**独立规则块**并入——
-        # 伪状态必须带伪类选择器，不能混进普通声明里
-        states = self._state_overrides.get(w) or {}
-        if states:
-            hover = states.get("hover") or {}
-            if hover:
-                decls = " ".join(f"{k}: {v};" for k, v in hover.items())
-                css += f"\n{selector}:hover {{ {decls} }}"
-            sb = states.get("scrollbar") or {}
-            if sb:
-                css += (f"\nQScrollBar:vertical {{ width: {sb.get('width', '12px')};"
-                        f" background: {sb.get('groove-bg', 'transparent')}; }}"
-                        f"\nQScrollBar::handle:vertical {{ background: {sb.get('handle-bg', '#555555')};"
-                        f" border-radius: 4px; min-height: 20px; }}")
+        if name:
+            import re
+            safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", name)
+            selector += f"#{safe_name}"
+
+        parts = []
+        if base.strip():
+            parts.append(base.rstrip())
+        declarations = " ".join(f"{k}: {v};" for k, v in ov.items())
+        if declarations:
+            parts.append(f"{selector} {{ {declarations} }}")
+
+        hover = states.get("hover") or {}
+        if hover:
+            decls = " ".join(f"{k}: {v};" for k, v in hover.items())
+            parts.append(f"{selector}:hover {{ {decls} }}")
+
+        sb = states.get("scrollbar") or {}
+        if sb:
+            parts.append(
+                f"QScrollBar:vertical {{ width: {sb.get('width', '12px')};"
+                f" background: {sb.get('groove-bg', 'transparent')}; }}"
+                f"\nQScrollBar::handle:vertical {{ background: {sb.get('handle-bg', '#555555')};"
+                f" border-radius: 4px; min-height: 20px; }}")
+
+        css = "\n".join(parts)
         try:
             w.setStyleSheet(css)
         except Exception:

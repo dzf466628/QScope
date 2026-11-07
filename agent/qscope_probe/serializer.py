@@ -1032,7 +1032,9 @@ def serialize(w, source_records, pixmap_paths_direct: dict | None = None, pixmap
     # SVG 文本：如果 text 是 <svg> 字符串，提取 stroke 颜色/宽度供回写
     txt = _safe(lambda: w.text(), "")
     if isinstance(txt, str) and txt.lstrip().startswith("<svg"):
-        import re
+        # 不能在这里 import re：函数内任何位置的 import 都会把 re 变成局部名，
+        # 上面的 :hover 解析（嵌套函数引用 re）就会变成“未绑定的自由变量”，
+        # 静默失败 —— 表现为“悬浮色改了但面板回显一直是空”。模块顶部已有 import re。
         m = re.search(r'stroke="([^"]+)"', txt)
         if m:
             node["svgStroke"] = m.group(1)

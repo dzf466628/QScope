@@ -118,6 +118,36 @@ Console.WriteLine("---- 测试 TREE 命令 ----");
 session.SendCommand("TREE");
 Thread.Sleep(2000);
 
+// ---- 测试 SET 悬浮态（QSS :hover）：改 hover 颜色必须生效且回显到树 ----
+Console.WriteLine("---- 测试 SET 悬浮态（hover）----");
+bool hoverOk = false;
+string hoverDetail = "no QPushButton";
+IEnumerable<UiNode> AllNodes(UiNode n)
+{
+    yield return n;
+    foreach (var c in n.Children ?? new()) foreach (var k in AllNodes(c)) yield return k;
+}
+var hoverTarget = snap!.Windows.SelectMany(w => AllNodes(w))
+    .FirstOrDefault(n => n.Cls == "QPushButton");
+if (hoverTarget != null)
+{
+    session.SendCommand($"SET:{hoverTarget.Id[1..]}:hoverBg:#336699");
+    session.SendCommand($"SET:{hoverTarget.Id[1..]}:hoverFg:#FFFFFF");
+    var swHover = System.Diagnostics.Stopwatch.StartNew();
+    while (swHover.ElapsedMilliseconds < 8000)
+    {
+        session.SendCommand("TREE");
+        Thread.Sleep(300);
+        var again = snap!.Windows.SelectMany(w => AllNodes(w))
+            .FirstOrDefault(n => n.Id == hoverTarget.Id);
+        if (again?.HoverBg == "#336699" && again?.HoverFg == "#FFFFFF") { hoverOk = true; break; }
+    }
+    var againDbg = snap!.Windows.SelectMany(w => AllNodes(w))
+        .FirstOrDefault(n => n.Id == hoverTarget.Id);
+    hoverDetail = $"{hoverTarget.HoverBg}/{hoverTarget.HoverFg} ss={againDbg?.StyleSheet ?? "null"}";
+}
+Console.WriteLine($"  [{(hoverOk ? "+OK" : "FAIL")}] 悬浮态 SET 生效并回显" + (hoverOk ? "" : $"：{hoverDetail}"));
+
 Console.WriteLine("---- 测试 SELECT 命令（选中主窗口，应生成预览且不报错）----");
 var main = snap.Windows.FirstOrDefault(w => w.WindowKind == "main");
 int clicksBeforeSelect = clickCount;
@@ -207,9 +237,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
