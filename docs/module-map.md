@@ -35,6 +35,8 @@
 | `Services/ArchitectureInstaller.cs` | .qs 安装 / 卸载；卸载写 `.uninstalled-<id>` 墓碑，防构建重新拷包后复活 | 不加载程序集，只做文件与清单校验 |
 | `Services/Offline*.cs` | 包缺失时的空实现 | 保证壳不空引用，且能给出原因 |
 | `Views/ArchitecturesDialog.cs` | 两列卡片式包管理：远端检查、安装/更新、卸载 | 只读注册表、PackUpdates 与安装器 |
+| `Views/ColorPickerDialog.cs` + `ColorGradientControls.cs` + `ScreenColorPicker.cs` | 取色器：SV 色盘/色相条/Hex/40 色相色板/我的颜色/屏幕吸管。色板与交互移植自 dudu-craft `code/app/color_picker.py`；吸管用 GDI BitBlt + WH_MOUSE_LL，不引 System.Drawing | 不参与探测协议；吸管钩子必须在关闭/取消/异常路径全部卸载 |
+| `Views/ColorPalette.cs` + `Services/ColorUtil.cs` | 色板数据与 `%APPDATA%/QScope/colors.json`（最多 20，原子写）；颜色解析/归一化统一入口 | 不写工程目录、不影响探针颜色格式（统一大写 #RRGGBB） |
 
 ## 3. 关键流程（改之前先看这里）
 
