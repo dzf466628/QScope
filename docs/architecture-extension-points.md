@@ -31,7 +31,7 @@
 | 字段 | 说明 | 例子 |
 |---|---|---|
 | `id` | 全局唯一，小写字母/数字/`.`/`-`/`_` | `qscope.arch.pyqt` |
-| `name` | 设置页展示名 | `桌面（PyQt）` |
+| `name` | 设置页展示名 | `PyQt` |
 | `version` | 包版本（与主壳 `VERSION` 无关，可独立发版） | `1.0.0` |
 | `apiVersion` | **必须等于** `ArchitectureApi.Version` | `8` |
 | `minShellVersion` | 低于此版本的主壳不加载 | `1.3.12` |
@@ -61,20 +61,31 @@ plugins/
   qscope.arch.html/
     arch.json
     QScope.Arch.Html.dll
-    Microsoft.Web.WebView2.*.dll
+    Microsoft.Web.WebView2.*.dll          ← 浏览器依赖随包（宿主不带 WebView2）
     runtimes/...
   qscope.arch.pyqt/
     arch.json
     QScope.Arch.PyQt.dll
     QScope.Arch.PyQt.deps.json
+    agent/                                ← Python 探针随包（sitecustomize.py + qscope_probe/）
+  qscope.arch.android/
+    arch.json
+    mcp.json                              ← 包自带的 MCP 工具声明（android_tap）
+    QScope.Arch.Android.dll
+    QRCoder.dll                           ← 仅本包用的第三方依赖
+  qscope.design-md/
+    design-md/                            ← 可选资源（不是架构包，扫描器不认识它）
 ```
 
 - 开发态由 `build/ArchPacks.targets` 在**构建后与发布后**各复制一份（宿主与 UiSmoke 已导入）；
   `QScope.Sdk.*` 与 `*.pdb` 不复制，规则与 `pack-arch.ps1` 一致。
+- 包内自带的运行时资源（如 PyQt 的 `agent` 探针）**不走 Content 复制**：ProjectReference 会把
+  内容项带进宿主输出。由 `ArchPacks.targets` 与 `pack-arch.ps1` 按包名分支从仓库目录拷入。
 - `arch.json` **不要**设成 `CopyToOutputDirectory`：多个包同名，会在宿主 publish 时撞同一相对路径
   （NETSDK1152）。它只作嵌入资源，磁盘布局由 targets / 打包脚本从源码目录复制。
 - `QScope.Sdk.dll` 永远不进包：由主壳提供，两份会导致契约类型身份不一致。
-- 扫描器读 `plugins/*/arch.json`；P3 的加载器按清单里的 `assembly` 反射创建。
+- 扫描器读 `plugins/*/arch.json`；加载器按清单里的 `assembly` 反射创建。
+  没有 `arch.json` 的目录（如 `qscope.design-md`）扫描器直接忽略，可作纯资源放置。
 
 ## 三、数据流
 
@@ -96,8 +107,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
                     IProbeSession / IWebModeController（常驻，跨工程复用）
 ```
 
-**优先级语义**：数字大的先问。当前 `PyQt=40` > `Html=30` > 安卓兜底（还没成包）。
-同一个目录既有 `main.py` 又有 `index.html` 时按 PyQt 算——这是历史行为，拆包不能变。
+**优先级语义**：数字大的先问。当前 `PyQt=40` > `Html=30` > `Android=10`（目录里既有 `main.py`
+又有 `index.html` 时按 PyQt 算——历史行为，拆包不能变）。
 
 ---
 
@@ -108,12 +119,12 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
    - `ProjectReference` → `sdk/QScope.Sdk/QScope.Sdk.csproj`
    - `<Using Include="QScope.Sdk" />`
 2. **写清单** `arch.json`：`apiVersion` 必须等于当前契约版本；`dependencies` 里写 `qscope.sdk / shell`。
-3. **csproj 带上清单**：
+3. **csproj 带上清单**：只嵌入，**不要** `CopyToOutputDirectory`（多包同名会撞宿主 publish 路径）：
    ```xml
-   <None Include="arch.json" CopyToOutputDirectory="PreserveNewest" />
    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.X.arch.json" />
    ```
-   嵌入是为了让包**自报 id/版本**（同一份文件，不手抄）。
+   嵌入是为了让包**自报 id/版本**（同一份文件，不手抄）；包根那份磁盘清单由
+   `ArchPacks.targets`（开发态）与 `pack-arch.ps1`（打包）从源码目录复制。
 4. **写分型器** `XProjectProbe : IProjectProbe`：给出 `Priority` 与 `Detect`，返回 `ProjectMatch(kind, entry, name)`。
 5. **写描述符** `XArchitecture : IArchitectureDescriptor`：`Manifest` 用
    `ArchitectureManifestReader.FromAssembly(...)` 读嵌入清单，`Prober` 返回分型器。
@@ -124,6 +135,11 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
    代码里读出来的一致（注册表用例已覆盖版本与 id）。
 9. **要跑起来**：实现对应能力接口（`IProbeEngineProvider` 或 `IWebEngineProvider`）。
    全新引擎类型需要先在 SDK 定义接口、再在主壳里加驱动——这是加新模式的真实成本。
+10. **要扩 MCP 面**：包根放 `mcp.json`（工具名/描述/入参 schema），包实现 `IMcpCommandHandler`，
+    打包脚本把 `mcp.json` 一并打进 `.qs`（参考 Android 包）；宿主 `agent\mcp_server.py` 不用改。
+11. **包要自带运行时依赖/资源**：第三方 dll 直接作为包引用随 publish 进包（如 QRCoder、WebView2）；
+    脚本类资源（如 PyQt 的 `agent\` 探针）在 `pack-arch.ps1` 加包名分支拷入，并在
+    `ArchPacks.targets` 给开发态补同样的复制。
 
 ### 常见坑
 
@@ -136,6 +152,8 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 | 改了契约旧包还能加载 | 忘了 `ArchitectureApi.Version++`，或包里的 `apiVersion` 没跟着改 |
 | 包被拒：需要主壳 x.y.z 或更高 | 清单 `minShellVersion` 高于当前主壳（取程序集版本）；要么升级主壳，要么降包的最低版本要求 |
 | 包被拒：minShellVersion 不是合法版本号 | 写成 `1.3`/`v1.3.12` 之类；必须是 `x.y.z`（可带 `.0`） |
+| 宿主输出根目录出现包的运行时（WebView2/QRCoder…） | 主壳的 `ProjectReference` 没写 `Private="false"`——包的 NuGet 运行时会顺着引用漏进宿主 |
+| 包里多了别家架构的依赖，或宿主多了探针/资源 | 资源别用 `Content` 复制（会随 ProjectReference 流进宿主输出）；按包名在 targets / pack 脚本里拷 |
 
 ---
 
