@@ -439,6 +439,23 @@ Python 27；工程库仍为 3 个。仍未处理：重复保存后 TextBlock 背
 测试：WpfSmoke **71 项**（新增选中/悬停颜色断言），WpfHostSmoke 30；HostSmoke/UiSmoke/WebSmoke/
 Viewport/Python 全绿（Viewport 有一次 WebView2 清理卡住，单跑通过，属既有环境抖动）。
 
+## 5.26 WPF 源码定位与去 Qt 化文案（2026-11-08）
+
+用户反馈：WPF 工程属性面板出现“无（Qt 内部创建，非用户代码）”，且拿不到源码位置。
+
+- 探针启动时扫描工程内 `.xaml`（跳过 `bin/obj`），建 `x:Name → 文件:行号` 索引；
+  节点出树时带 `SrcFile/SrcPath/SrcLine`，宿主“源码定位”直接显示 `...\MainWindow.xaml:16`。
+- 未命名控件不再说 Qt：WPF 显示“未找到（控件没有 x:Name，或由模板/代码创建）”。
+- 面板“修改方式”按架构切换：WPF 为“属性改动实时生效；点「保存修改」时写回 XAML…”，
+  Qt 保留原来的 300ms/回车说明。
+- 通用 UI 文案去掉 PyQt 专属词：“显示 Qt 内部件”→“显示内部件”、“选择工程（自动识别 PyQt / 网页）”
+  →“选择工程（自动识别架构）”。
+
+测试：WpfSmoke **72 项**（命名控件带 `MainWindow.xaml:16`），WpfHostSmoke **35 项**
+（WPF 面板无 Qt 专用文案、源码定位显示 XAML 行号）。
+
+限制：同名 `x:Name` 出现在多个 XAML 时取首个匹配；C# 代码里 `new` 的控件仍无法定位。
+
 ## 六、测试计划
 
 | 层 | 内容 |

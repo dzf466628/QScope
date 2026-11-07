@@ -122,6 +122,8 @@ internal static class Program
             Check("面板：文本编辑器可编辑", textBox != null);
             Check("面板：TextBlock 背景色可编辑", HasText(props, "背景色"));
             Check("面板：悬浮色编辑器出现", HasText(props, "悬浮背景"));
+            Check("面板：WPF 不再出现 Qt 专用文案", !HasText(props, "Qt 内部创建"));
+            Check("面板：源码定位显示 XAML 文件:行号", HasText(props, "MainWindow.xaml:"));
 
             int before = treeCount;
             if (textBox != null) textBox.Text = "面板改的";

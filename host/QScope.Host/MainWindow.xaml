@@ -270,7 +270,7 @@
                 </MenuItem>
 
                 <MenuItem Header="视图" SubmenuOpened="ViewMenu_Opened">
-                    <MenuItem x:Name="MenuItemInternal" Header="显示 Qt 内部件" IsCheckable="True"
+                    <MenuItem x:Name="MenuItemInternal" Header="显示内部件" IsCheckable="True"
                               Click="MenuToggleInternal_Click"/>
                     <MenuItem x:Name="MenuItemHidden" Header="显示隐藏元素" IsCheckable="True"
                               Click="MenuToggleHidden_Click"/>
@@ -441,7 +441,7 @@
                                       ToolTip="只看某一类别的元素"
                                       SelectionChanged="CategoryFilter_Changed"/>
                             <CheckBox x:Name="ChkInternal" Content="内部" Margin="6,0,4,0" VerticalAlignment="Center"
-                                      ToolTip="显示 Qt 内部件（自建的窗口，以及滚动区容器、分隔条手柄这类内部控件）" Checked="InternalFilter_Changed" Unchecked="InternalFilter_Changed"/>
+                                      ToolTip="显示内部件（自建的窗口，以及滚动区容器、分隔条手柄这类内部控件）" Checked="InternalFilter_Changed" Unchecked="InternalFilter_Changed"/>
                             <CheckBox x:Name="ChkHidden" Content="隐藏" Margin="2,0,4,0" VerticalAlignment="Center"
                                       ToolTip="显示隐藏控件" Checked="HiddenFilter_Changed" Unchecked="HiddenFilter_Changed"/>
                             <Button Content="🔍" Width="26" Height="26" Margin="2,0,0,0" Padding="0"
@@ -609,7 +609,7 @@
                             Margin="0,0,8,0" ToolTip="查看完整运行日志" Click="BtnLogs_Click"/>
                     <TextBlock x:Name="TxtStats" VerticalAlignment="Center" Margin="0,0,12,0"
                                Foreground="{StaticResource TextDimBrush}" FontSize="11" Text=""/>
-                    <TextBlock x:Name="TxtModeLabel" Text="选择工程（自动识别 PyQt / 网页）" VerticalAlignment="Center" Margin="0,0,4,0"
+                    <TextBlock x:Name="TxtModeLabel" Text="选择工程（自动识别架构）" VerticalAlignment="Center" Margin="0,0,4,0"
                                Foreground="{StaticResource TextDimBrush}" FontSize="11"/>
                 </StackPanel>
                 <TextBlock x:Name="TxtStatusLog" VerticalAlignment="Center" Margin="8,0,8,0"
@@ -675,7 +675,7 @@
                                     Margin="0,80,0,0" HorizontalAlignment="Center">
                             <TextBlock Text="还没有工程" FontSize="15" HorizontalAlignment="Center"
                                        Foreground="{StaticResource TextDimBrush}"/>
-                            <TextBlock Text="点右上角「添加工程」，选一个已有的 PyQt 或网页工程文件夹"
+                            <TextBlock Text="点右上角「添加工程」，选一个已有的工程文件夹"
                                        FontSize="12" Margin="0,10,0,0" Opacity="0.7"
                                        HorizontalAlignment="Center"
                                        Foreground="{StaticResource TextDimBrush}"/>

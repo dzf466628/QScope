@@ -339,7 +339,7 @@ public partial class MainWindow : Window
             AddRow(g, "HWND", n.Hwnd?.ToString() ?? "");
             if (!string.IsNullOrEmpty(n.OwnerWindowTitle) || !string.IsNullOrEmpty(n.OwnerWindowId))
                 AddRow(g, "归属窗口", n.OwnerWindowTitle ?? n.OwnerWindowId ?? "");
-            if (n.Internal == true) AddRow(g, "备注", "Qt 内部顶层窗口（非用户代码创建）");
+            if (n.Internal == true) AddRow(g, "备注", "框架内部顶层窗口（非用户代码创建）");
             if (n.Snapshot) AddRow(g, "备注", n.SnapshotNote ?? "已关闭（快照）");
             if (n.Transient && !n.Snapshot) AddRow(g, "备注", "浮层（菜单/提示）：收起时也列出，方便核对内容");
         }
@@ -789,7 +789,10 @@ public partial class MainWindow : Window
         }
         else
         {
-            AddRow(src, "创建位置", "无（Qt 内部创建，非用户代码）");
+            bool isWpfProject = _current?.Kind == "wpf";
+            AddRow(src, "创建位置", isWpfProject
+                ? "未找到（控件没有 x:Name，或由模板/代码创建）"
+                : "无（Qt 内部创建，非用户代码）");
         }
 
         // 说明：告诉用户面板为什么长这样（段落按元素类型组织）
@@ -797,8 +800,11 @@ public partial class MainWindow : Window
         var note = NewCollapsibleGroup("说明");
         AddRow(note, "元素类别", ElementProfile.CategoryLabel(ElementProfile.Dominant(facts))
             + "（段落按元素类型组织：没文字语义的控件不再摆改不动的文本框）");
-        AddRow(note, "修改方式", "数值类属性回车实时改；文字停顿 300ms 或回车即提交；"
-            + "颜色/字号等改动会立刻在页面上生效。改错了可以 Ctrl+Z 单步撤销。");
+        bool wpfMode = _current?.Kind == "wpf";
+        AddRow(note, "修改方式", wpfMode
+            ? "属性改动实时生效；点「保存修改」时写回 XAML。改错了可以 Ctrl+Z 单步撤销。"
+            : "数值类属性回车实时改；文字停顿 300ms 或回车即提交；"
+              + "颜色/字号等改动会立刻在页面上生效。改错了可以 Ctrl+Z 单步撤销。");
     }
 
     private GroupBox NewGroup(string header)

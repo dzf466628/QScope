@@ -24,6 +24,8 @@ public static class Installer
 {
     private static string _sid = "nosession";
     private static int _ticks;
+    /// x:Name → (相对路径, 绝对路径, 行号)；启动时扫一遍工程里的 .xaml
+    private static readonly Dictionary<string, (string Rel, string Abs, int Line)> _srcIndex = new(StringComparer.Ordinal);
 
     /// 节点 id → 控件弱引用；每次出树重建。弱引用保证目标关闭后不吊住控件。
     private static readonly Dictionary<string, WeakReference<FrameworkElement>> _nodes = new();
@@ -62,6 +64,7 @@ public static class Installer
         {
             if (Environment.GetEnvironmentVariable("QSCOPE_AGENT") != "1") return;
             _sid = Environment.GetEnvironmentVariable("QSCOPE_SESSION") ?? "nosession";
+            BuildSourceIndex(Environment.GetEnvironmentVariable("QSCOPE_WORKDIR") ?? "");
 
             var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle)
             {
@@ -113,6 +116,34 @@ public static class Installer
         string path = Path.Combine(Path.GetTempPath(), "QSCOPE_wpf_tree_" + _sid + ".json");
         File.WriteAllText(path, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
         Log("tree written: " + path + " nodes=" + Count(roots));
+    }
+
+    /// <summary>扫工程里的 .xaml，建 x:Name → 文件:行号 索引（启动一次）。</summary>
+    private static void BuildSourceIndex(string workdir)
+    {
+        if (string.IsNullOrEmpty(workdir) || !Directory.Exists(workdir)) return;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(workdir, "*.xaml", SearchOption.AllDirectories))
+            {
+                string lower = file.Replace('\\', '/').ToLowerInvariant();
+                if (lower.Contains("/bin/") || lower.Contains("/obj/")) continue;
+                string text;
+                try { text = File.ReadAllText(file); }
+                catch { continue; }
+                foreach (System.Text.RegularExpressions.Match m in
+                         System.Text.RegularExpressions.Regex.Matches(text, "x:Name\\s*=\\s*\"([^\"]+)\""))
+                {
+                    string name = m.Groups[1].Value;
+                    if (_srcIndex.ContainsKey(name)) continue;
+                    int line = 1;
+                    for (int i = 0; i < m.Index; i++) if (text[i] == '\n') line++;
+                    _srcIndex[name] = (Path.GetRelativePath(workdir, file), file, line);
+                }
+            }
+            Log("source index: " + _srcIndex.Count + " names");
+        }
+        catch (Exception ex) { Log("source index failed: " + ex.Message); }
     }
 
     private static int Count(List<Node> nodes)
@@ -191,6 +222,13 @@ public static class Installer
         for (int i = 0; i < count; i++)
         {
             AddChild(node, VisualTreeHelper.GetChild(fe, i), id + "_" + i, depth + 1);
+        }
+        // 有 x:Name 且能在工程 XAML 里找到 → 带出“文件:行号”；未命名控件留空由宿主解释
+        if (!string.IsNullOrEmpty(fe.Name) && _srcIndex.TryGetValue(fe.Name, out var src))
+        {
+            node.SrcFile = src.Rel;
+            node.SrcPath = src.Abs + ":" + src.Line;
+            node.SrcLine = src.Line;
         }
         return node;
     }
@@ -1380,6 +1418,9 @@ public static class Installer
         public string ShadowColor { get; set; } = "#80000000";
         public string ShadowBlur { get; set; } = "10";
         public string ShadowDepth { get; set; } = "4";
+        public string SrcFile { get; set; } = "";
+        public string SrcPath { get; set; } = "";
+        public int SrcLine { get; set; }
         public bool Masked { get; set; }
         public bool InLayout { get; set; }
         public FontDto? Font { get; set; }

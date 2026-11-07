@@ -66,6 +66,11 @@ internal static class Program
         Check("树里没有模板碎片", nodes.All(n => n.Cls is not ("ContentPresenter" or "TextBoxView" or "AdornerLayer")),
             string.Join(",", nodes.Select(n => n.Cls).Where(c => c is "ContentPresenter" or "TextBoxView" or "AdornerLayer")));
 
+        var srcTitle = nodes.First(n => n.ObjectName == "TxtTitle");
+        Check("源码定位：命名控件带 XAML 文件:行号",
+            srcTitle.SrcPath?.Contains("MainWindow.xaml:", StringComparison.Ordinal) == true
+            && srcTitle.SrcLine == 16, srcTitle.SrcPath ?? "null");
+
         var named = nodes.FirstOrDefault(n => n.ObjectName == "BtnPrimary");
         Check("命名按钮存在", named != null);
         Check("命名按钮文本", named?.Name == "主要按钮", named?.Name ?? "");
