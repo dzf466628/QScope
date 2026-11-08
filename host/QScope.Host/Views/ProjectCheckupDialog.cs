@@ -127,8 +127,9 @@ public static class ProjectCheckupDialog
         body.Children.Add(buttons);
 
         var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
-        win.SizeToContent = SizeToContent.Manual;
-        win.Height = 520;
+        // 高度跟内容走：大项少（比如降级只有一行）时窗口自动收短，不留大片空白
+        win.MinHeight = 420;
+        win.MaxHeight = 620;
 
         // ---- 按钮（查完才出现） ----
         var rerun = new Button
@@ -216,7 +217,7 @@ public static class ProjectCheckupDialog
             refs.Root = new Border
             {
                 Child = line,
-                Padding = new Thickness(Design.SpaceXs, Design.SpaceS, Design.SpaceXs, Design.SpaceS),
+                Padding = new Thickness(Design.SpaceXs, Design.SpaceM, Design.SpaceXs, Design.SpaceM),
                 Opacity = 0,
             };
             refs.Status = status;
@@ -317,13 +318,14 @@ public static class ProjectCheckupDialog
 
             // ---- 阶段 3：等界面树（探针后台已经在拉起，这里轮询） ----
             var s3 = AddRow("◌", "抓取界面树", true);
-            SetProgressText("正在等待界面树（探针后台启动中）…");
+            // Python 冷启动 + import PyQt6 可能要好几秒，等够 25 秒（每 400ms 试一次）
             IReadOnlyList<UiNode>? tree = null;
-            for (int i = 0; i < 38; i++)
+            for (int i = 0; i < 62; i++)
             {
                 tree = await Task.Run(() => { try { return getTree(); } catch { return null; } });
                 if (tree is { Count: > 0 }) break;
                 if (ct.IsCancellationRequested) return;
+                SetProgressText($"被测程序启动中… 已等待 {i * 400 / 1000.0:F0} 秒");
                 await Task.Delay(400, ct);
             }
             int controls = 0;

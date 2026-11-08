@@ -17,13 +17,25 @@ public partial class MainWindow : Window
     /// <summary>工具 → 工程体检…：随时手动重跑。</summary>
     private void MenuCheckup_Click(object sender, RoutedEventArgs e) => ShowProjectCheckup();
 
-    /// <summary>第一次添加工程后自动体检（同一工程只自动弹一次）。</summary>
-    private void MaybeAutoCheckup(string folder, string kind)
+    /// <summary>
+    /// 第一次添加工程后自动体检（同一工程只自动弹一次）。
+    ///
+    /// 「自动启动程序」是用户定的口径：PyQt/WPF 工程先走一遍启动注入
+    /// （被测程序自动跑起来，不用手动点「启动注入」），程序起来后树才有得抓，
+    /// 体检窗的等待阶段才能等到真树。
+    /// </summary>
+    private async void MaybeAutoCheckup(string folder, string kind)
     {
         var fingerprint = kind + "|" + Path.GetFullPath(folder).TrimEnd('\\', '/');
         if (_settings.CheckupDone.Contains(fingerprint)) return;
         _settings.CheckupDone.Add(fingerprint);
         _settings.Save();
+
+        if (kind is "pyqt" or "wpf")
+        {
+            try { await StartProbeCoreAsync(); }
+            catch (Exception ex) { AppendLog("自动启动被测程序失败：" + ex.Message); }
+        }
         ShowProjectCheckup();
     }
 

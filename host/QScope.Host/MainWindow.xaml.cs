@@ -1980,7 +1980,13 @@ public partial class MainWindow : Window, IHostServices
 
     private async void BtnStart_Click(object sender, RoutedEventArgs e)
     {
-    Services.Telemetry.Track("启动注入");
+        Services.Telemetry.Track("启动注入");
+        await StartProbeCoreAsync();
+    }
+
+    /// <summary>启动注入的核心流程（体检自动启动与按钮共用同一条路）。</summary>
+    private async Task StartProbeCoreAsync()
+    {
 
         // 启动流程现在跨 await（后台线程跑语法检查 / 清理 / 注入），
         // 必须挡住在途期间的重复点击，否则会并发走两次 Start。

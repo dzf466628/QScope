@@ -57,7 +57,7 @@ public sealed class PyQtCheckup : ICheckupProvider
             sections.Add(new CheckupSection
             {
                 Name = "界面控件", Tone = "yellow",
-                Note = "探针还没抓到界面树，本次未能检测；进主程序后按 F5 刷新即可",
+                Note = "被测程序没能起来（缺 Python？点「重新检查」会自动再试一次）",
             });
             return sections;
         }
