@@ -1257,21 +1257,28 @@ class ProbeRuntime:
                 setter(self._rich_text(w, value))
             elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
                 w.setWindowTitle(value)
+            elif callable(getattr(w, "setPlainText", None)):
+                # QPlainTextEdit 没有 setText（只有 setPlainText）。属性面板的「文本」行
+                # 对所有控件统一发 text，不接这一层就会出现"能编辑但改不动"：
+                # 改完探针抛 ValueError，树里文本不变（OPT-064）。
+                w.setPlainText(value)
             elif not set_custom_text(w, value):
                 raise ValueError(f"{type(w).__name__} has no editable text property")
         elif prop == "plainText":
             # 清除富文本格式：去掉所有 HTML 标签后设为纯文本，之后颜色/字号设置才能生效
-            setter = getattr(w, "setText", None)
-            if callable(setter):
-                try:
-                    from PyQt6.QtGui import QTextDocument
-                    doc = QTextDocument()
-                    doc.setHtml(value)
-                    plain = doc.toPlainText()
-                except Exception:
-                    import re as _re
-                    plain = _re.sub(r"<[^>]+>", "", value)
-                setter(plain)
+            try:
+                from PyQt6.QtGui import QTextDocument
+                doc = QTextDocument()
+                doc.setHtml(value)
+                plain = doc.toPlainText()
+            except Exception:
+                import re as _re
+                plain = _re.sub(r"<[^>]+>", "", value)
+            if callable(getattr(w, "setText", None)):
+                w.setText(plain)
+            elif callable(getattr(w, "setPlainText", None)):
+                # 与 text 分支同理：QPlainTextEdit 只有 setPlainText（OPT-064）
+                w.setPlainText(plain)
             elif bool(w.isWindow()) and callable(getattr(w, "setWindowTitle", None)):
                 w.setWindowTitle(value)
         elif prop == "fontSize":
