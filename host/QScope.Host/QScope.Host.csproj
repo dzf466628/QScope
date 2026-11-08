@@ -64,6 +64,7 @@
   <ItemGroup>
     <!-- 界面内使用的 Logo（窗口标题栏图标 + 界面展示） -->
     <Resource Include="Assets\QScope.png" />
+    <Resource Include="Assets\welcome-bg.jpg" />
     <Resource Include="Assets\QScope.ico" />
     <!-- 网页探测脚本已随 HTML 功能包走（嵌入资源），主壳不再打包 probe.js -->
   </ItemGroup>
