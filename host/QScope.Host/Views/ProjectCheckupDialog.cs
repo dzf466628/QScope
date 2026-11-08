@@ -135,12 +135,14 @@ public static class ProjectCheckupDialog
         Grid.SetRow(buttons, 1);
         body.Children.Add(buttons);
 
-        var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
+        var win = ModalShell.Create(owner, "QScope · 工程体检", 860, body);
+        // 屏幕居中：默认落在 owner 左上附近，体检窗应该一眼正中
+        win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         // 置顶：被测程序是自动启动的，起来时会抢焦点盖住体检窗——
         // 体检窗必须全程看得见，点「确定」关窗后自然让位
         win.Topmost = true;
         // 高度跟内容走：内容少时窗口自动收短，不给空白留地方
-        win.MaxHeight = 640;
+        win.MaxHeight = 740;
 
         // ---- 按钮（查完才出现） ----
         var rerun = new Button
@@ -472,9 +474,10 @@ public static class ProjectCheckupDialog
     {
         var panel = new StackPanel();
 
+        // 实色玫红底 + 白字：类型徽标是左栏的第一眼，半透明底配浅粉字太弱
         typeBadge = new TextBlock
         {
-            Foreground = Design.Res("AccentLightBrush", "#FF7A9A"),
+            Foreground = Brushes.White,
             FontSize = Design.FontSubtitle,
             FontWeight = FontWeights.Bold,
         };
@@ -483,7 +486,7 @@ public static class ProjectCheckupDialog
         {
             Child = typeBadge,
             CornerRadius = new CornerRadius(Design.RadiusS),
-            Background = new SolidColorBrush(Color.FromArgb(36, 255, 61, 110)),
+            Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x6E)),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, Design.SpaceM),
         };
