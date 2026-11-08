@@ -136,7 +136,7 @@ public static class ProjectCheckupDialog
         Grid.SetRow(buttons, 1);
         body.Children.Add(buttons);
 
-        var win = ModalShell.Create(owner, "QScope · 工程体检", 860, body);
+        var win = ModalShell.Create(owner, "QScope · 工程体检", 810, body);
         // 屏幕居中：默认落在 owner 左上附近，体检窗应该一眼正中
         win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         // 置顶：被测程序是自动启动的，起来时会抢焦点盖住体检窗——
@@ -493,10 +493,10 @@ public static class ProjectCheckupDialog
         typeBadge = new TextBlock
         {
             Foreground = Brushes.White,
-            FontSize = 16,
+            FontSize = 20,
             FontWeight = FontWeights.Bold,
         };
-        typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceM, 4, Design.SpaceM, 4));
+        typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceL, 6, Design.SpaceL, 6));
         var badgeBorder = new Border
         {
             Child = typeBadge,
