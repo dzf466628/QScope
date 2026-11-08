@@ -19,7 +19,7 @@ public sealed class WebCheckup : ICheckupProvider
 
     public void ScanStatic(string projectRoot, CheckupIntro intro)
     {
-        intro.TypeName = "网页工程";
+        intro.TypeName = "HTML";
         intro.Title = new DirectoryInfo(projectRoot).Name;
 
         int files = 0, lines = 0;
