@@ -135,6 +135,11 @@ public static class FrameworkWelcomeDialog
 
             if (frame.Child is not UIElement inner) return;
 
+            // 顺序有讲究：先把 inner 从 frame 断开，再往新层里 Add——
+            // 带着旧逻辑父级 Add 会抛「已经是另一个元素的逻辑子元素」，
+            // 表现就是背景图悄悄降级成纯色底（crash.log 里查到过）。
+            frame.Child = null;
+
             // 圆角与外框一致，否则遮罩会画出方角
             var veil = new Border
             {
@@ -145,8 +150,6 @@ public static class FrameworkWelcomeDialog
             var layer = new Grid();
             layer.Children.Add(veil);
             layer.Children.Add(inner);
-
-            frame.Child = null;
             frame.Child = layer;
         }
         catch (Exception ex)
