@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using QScope.Host.Services;
 using QScope.Sdk;
 
@@ -224,6 +226,30 @@ public static class FrameworkWelcomeDialog
             Padding = new Thickness(Design.SpaceL),
             Child = inner,
         };
+        // ---- hover 动效：上浮 3px + 边框/底色变亮 + 品牌色微光晕（160ms 缓动） ----
+        var rise = new TranslateTransform(0, 0);
+        panel.RenderTransform = rise;
+        var borderNormal = panel.BorderBrush;
+        var borderHover = new SolidColorBrush(Color.FromArgb(215, accent.R, accent.G, accent.B));
+        var bgNormal = panel.Background;
+        var bgHover = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
+        var glow = new DropShadowEffect { Color = accent, BlurRadius = 24, ShadowDepth = 0, Opacity = 0 };
+        panel.Effect = glow;
+
+        void AnimateHover(double y, double glowOpacity, Brush border, Brush bg)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            rise.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(y, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+            glow.BeginAnimation(DropShadowEffect.OpacityProperty,
+                new DoubleAnimation(glowOpacity, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+            panel.BorderBrush = border;
+            panel.Background = bg;
+        }
+
+        panel.MouseEnter += (_, _) => AnimateHover(-3, 0.38, borderHover, bgHover);
+        panel.MouseLeave += (_, _) => AnimateHover(0, 0, borderNormal, bgNormal);
+
         return new Border { Child = panel, Margin = new Thickness(Design.SpaceXs, 0, Design.SpaceXs, 0) };
     }
 
