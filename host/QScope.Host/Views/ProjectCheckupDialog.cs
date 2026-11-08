@@ -26,7 +26,8 @@ namespace QScope.Host.Views;
 /// </summary>
 public static class ProjectCheckupDialog
 {
-    // ---- 行控件引用（流式更新用；纯代码构建，不走绑定） ----
+        // 大项行的圆点按 Tone 着色：绿=可回写、黄=只读、红=不该修改——
+        // 只靠形状（实心/半圆）区分度不够，颜色是主编码。
     private sealed class RowRefs
     {
         public Border Root = null!;
@@ -48,7 +49,7 @@ public static class ProjectCheckupDialog
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Left,
             Visibility = Visibility.Collapsed,
         };
 
@@ -173,16 +174,22 @@ public static class ProjectCheckupDialog
 
         void SetProgressText(string text) => ui.BeginInvoke(() => progressText.Text = text);
 
-        RowRefs AddRow(string icon, string name, bool isStage)
+        RowRefs AddRow(string icon, string name, bool isStage, string? tone = null)
         {
             var refs = new RowRefs();
+            // 大项行的圆点按 Tone 着色（绿=可回写/黄=只读/红=不该修改）——
+            // 只靠形状区分度太弱，颜色才是主编码；阶段行不带 tone，保持灰色转圈
+            var iconBrush = tone == null
+                ? Design.Res("TextDimBrush", Design.FallbackTextDim)
+                : Design.Res(ToneBrushKey(tone), ToneFallback(tone));
             var iconBox = new TextBlock
             {
                 Text = icon,
                 Width = 24,
                 TextAlignment = TextAlignment.Center,
-                Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
+                Foreground = iconBrush,
                 FontSize = Design.FontBody,
+                FontWeight = tone == null ? FontWeights.Normal : FontWeights.Bold,
             };
             if (isStage)
             {
@@ -386,7 +393,7 @@ public static class ProjectCheckupDialog
             foreach (var sec in sections)
             {
                 ct.ThrowIfCancellationRequested();
-                var row = AddRow(ToneDot(sec.Tone), sec.Name, false);
+                var row = AddRow(ToneDot(sec.Tone), sec.Name, false, sec.Tone);
                 _ = ui.BeginInvoke(async () =>
                 {
                     await Task.Delay(60);
@@ -406,7 +413,7 @@ public static class ProjectCheckupDialog
             }
             foreach (var warn in warnings)
             {
-                var row = AddRow("!", "注意", false);
+                var row = AddRow("⚠", "注意", false, "yellow");
                 _ = ui.BeginInvoke(() =>
                 {
                     row.Status.Text = "注意";
@@ -513,9 +520,16 @@ public static class ProjectCheckupDialog
 
     private static string ToneDot(string tone) => tone switch
     {
-        "red" => "⬤",
+        "red" => "✕",
         "yellow" => "◐",
-        _ => "⬤",
+        _ => "●",
+    };
+
+    private static string ToneFallback(string tone) => tone switch
+    {
+        "red" => Design.FallbackDanger,
+        "yellow" => Design.FallbackWarn,
+        _ => Design.FallbackOk,
     };
 
     private static string ToneBrushKey(string tone) => tone switch
