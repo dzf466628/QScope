@@ -170,7 +170,12 @@ public static class Program
         Console.WriteLine($"       拍平 {flat.Count} 个节点，其中有 id 的 {flat.Count(f => f.Id.Length > 0)} 个");
 
         // ---- 3. 定位 / 拾取 / overlay ----
-        var probeTarget = flat.FirstOrDefault(f => f.Id.Length > 0);
+        // 优先挑「有 id 且自身带文本」的元素。容器（比如 header 包着 logo/标题/导航）
+        // 没有直接文本节点，探针拒绝改它是**正确行为**；用第一个有 id 的元素，
+        // 在复杂页面上就会选到容器，把正确拒绝误判成失败（复杂夹具第一次跑就是这样）。
+        var probeTarget = flat.FirstOrDefault(f => f.Id.Length > 0 && !string.IsNullOrWhiteSpace(f.Text));
+        if (probeTarget.Path == null)
+            probeTarget = flat.FirstOrDefault(f => f.Id.Length > 0);
         if (probeTarget.Path != null)
         {
             var loc = await cv.ExecuteScriptAsync(

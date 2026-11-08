@@ -41,10 +41,16 @@ internal static class Program
         };
         session.OnLog += msg => Console.WriteLine("  [probe] " + msg);
 
+        // 工程文件名不写死：传进来的可能是任意 WPF 工程（复杂夹具是 WpfApp.csproj）。
+        // 按目录里的 *.csproj 自动识别，没有才回落到旧名字。
+        string entryName = Directory.GetFiles(fixture, "*.csproj").FirstOrDefault() is { } projPath
+            ? Path.GetFileName(projPath)
+            : "WpfDemo.csproj";
+
         var ctx = new ProbeLaunchContext
         {
             WorkDir = fixture,
-            Entry = "WpfDemo.csproj",
+            Entry = entryName,
             DataDir = Path.Combine(Path.GetTempPath(), "qscope-wpfsmoke"),
         };
 
@@ -61,8 +67,11 @@ internal static class Program
         foreach (var w in snap.Windows ?? new()) Walk(w);
 
         Check("只有一个窗口", (snap.Windows?.Count ?? 0) == 1, $"count={snap.Windows?.Count}");
-        Check("窗口标题正确", snap.Windows![0].WindowTitle == "WPF Demo", snap.Windows[0].WindowTitle ?? "");
-        Check("节点数量合理（10~60）", nodes.Count is >= 10 and <= 60, $"count={nodes.Count}");
+        // 标题不写死成某个夹具的名字：换一个真实工程来跑是必须支持的场景。
+        string winTitle = snap.Windows![0].WindowTitle ?? "";
+        Check("窗口标题非空", !string.IsNullOrWhiteSpace(winTitle), winTitle);
+        // 上限放宽到 2000：真实工程动辄几百个节点，60 这个数字是照着最小 demo 定的。
+        Check("节点数量合理（10~2000）", nodes.Count is >= 10 and <= 2000, $"count={nodes.Count}");
         Check("树里没有模板碎片", nodes.All(n => n.Cls is not ("ContentPresenter" or "TextBoxView" or "AdornerLayer")),
             string.Join(",", nodes.Select(n => n.Cls).Where(c => c is "ContentPresenter" or "TextBoxView" or "AdornerLayer")));
 

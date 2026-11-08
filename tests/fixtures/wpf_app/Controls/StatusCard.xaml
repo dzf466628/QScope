@@ -1,0 +1,20 @@
+<UserControl x:Class="WpfApp.Controls.StatusCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root">
+  <Border Style="{StaticResource CardBorder}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <TextBlock x:Name="CardTitle" Grid.Row="0" Text="{Binding Title, ElementName=Root}"
+                 FontSize="12" Foreground="{StaticResource MutedBrush}" />
+      <TextBlock x:Name="CardValue" Grid.Row="1" Text="{Binding Value, ElementName=Root}"
+                 FontSize="24" FontWeight="Bold" Foreground="{StaticResource InkBrush}" Margin="0,6,0,0" />
+      <TextBlock x:Name="CardHint" Grid.Row="2" Text="{Binding Hint, ElementName=Root}"
+                 FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
+    </Grid>
+  </Border>
+</UserControl>

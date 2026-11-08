@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WpfAcceptance</AssemblyName>
+    <RootNamespace>WpfAcceptance</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj" />
+  </ItemGroup>
+
+  <!-- 与 WpfSmoke 相同：包内 agent（钩子/探针）不会随 ProjectReference 出来 -->
+  <Target Name="CopyWpfAgentForAcceptance" AfterTargets="Build">
+    <ItemGroup>
+      <WpfAgentFiles Include="..\..\plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\agent\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WpfAgentFiles)" DestinationFiles="@(WpfAgentFiles->'$(OutDir)agent\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>复杂夹具 · 控制台</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <header class="app-header" id="appHeader">
+    <div class="brand">
+      <span class="logo" id="brandLogo">QS</span>
+      <div class="brand-text">
+        <h1 id="appTitle">复杂夹具 · 控制台</h1>
+        <p class="subtitle" id="appSubtitle">多页面 / 深层嵌套 / Shadow DOM / iframe</p>
+      </div>
+    </div>
+    <nav class="nav" id="mainNav">
+      <a href="index.html" class="nav-link active">概览</a>
+      <a href="about.html" class="nav-link">关于</a>
+      <a href="#" class="nav-link" id="navRefresh">刷新</a>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <!-- 三层包裹，测深层路径解析 -->
+    <section class="section" id="statsSection">
+      <div class="section-inner">
+        <div class="section-body">
+          <h2 class="section-title" id="statsTitle">今日指标</h2>
+          <div class="card-row" id="cardRow">
+            <article class="card" id="cardBuild">
+              <div class="card-head">
+                <h3 class="card-title" id="cardBuildTitle">构建数</h3>
+                <span class="badge" id="cardBuildBadge">+12%</span>
+              </div>
+              <p class="card-value" id="cardBuildValue" style="color: #2563EB;">128</p>
+              <p class="card-hint" id="cardBuildHint">较昨日上升</p>
+            </article>
+            <article class="card" id="cardUsers">
+              <div class="card-head">
+                <h3 class="card-title" id="cardUsersTitle">活跃用户</h3>
+                <span class="badge badge-warn" id="cardUsersBadge">-4%</span>
+              </div>
+              <p class="card-value" id="cardUsersValue">3,204</p>
+              <p class="card-hint" id="cardUsersHint">连续 7 天下滑</p>
+            </article>
+            <article class="card" id="cardErrors">
+              <div class="card-head">
+                <h3 class="card-title" id="cardErrorsTitle">错误数</h3>
+                <span class="badge badge-danger" id="cardErrorsBadge">关注</span>
+              </div>
+              <p class="card-value" id="cardErrorsValue">7</p>
+              <p class="card-hint" id="cardErrorsHint">集中在打包阶段</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tableSection">
+      <h2 class="section-title" id="tableTitle">构建记录</h2>
+      <table class="data-table" id="buildTable">
+        <thead>
+          <tr>
+            <th id="thTask">任务</th>
+            <th id="thStatus">状态</th>
+            <th id="thDuration">耗时</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td id="cellBuild">构建</td><td class="ok">成功</td><td>12s</td></tr>
+          <tr><td>单测</td><td class="ok">成功</td><td>38s</td></tr>
+          <tr><td>打包</td><td class="running">运行中</td><td>—</td></tr>
+          <tr><td>上传</td><td class="waiting">等待</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section" id="dynamicSection">
+      <h2 class="section-title" id="dynamicTitle">动态生成（脚本创建）</h2>
+      <p class="note" id="dynamicNote">下面这些节点是 app.js 在运行时插入的，回写时必须跳过。</p>
+      <ul class="dynamic-list" id="dynamicList"></ul>
+      <button class="btn btn-primary" id="btnAddDynamic">再添一条</button>
+    </section>
+
+    <section class="section" id="shadowSection">
+      <h2 class="section-title" id="shadowTitle">Shadow DOM（自定义元素）</h2>
+      <x-status-panel id="statusPanel"></x-status-panel>
+    </section>
+
+    <section class="section" id="iframeSection">
+      <h2 class="section-title" id="iframeTitle">同源 iframe</h2>
+      <iframe id="aboutFrame" src="about.html" width="100%" height="180" title="关于"></iframe>
+    </section>
+
+    <section class="section" id="richSection">
+      <h2 class="section-title" id="richTitle">富文本混排</h2>
+      <p class="rich" id="richParagraph">
+        本次共 <strong id="richStrong" style="color:#2563EB">128</strong> 次构建，
+        失败 <em id="richEm" style="color:#DC2626">7</em> 次，
+        平均耗时 <span id="richSpan" class="mono">14.2s</span>。
+      </p>
+    </section>
+  </main>
+
+  <footer class="app-footer" id="appFooter">
+    <span id="footerText">QScope 复杂夹具</span>
+    <span id="footerVer">v1.0</span>
+  </footer>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
