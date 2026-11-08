@@ -24,7 +24,7 @@ public static class Program
         try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
 
         string? root = args.Length > 0 ? args[0]
-            : Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "demo-web");
+            : Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "demo-web");
         root = Path.GetFullPath(root!);
 
         if (!Directory.Exists(root) || !File.Exists(Path.Combine(root, "index.html")))

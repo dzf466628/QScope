@@ -41,7 +41,20 @@ def _atomic_write(path: str, data: str) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(data)
-    os.replace(tmp, path)
+    # Windows 上宿主可能正在读目标文件，os.replace 会抛 PermissionError（对方共享读时
+    # 替换仍可能失败）。重试几次即可——读盘是毫秒级的。连发 SET 高频 dump 时这个问题必现：
+    # 2026-11 的能力矩阵脚本每 120ms 改一个属性，日志里成片 "dump error: PermissionError"，
+    # 表现是「改了但树里没变」，看起来像探针改写失败。
+    last: Exception | None = None
+    for _ in range(6):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as e:
+            last = e
+            time.sleep(0.02)
+    if last is not None:
+        raise last
 
 
 class _Overlay:

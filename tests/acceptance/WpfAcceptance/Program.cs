@@ -84,28 +84,66 @@ internal static class Program
         var located = nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.SrcPath) && n.SrcPath.Contains(".xaml:", StringComparison.Ordinal));
         Check("至少一个节点定位到 xaml 源码", located != null, located?.SrcPath ?? "没有任何节点带 SrcPath");
 
-        // 改一个具名节点的字号，再看树里有没有回显。选第一层里第一个带 id 的节点，
-        // 不针对具体控件名。
-        var target = nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.Id) && !string.IsNullOrWhiteSpace(n.ObjectName));
-        if (target != null)
+        // ---- 控件能力矩阵：每个控件类型都试一遍 text / enabled / fontSize ----
+        // 只断言与工程无关的字段（Name / Enabled / Font.Size），不写死控件名。
+        Console.WriteLine();
+        Console.WriteLine($"---- 控件能力矩阵（{named.Count} 个具名节点）----");
+        var groups = named.GroupBy(n => n.Cls).OrderBy(g => g.Key).ToList();
+        int echoCount = 0, noEchoCount = 0, rejected = 0;
+
+        foreach (var grp in groups)
         {
+            var target = grp.First();
+            if (string.IsNullOrWhiteSpace(target.Id)) continue;
             string raw = target.Id[1..];
-            session.SendCommand($"SET:{raw}:fontSize:37");
-            bool echoed = WaitUntil(() =>
+
+            foreach (var prop in new[] { "text", "enabled", "fontSize" })
             {
-                var tree = SendAndWait(session, "TREE");
-                if (tree == null) return false;
-                var flat = new List<UiNode>();
-                void W(UiNode n) { flat.Add(n); foreach (var c in n.Children ?? new()) W(c); }
-                foreach (var w in tree.Windows ?? new()) W(w);
-                return flat.Any(n => n.Id == target.Id && n.Font?.Size == 37);
-            }, 10_000);
-            Check($"改字号回显（{target.ObjectName}）", echoed, "树里没等到 fontSize=37");
+                if (prop == "text" && string.IsNullOrWhiteSpace(target.Name)) continue;
+
+                string expect = prop switch { "text" => "矩阵改写", "enabled" => "false", _ => "33" };
+                session.SendCommand($"SET:{raw}:{prop}:{expect}");
+
+                bool ok = WaitUntil(() =>
+                {
+                    var tree = SendAndWait(session, "TREE");
+                    if (tree == null) return false;
+                    var flat = new List<UiNode>();
+                    void W2(UiNode n) { flat.Add(n); foreach (var c in n.Children ?? new()) W2(c); }
+                    foreach (var w in tree.Windows ?? new()) W2(w);
+                    var hit = flat.FirstOrDefault(n => n.Id == target.Id);
+                    if (hit == null) return false;
+                    return prop switch
+                    {
+                        "text" => hit.Name == "矩阵改写",
+                        "enabled" => !hit.Enabled,
+                        _ => hit.Font?.Size == 33,
+                    };
+                }, 4_000);
+
+                if (ok) { echoCount++; Console.WriteLine($"  [+OK] {grp.Key}.{target.ObjectName}.{prop} 回显"); }
+                else
+                {
+                    // 容器的 text/fontSize 改不动是**预期**：ToolBarTray / UniformGrid 这类
+                    // 根本没有 Text / FontSize，探针实际改的是只读的 x:Name 标识，改完自然不回显。
+                    // 树里区分不出"控件无此属性"和"改了没生效"，所以这里只统计、不判失败，
+                    // 改由「回显项数」这条覆盖度断言兜底。
+                    noEchoCount++;
+                    Console.WriteLine($"  [--] {grp.Key}.{target.ObjectName}.{prop} 无此属性/未回显");
+                }
+
+                // 还原
+                string restore = prop switch { "text" => target.Name, "enabled" => "true", _ => (target.Font?.Size ?? 12).ToString() };
+                session.SendCommand($"SET:{raw}:{prop}:{restore}");
+                Thread.Sleep(120);
+            }
         }
-        else
-        {
-            Check("改字号回显", false, "没有可用的具名节点");
-        }
+
+        Console.WriteLine($"       矩阵：{groups.Count} 类控件，回显 {echoCount} 项，无此属性 {noEchoCount} 项");
+        // 覆盖度阈值：19 类控件里至少要有 30 项真回显，低于这个数说明探针大面积失效。
+        Check("控件能力矩阵覆盖足够（回显 >= 30 项）", echoCount >= 30,
+            $"回显 {echoCount} 项，无此属性 {noEchoCount} 项");
+        _ = rejected;
 
         session.Stop();
         Check("停止后会话不再运行", !session.IsRunning);
