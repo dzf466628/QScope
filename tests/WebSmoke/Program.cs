@@ -597,8 +597,13 @@ public static class Program
     var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
     ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 
-    // 独立临时数据目录 + 禁用 GPU：冒烟环境（远程/虚拟会话）中 GPU 进程易崩溃
-    var dataDir = Path.Combine(Path.GetTempPath(), "qscope_websmoke_" + Guid.NewGuid().ToString("N"));
+    // 独立临时数据目录 + 禁用 GPU：冒烟环境（远程/虚拟会话）中 GPU 进程易崩溃。
+    // 目录名固定、每次运行前清空：早期每次用 Guid 新建且从不清理，跑一次就在 %TEMP%
+    // 留一个 5.4MB 的 WebView2 数据目录（2026-11-08 清出 79 份 / 428MB）。
+    // 冒烟本来就不能并行跑，固定目录不会引入新约束。
+    var dataDir = Path.Combine(Path.GetTempPath(), "qscope_websmoke_data");
+    try { if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true); }
+    catch { /* 上一个 WebView2 进程可能还占着句柄：留着复用即可 */ }
     var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox" };
     var env = await CoreWebView2Environment.CreateAsync(
         userDataFolder: dataDir, options: options);
@@ -1503,10 +1508,11 @@ public static class Program
     // 用文件协议打开它们连样式和脚本都加载不出来，等于整个网页模式用不了。
     {
         // WebBridge 自己建 WebView2 环境：这里让它用独立临时目录，
-        // 并沿用本次冒烟的禁用 GPU 参数（远程/虚拟会话里 GPU 进程会反复崩）
-        Environment.SetEnvironmentVariable(
-            "QSCOPE_WEBVIEW_DATA",
-            Path.Combine(Path.GetTempPath(), "qscope_ws_url_" + Guid.NewGuid().ToString("N")));
+        // 并沿用本次冒烟的禁用 GPU 参数（远程/虚拟会话里 GPU 进程会反复崩）。
+        // 固定目录 + 运行前清空，理由同上面的 dataDir（别再造出一堆 5.6MB 的残留）。
+        string urlDataDir = Path.Combine(Path.GetTempPath(), "qscope_ws_url_smoke");
+        try { if (Directory.Exists(urlDataDir)) Directory.Delete(urlDataDir, true); } catch { }
+        Environment.SetEnvironmentVariable("QSCOPE_WEBVIEW_DATA", urlDataDir);
         Environment.SetEnvironmentVariable(
             "QSCOPE_WEBVIEW_ARGS", "--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox");
         var (srv, port) = StartTinyHttpServer(
@@ -1738,7 +1744,9 @@ public static class Program
     }
 
     // 10) 同一 user data folder 二次初始化（多窗口打开两个网页面板的场景）
-    string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_" + Guid.NewGuid().ToString("N"));
+    // 固定目录 + 前置清空：本用例要的是"干净的首次初始化"，不是"每次一个新目录"。
+    string udf = Path.Combine(Path.GetTempPath(), "qscope_ws_udf_smoke");
+    try { if (Directory.Exists(udf)) Directory.Delete(udf, true); } catch { }
     string envBehavior;
     try
     {

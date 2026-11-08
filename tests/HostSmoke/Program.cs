@@ -419,6 +419,18 @@ static bool RunElementProfileChecks()
     Console.WriteLine("---- 测试元素分类（PyQt 侧 role → 类别与段落）----");
     bool ok = true;
     // ---- git 集成：临时仓库真跑 git（有 git 才测，没有就跳过）----
+    // 先清掉上次运行留下的同类目录：git 收尾时常常还持有 .git 里的文件句柄，
+    // 下面 finally 的 Delete 会静默失败，于是每跑一次积一个（2026-11-08 积了 117 个）。
+    // 用「启动时清旧 + 本次仍用 GUID」而不是固定目录——测试要的是干净仓库，
+    // 固定名在句柄未释放时会复用脏仓库，反而让断言失真。
+    try
+    {
+        foreach (string old in Directory.GetDirectories(Path.GetTempPath(), "qscope-git-test-*"))
+        {
+            ForceDeleteDir(old);
+        }
+    }
+    catch { /* 枚举失败不影响测试本身 */ }
     var gitTmp = Path.Combine(Path.GetTempPath(), "qscope-git-test-" + Guid.NewGuid().ToString("N")[..8]);
     try
     {
@@ -454,7 +466,7 @@ static bool RunElementProfileChecks()
     }
     finally
     {
-        try { Directory.Delete(gitTmp, true); } catch { }
+        ForceDeleteDir(gitTmp);
     }
 
     // ---- 遥测脱敏（纯函数，不联网）----
@@ -2552,6 +2564,30 @@ static bool RunTwoProjectChecks(string agentDir, string python, string fixture)
         try { Directory.Delete(tmp, true); } catch { }
     }
     return ok;
+}
+
+/// <summary>
+/// 删临时目录前先清只读位。git 的 `.git/objects/**` 全是只读文件，
+/// `Directory.Delete(recursive: true)` 碰到它们会抛 UnauthorizedAccessException，
+/// 被 catch 吞掉后目录就留下来了——这也是 qscope-git-test-* 曾累积上百个的原因。
+/// </summary>
+static void ForceDeleteDir(string dir)
+{
+    try
+    {
+        foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var attr = File.GetAttributes(f);
+                if ((attr & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(f, attr & ~FileAttributes.ReadOnly);
+            }
+            catch { /* 单个文件清不掉就跳过，整体删除会给出结果 */ }
+        }
+    }
+    catch { /* 枚举失败交给下面的整体删除 */ }
+    try { Directory.Delete(dir, true); } catch { /* 仍被占用就留到下次启动再清 */ }
 }
 
 static bool ProcessAlive(int pid)
