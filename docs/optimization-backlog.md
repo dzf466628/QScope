@@ -2649,3 +2649,20 @@ WPF 控件要求 STA，而 HostSmoke 主线程是 MTA → 直接抛 `InvalidOper
 主壳当前是在 UI 线程创建的，安全；但这条约束此前没有任何地方写着。
 
 **验收**：`HOSTSMOKE PASS（… / offline-fallback ok）`，10 项断言全过。
+
+## OPT-075 探针高频 dump 时 os.replace 抛 PermissionError（已修复 2026-11-08）
+
+**症状**：能力矩阵脚本每 120ms 改一个属性，探针日志成片
+`QSCOPE=log SET text error: ... dump error: PermissionError(13, 'Permission denied')`，
+表现是「改了但树里没变」，看起来像探针改写失败。
+
+**根因**：探针用「写 `.tmp` + `os.replace`」做原子替换，而宿主同时在读同一个树文件。
+Windows 上目标文件被共享读时替换仍可能失败，且失败发生在 dump 内部被 try 吞掉，
+只留一行日志——用户侧看不到，只觉得"改了没反应"。
+
+**修复**：`_atomic_write` 对 `os.replace` 加 6 次 ×20ms 重试（对方读盘是毫秒级的）。
+
+**为什么之前没暴露**：正常交互 1~2 秒才改一次，撞不上；只有高频读写才必现。
+
+**残留**：`dump()` 内部仍把异常吞成一行日志。若将来还要更强的可观测性，
+应该把 dump 失败计数暴露到 `QSCOPE=state` 里，让宿主能感知"树是旧的"。
