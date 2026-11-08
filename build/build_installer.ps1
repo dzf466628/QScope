@@ -7,7 +7,11 @@
 # 从 VERSION 文件读版本号（唯一来源，csproj 也读它）→ ISCC 编译安装包 → 产物校验。
 # 硬规则：任何缺件（dotnet / ISCC / agent 探针）直接失败并给出下一步，不静默。
 param(
-    [string]$Version = ""
+    [string]$Version = "",
+    # 安装包不内置框架功能包（qscope.arch.*）：用户装好主程序后，
+    # 在软件里（欢迎窗「还能下载」/ 工具 → 支持的架构 → 拉取）自行下载安装。
+    # 设计库（qscope.design-md）不是框架，仍然随包发布。
+    [switch]$NoFrameworks
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot   # 仓库根
@@ -76,6 +80,22 @@ if (-not (Test-Path (Join-Path $Dist "plugins\qscope.design-md\design-md\index.j
 # VERSION 必须进发布目录：mcp_server.py 靠它报版本，缺失会退化成 0.0.0-dev
 Copy-Item (Join-Path $Root "VERSION") (Join-Path $Dist "VERSION") -Force
 if (-not (Test-Path (Join-Path $Dist "VERSION"))) { throw "VERSION 没拷进发布目录。" }
+
+# ---- 4.5) 框架功能包不进安装包（-NoFrameworks）----
+# 发布与校验都按完整流程走完（保证源没问题），ISCC 之前才移除——
+# 这样「缺件失败」的保护一条不少，只是最后不打进包。
+if ($NoFrameworks) {
+    $pluginsDir = Join-Path $Dist "plugins"
+    if (Test-Path $pluginsDir) {
+        $frameworkPacks = Get-ChildItem $pluginsDir -Directory |
+            Where-Object { $_.Name -like "qscope.arch.*" }
+        foreach ($p in $frameworkPacks) {
+            Remove-Item $p.FullName -Recurse -Force
+            Write-Host "[QScope] 已移除框架包（-NoFrameworks）：$($p.Name)"
+        }
+        Write-Host "[QScope] 框架由用户在软件内下载安装（NAS packs）。"
+    }
+}
 
 # ---- 5) ISCC 编译安装包 ----
 Write-Host "[QScope] 编译安装包（Inno Setup）…"
