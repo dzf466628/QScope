@@ -118,7 +118,11 @@ internal static class Program
         var wv = new WebView2();
         host.Children.Add(wv);
 
-        string dataDir = Path.Combine(Path.GetTempPath(), "qscope_viewport_" + Guid.NewGuid().ToString("N")[..12]);
+        // 固定数据目录 + 运行前清空：早期每次用 Guid 新建且从不清理，跑一次就留一个
+        // ~5MB 的 WebView2 数据目录（2026-11-08 在 %TEMP% 清出 14 份）。本冒烟不能并行，固定名无副作用。
+        string dataDir = Path.Combine(Path.GetTempPath(), "qscope_viewport_smoke");
+        try { if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true); }
+        catch { /* 上个 WebView2 进程可能还占着句柄：留着复用 */ }
         // 与 WebSmoke 保持一致的渲染参数：这个环境里只用 --disable-gpu 会让
         // 浏览器进程在设备模拟 + 缩放叠加时直接崩掉（第一次跑就是这么挂的），
         // 崩了之后所有 CoreWebView2 调用都会报 "control is disposed"。

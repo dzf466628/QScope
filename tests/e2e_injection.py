@@ -15,9 +15,11 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import atexit
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -79,6 +81,9 @@ def fail(msg: str) -> None:
 
 def main() -> None:
     workdir = tempfile.mkdtemp(prefix="qscope_e2e_")
+    # mkdtemp 不会自己删：不挂清理的话每跑一次就在 %TEMP% 留一个（2026-11-08 清出上百个）。
+    # atexit 在 sys.exit(1) 时同样会执行；子进程可能还占着文件，ignore_errors 兜底。
+    atexit.register(shutil.rmtree, workdir, True)
     app_path = os.path.join(workdir, "main.py")
     with open(app_path, "w", encoding="utf-8") as f:
         f.write(DEMO_APP)

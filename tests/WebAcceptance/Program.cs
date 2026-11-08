@@ -88,7 +88,10 @@ public static class Program
         var wv = new Microsoft.Web.WebView2.Wpf.WebView2();
         ((System.Windows.Controls.Grid)window.Content).Children.Add(wv);
 
-        var dataDir = Path.Combine(Path.GetTempPath(), "qscope_webacc_" + Guid.NewGuid().ToString("N"));
+        // 固定数据目录 + 运行前清空（同 ViewportSmoke：早期每次 Guid 新建、从不清理）
+        var dataDir = Path.Combine(Path.GetTempPath(), "qscope_webacc_smoke");
+        try { if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true); }
+        catch { /* 句柄未释放就复用 */ }
         var options = new CoreWebView2EnvironmentOptions
         {
             AdditionalBrowserArguments = "--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox",
@@ -229,7 +232,8 @@ public static class Program
 
         // ---- 5. 回写链路（副本上做）----
         Console.WriteLine("---- 回写链路（副本）----");
-        string work = Path.Combine(Path.GetTempPath(), "qscope_webacc_patch_" + Guid.NewGuid().ToString("N"));
+        string work = Path.Combine(Path.GetTempPath(), "qscope_webacc_patch_smoke");
+        try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
         Directory.CreateDirectory(work);
         foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
         {

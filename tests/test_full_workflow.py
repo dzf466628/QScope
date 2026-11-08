@@ -7,7 +7,7 @@
   SET 改 文本/前景/背景/字号/布局边距/间距 -> PATCH_ALL -> APPLY
   然后直接读源码文件验证每一处都写对，并编译校验源码仍可运行。
 """
-import json, os, subprocess, sys, tempfile, time
+import json, os, shutil, subprocess, sys, tempfile, time, atexit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENT = os.path.join(ROOT, "agent")
@@ -53,6 +53,8 @@ def fail(m):
 
 def main():
     workdir = tempfile.mkdtemp(prefix="qscope_full_")
+    # 同 e2e_injection：mkdtemp 不自删，不挂清理就会一直堆。
+    atexit.register(shutil.rmtree, workdir, True)
     app_path = os.path.join(workdir, "main.py")
     with open(app_path, "w", encoding="utf-8") as f:
         f.write(DEMO_APP)
