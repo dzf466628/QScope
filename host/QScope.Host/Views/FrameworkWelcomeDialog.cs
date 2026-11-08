@@ -52,7 +52,7 @@ public static class FrameworkWelcomeDialog
         body.Children.Add(scroll);
 
         // 底部：勾选框 + 按钮，跨两列
-        var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        var footer = new Grid { Margin = new Thickness(0, 8, 0, 0) };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -70,18 +70,7 @@ public static class FrameworkWelcomeDialog
         // 用闭包持有本窗引用，而不是按「当前活动窗口」去关——焦点若被主窗抢走，
         // 那样会把用户的主界面关掉。
         Window? self = null;
-        var buttons = ModalShell.Buttons(
-            ("打开支持的架构", false, () =>
-            {
-                self?.Close();
-                try
-                {
-                    Telemetry.Track("欢迎窗打开架构窗口");
-                    ArchitecturesDialog.Show(owner);
-                }
-                catch (Exception ex) { AppLog.WarnOnce("welcome-arch", ex.Message); }
-            }),
-            ("知道了", true, () => self?.Close()));
+        var buttons = ModalShell.Buttons(("知道了", true, () => self?.Close()));
         buttons.Margin = new Thickness(0);
         Grid.SetColumn(buttons, 1);
         footer.Children.Add(buttons);
@@ -171,11 +160,11 @@ public static class FrameworkWelcomeDialog
             panel.Children.Add(new Image
             {
                 Source = new BitmapImage(new Uri("pack://application:,,,/Assets/QScope.png", UriKind.Absolute)),
-                Width = 76,
-                Height = 76,
+                Width = 60,
+                Height = 60,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0, 0, 0, 12),
-                Clip = new RectangleGeometry(new Rect(0, 0, 76, 76), 16, 16),
+                Clip = new RectangleGeometry(new Rect(0, 0, 60, 60), 14, 14),
             });
         }
         catch { /* 没有 logo 不影响窗口可用性 */ }
@@ -193,17 +182,7 @@ public static class FrameworkWelcomeDialog
             Text = "指哪，修哪。",
             Foreground = ModalShell.Res("TextDimBrush", "#C9C9D4"),
             FontSize = 12,
-            Margin = new Thickness(0, 4, 0, 10),
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "每个框架是独立功能包\n装好就能直接打开对应工程",
-            Foreground = ModalShell.Res("TextDimBrush", "#C9C9D4"),
-            FontSize = 10.5,
-            LineHeight = 16,
-            Opacity = 0.8,
-            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
         });
 
         return panel;
@@ -245,7 +224,7 @@ public static class FrameworkWelcomeDialog
         FontSize = 10,
         FontWeight = FontWeights.SemiBold,
         Opacity = 0.85,
-        Margin = new Thickness(2, 6, 0, 5),
+        Margin = new Thickness(2, 4, 0, 4),
     };
 
     private static TextBlock Hint(string text) => new()
@@ -306,8 +285,8 @@ public static class FrameworkWelcomeDialog
             BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(9, 5, 9, 5),
-            Margin = new Thickness(0, 0, 0, 5),
+            Padding = new Thickness(9, 4, 9, 4),
+            Margin = new Thickness(0, 0, 0, 4),
             Child = line,
         };
     }
