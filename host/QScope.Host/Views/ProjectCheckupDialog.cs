@@ -95,11 +95,7 @@ public static class ProjectCheckupDialog
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // 按钮放**左栏简介卡下方**（用户画的箭头位置）：左边管「这是啥+去哪操作」，
-        // 右边整栏留给检查结果
-        ((StackPanel)introPanel).Children.Add(new Border { Height = Design.SpaceM });
-        ((StackPanel)introPanel).Children.Add(buttons);
-
+        // 按钮在窗口底部、靠左（红框位置）：不塞进任何卡片里
         var leftCard = new Border
         {
             Child = introPanel,
@@ -130,6 +126,12 @@ public static class ProjectCheckupDialog
         Grid.SetRow(rightCard, 0);
         body.Children.Add(rightCard);
 
+
+        // 底栏：跨两栏、靠左——按钮的下缘与右栏清单的下缘基本齐平
+        Grid.SetColumn(buttons, 0);
+        Grid.SetColumnSpan(buttons, 2);
+        Grid.SetRow(buttons, 1);
+        body.Children.Add(buttons);
 
         var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
         // 高度跟内容走：内容少时窗口自动收短，不给空白留地方
