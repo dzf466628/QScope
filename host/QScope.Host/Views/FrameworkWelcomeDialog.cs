@@ -42,6 +42,9 @@ public static class FrameworkWelcomeDialog
     /// <summary>未登记框架的回落色（中性灰紫）。</summary>
     private const string FallbackAccent = "#8E8EA0";
 
+    /// <summary>拖拽卡片期间置位——下载按钮据此忽略同一次鼠标松开。</summary>
+    private static bool DragMoved;
+
     public static void Show(Window? owner, AppSettings settings)
     {
         // ---- 顶部标题区 ----
@@ -132,6 +135,56 @@ public static class FrameworkWelcomeDialog
         }
 
         viewport.SizeChanged += (_, _) => RelayoutCards();
+
+        // ---- 滚轮切页 ----
+        viewport.PreviewMouseWheel += (_, e) =>
+        {
+            if (pageCount <= 1) return;
+            GoPage(e.Delta > 0 ? page - 1 : page + 1);
+            e.Handled = true;
+        };
+
+        // ---- 按住拖动翻页：跟手移动，松手按位移决定翻页或回弹 ----
+        Point? dragStart = null;
+        double dragStartX = 0;
+        bool dragging = false;
+        viewport.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            dragStart = e.GetPosition(viewport);
+            dragStartX = slide.X;
+            dragging = false;
+        };
+        viewport.PreviewMouseMove += (_, e) =>
+        {
+            if (dragStart == null) return;
+            double dx = e.GetPosition(viewport).X - dragStart.Value.X;
+            if (!dragging && Math.Abs(dx) > 8)
+            {
+                dragging = true;
+                DragMoved = true;
+                viewport.Cursor = Cursors.SizeWE;
+            }
+            if (!dragging) return;
+            slide.BeginAnimation(TranslateTransform.XProperty, null);
+            slide.X = dragStartX + dx;
+        };
+        viewport.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (dragStart == null) return;
+            double dx = e.GetPosition(viewport).X - dragStart.Value.X;
+            dragStart = null;
+            viewport.Cursor = Cursors.Arrow;
+            if (!dragging)
+            {
+                DragMoved = false;
+                return;
+            }
+            dragging = false;
+            if (dx < -60) GoPage(page + 1);
+            else if (dx > 60) GoPage(page - 1);
+            else GoPage(page);   // 位移不够，弹回原页
+            _ = viewport.Dispatcher.BeginInvoke(() => DragMoved = false);
+        };
 
         var cardsArea = new Grid();
         cardsArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -410,7 +463,7 @@ public static class FrameworkWelcomeDialog
 
         target.MouseLeftButtonUp += async (_, _) =>
         {
-            if (busy) return;
+            if (busy || DragMoved) return;   // 拖拽收尾的误触不下载
             SetBusy(true);
             label.Text = "下载中…";
             try
