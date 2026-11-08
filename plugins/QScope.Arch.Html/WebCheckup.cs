@@ -21,6 +21,8 @@ public sealed class WebCheckup : ICheckupProvider
     {
         intro.TypeName = "HTML";
         intro.Title = new DirectoryInfo(projectRoot).Name;
+        // 实例字段要重置：同一会话体检第二个 web 工程时不能带着上一个的入口
+        _entry = "index.html";
 
         int files = 0, lines = 0;
         foreach (var ext in new[] { "*.html", "*.css", "*.js", "*.ts" })

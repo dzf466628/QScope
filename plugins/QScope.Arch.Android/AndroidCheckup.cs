@@ -66,14 +66,14 @@ public sealed class AndroidCheckup : ICheckupProvider
             Note = "已定位：" + adb,
         });
 
-        int mapped = facade?.FindLayout(null)?.Count ?? -1;
+        bool hasIndex = facade?.HasLayoutIndex ?? false;
         if (tree == null || tree.Count == 0)
         {
             sections.Add(new CheckupSection
             {
                 Name = "手机屏幕控件", Tone = "yellow",
-                Note = mapped >= 0
-                    ? $"布局索引已建好（{mapped} 个映射），连上设备抓一次屏幕就能点着改"
+                Note = hasIndex
+                    ? "布局索引已建好，连上设备抓一次屏幕就能点着改"
                     : "还没连接设备。工具 → 连接 Android 设备… 插上 USB 或扫码无线连接",
             });
             return sections;
