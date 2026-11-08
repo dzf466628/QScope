@@ -267,24 +267,23 @@ public partial class MainWindow : Window, IHostServices
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
 
-        // 启动 3 秒后静默检查更新（可关）：延迟是因为刚开机网络/代理未必就绪。
-        //
-        // 更新检查**最多等 6 秒**：HttpClient 的超时是 30 秒，内网 NAS 不在线或断网时
-        // 会一直等到超时。欢迎窗排在这条链子后面，实测就是"启动后三十几秒什么都不弹"。
-        // 超时后先弹欢迎窗，更新结果只写日志，避免两个模态窗叠在一起。
+        // 欢迎窗**打开就弹**（用户要求，不再等更新检查）。
+        // 它是模态的，关掉之后才轮到更新检查——两个窗天然不会叠。
+        // 更新检查仍最多等 6 秒（HttpClient 超时 30 秒，断网时不兜底会挂半个分钟）。
         Loaded += async (_, _) =>
         {
+            ShowFrameworkWelcomeIfNeeded();
+
             if (_settings.AutoCheckUpdates)
             {
-                await Task.Delay(3000);
+                await Task.Delay(1500);
                 var check = AutoCheckUpdateAsync();
                 if (await Task.WhenAny(check, Task.Delay(6000)) != check)
                 {
                     _suppressUpdatePopup = true;
-                    AppendLog("更新检查超过 6 秒，先显示框架欢迎窗（结果稍后只记日志）");
+                    AppendLog("更新检查超过 6 秒，本次结果只记日志");
                 }
             }
-            ShowFrameworkWelcomeIfNeeded();
         };
 
         // ---- Ctrl+Z：撤销上一条改动（目前网页模式支持，见 OPT-003） ----

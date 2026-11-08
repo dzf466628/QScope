@@ -152,7 +152,7 @@ public static class FrameworkWelcomeDialog
         var panel = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
         };
 
         try
@@ -160,11 +160,11 @@ public static class FrameworkWelcomeDialog
             panel.Children.Add(new Image
             {
                 Source = new BitmapImage(new Uri("pack://application:,,,/Assets/QScope.png", UriKind.Absolute)),
-                Width = 60,
-                Height = 60,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 0, 0, 12),
-                Clip = new RectangleGeometry(new Rect(0, 0, 60, 60), 14, 14),
+                Width = 108,
+                Height = 108,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14),
+                Clip = new RectangleGeometry(new Rect(0, 0, 108, 108), 22, 22),
             });
         }
         catch { /* 没有 logo 不影响窗口可用性 */ }
@@ -173,16 +173,9 @@ public static class FrameworkWelcomeDialog
         {
             Text = "QScope",
             Foreground = ModalShell.Res("TextBrush", "#FFFFFF"),
-            FontSize = 21,
+            FontSize = 20,
             FontWeight = FontWeights.Bold,
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "指哪，修哪。",
-            Foreground = ModalShell.Res("TextDimBrush", "#C9C9D4"),
-            FontSize = 12,
-            Margin = new Thickness(0, 4, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
         });
 
         return panel;
@@ -207,6 +200,16 @@ public static class FrameworkWelcomeDialog
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in installed) seen.Add(e.Descriptor.Manifest.Id);
         var downloadable = remote.Where(r => !seen.Contains(r.Id)).ToList();
+
+        // 演示开关：QSCOPE_WELCOME_DEMO=1 时伪造两条可下载，专门用来看「可下载」标签的排版
+        if (Environment.GetEnvironmentVariable("QSCOPE_WELCOME_DEMO") == "1")
+        {
+            downloadable = downloadable
+                .Append(new RemotePack("qscope.arch.macos", "1.0.0", "qscope.arch.macos-1.0.0.qs", "demo"))
+                .Append(new RemotePack("qscope.arch.linux", "1.0.2", "qscope.arch.linux-1.0.2.qs", "demo"))
+                .Where(r => !seen.Contains(r.Id))
+                .ToList();
+        }
 
         list.Children.Add(Section("还能下载"));
         if (downloadable.Count == 0)
