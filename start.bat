@@ -456,7 +456,11 @@ if not defined DOTNET (
 set "OUTDIR=%~2"
 if "%OUTDIR%"=="" set "OUTDIR=%ROOT%dist\QScope"
 echo [QScope] Publishing host to "%OUTDIR%" ...
-"%DOTNET%" publish "%PROJ%" -c Release -o "%OUTDIR%" --nologo -v minimal
+rem Self-contained on purpose: the shipped 1.3.12 setup is 50MB and needs no
+rem .NET runtime on the target machine. A plain publish yields an 8MB
+rem framework-dependent build that silently requires .NET 8 Desktop Runtime
+rem -- different from what users already have. Keep the flag explicit.
+"%DOTNET%" publish "%PROJ%" -c Release -r win-x64 --self-contained true -o "%OUTDIR%" --nologo -v minimal
 if errorlevel 1 (
     echo [QScope] Publish failed.
     pause
@@ -508,7 +512,7 @@ if errorlevel 1 (
 echo.
 echo [QScope] Distributable folder ready: "%OUTDIR%"
 echo [QScope] Run "%OUTDIR%\QScope.exe". Requirements on the target machine:
-echo           .NET 8 Desktop Runtime   https://dotnet.microsoft.com/download/dotnet/8.0
+echo           (nothing for .NET -- this build is self-contained)
 echo           WebView2 Runtime         (only needed for web projects; Win10/11 usually has it)
 echo           Python + PyQt6           (in the project you want to inspect, not in QScope)
 pause

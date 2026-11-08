@@ -77,6 +77,7 @@
 | OPT-067 | 非致命 WebView2 子进程退出被写成「浏览器进程崩溃」 | Web | 低 | **已否决（2026-11-08 澄清：产品文案没问题，是测试脚手架打印用词不准，已改）** |
 | OPT-068 | CI 闸门加 `WebAcceptance`（防「验收工具自己坏死」） | 工程卫生 | 中 | **已完成（2026-11-08）** |
 | OPT-069 | 测试临时目录只增不减（%TEMP% 累积 1.2GB） | 工程卫生 | 中 | **已完成（2026-11-08）** |
+| OPT-070 | 干净发布的 dist 里网页模式必坏（WebView2Loader 找不到） | 发布链路 | **高** | **已完成（2026-11-08）** |
 
 ---
 
@@ -2495,3 +2496,53 @@ UiSmoke / WpfSmoke / WpfHostSmoke 要真实 WPF 渲染与会话，托管 runner 
 WebSmoke 重跑 `WEB_SMOKE PASS`，新目录只剩 3 个固定名。
 
 **待定问题**：历史残留（1.2GB）还在 `%TEMP%` 里，需要手动清一次；之后的运行不再增长。
+
+## OPT-070 干净发布的 dist 里网页模式必坏（已完成 2026-11-08）
+
+**发现过程**：重打 dist 时注意到新旧产物体积差 160MB（171MB / 588 文件 vs 7.9MB / 125 文件），
+顺着查到两个独立问题。
+
+### 问题一：`start.bat publish` 与安装器脚本的发布参数不一致
+
+- `build/build_installer.ps1:47`：`dotnet publish ... -r win-x64 --self-contained true`（自包含，169MB）
+- `start.bat` 的 `:publish`：`dotnet publish ... -c Release`（**框架依赖**，7.9MB）
+
+后者产出的包要求目标机装 .NET 8 Desktop Runtime，而 README 当时也这么写；
+但**实际发给用户的 1.3.12 安装包是 50.6MB，即自包含版**。两个说法并存了很久。
+
+### 问题二（更严重）：WebView2 的 native loader 不在探测路径上
+
+`WebView2Loader.dll` 随 Html 包放在 `plugins/qscope.arch.html/runtimes/win-x64/native/`。
+.NET 的 native 探测只认「应用基目录 → PATH → 系统目录」，**不认 runtimes/ 布局**；
+主壳用 `Assembly.LoadFrom` 加载包，能解析托管 dll，但 native 解析不到。
+
+实测（写了个 20 行探针，在 dist 目录里 `NativeLibrary.Load("WebView2Loader.dll")`）：
+
+| 产物 | 结果 |
+|---|---|
+| 按 `start.bat publish` 干净发布 | `loader : FAIL DllNotFoundException` |
+| 旧的 dist（根目录有残留） | `loader : OK` |
+
+旧 dist 根目录那 7 个 WebView2 dll 的时间戳是 **09-21**，而 `QScope.exe` 是 11-07——
+说明它们是插件化之前主壳直接引用 WebView2 时留下的，之后一直被「publish -o 不删多余文件」
+保着。**1.3.12 的网页模式能用，是运气不是设计**：任何人做一次干净发布就会拿到坏包。
+
+### 修复
+
+1. `plugins/QScope.Arch.Html/NativePathBootstrap.cs`（新增）：把包内 `runtimes/<rid>/native`
+   加进进程 PATH；由 `WebBridge` 静态构造调用（一定早于 `CreateWebView2Environment`）。
+   刻意不用 `[ModuleInitializer]`——库里的模块初始化器触发 CA2255，而基线是 0 警告。
+2. `start.bat` 的 publish 补 `-r win-x64 --self-contained true` 并加注释说明为什么必须显式；
+   运行时提示从「需要 .NET 8」改为「本包自包含，无需 .NET」。
+3. README 三处依赖表述统一成「不需要 .NET 8 Desktop Runtime（发布包自包含）」。
+
+### 验收（全部实测）
+
+- 干净发布 + 探针：`bridge 静态构造已执行` / `loader : OK`（修复前是 FAIL）
+- 最终 `dist/QScope`：584 文件 / 169MB，根目录**零** WebView2 dll，包内有 loader
+- `build_installer.ps1` 重打：**50.6MB**，ISCC 编译成功，与 1.3.12 同规格
+- Html 包重打 `.qs`（因为包内代码变了，不重打会让用户装到旧代码）
+- 构建 `-warnaserror` 0/0；UiSmoke 140、HostSmoke 353、acceptance 33、run_all 28 均沿用本轮前面结果
+
+**教训**：构建成功 ≠ 产物可用。这条只有把产物当黑盒跑一遍才会暴露——
+恰好 CI 不覆盖发布，`start.bat publish` 也没有任何断言。

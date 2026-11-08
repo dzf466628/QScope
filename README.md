@@ -125,7 +125,7 @@ start.bat publish          # 输出到 dist\QScope
 
 | 依赖 | 何时需要 |
 |---|---|
-| .NET 8 Desktop Runtime | 总是（[下载](https://dotnet.microsoft.com/download/dotnet/8.0)） |
+| .NET 8 Desktop Runtime | **不需要**——`start.bat publish` 产出的是**自包含**包（自带运行时，约 169MB；安装包约 50MB）。只有你自己用 `dotnet publish` 且不带 `-r win-x64 --self-contained` 时才需要 |
 | Python + PyQt6 | 只探测 PyQt 工程时（**装在被测工程里**，不是装在 QScope 上） |
 | WebView2 Runtime | 只用网页模式时（Win10/11 多数已内置） |
 
@@ -184,7 +184,8 @@ start.bat --no-build       # 等同默认，保留旧习惯
 <details>
 <summary><b>我需要安装什么？</b></summary>
 
-跑 QScope 自己需要 .NET 8 Desktop Runtime。探测 PyQt 工程时，Python + PyQt6 装在**被测的那个
+跑 QScope 自己**不需要额外装 .NET**：发布的包是自包含的（自带运行时）。从源码跑才需要
+.NET 8 SDK。探测 PyQt 工程时，Python + PyQt6 装在**被测的那个
 工程里**（QScope 会自动识别工程内的 venv，也可以手动指定）；网页模式需要 WebView2 Runtime，
 Win10/11 多数已内置。
 
@@ -891,7 +892,7 @@ assembly / badge / dependencies）；版本号与主壳 `VERSION` 是两套，�
 
 | 依赖 | 何时需要 | 说明 |
 |---|---|---|
-| .NET 8 Desktop Runtime | 总是 | https://dotnet.microsoft.com/download/dotnet/8.0 |
+| .NET 8 Desktop Runtime | **不需要** | 发布包自包含（`start.bat publish` 带 `-r win-x64 --self-contained`）；仅当自行用框架依赖方式发布时才需安装 |
 | WebView2 Runtime | 只用网页模式时 | Win10/11 多数已内置；缺失时打开网页工程会给出安装指引 |
 | Python + PyQt6 | 只用 PyQt 模式时 | **装在你要探测的那个工程里**，不是装在 QScope 上 |
 

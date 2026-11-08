@@ -16,6 +16,12 @@ namespace QScope.Arch.Html;
 /// </summary>
 public class WebBridge
 {
+    /// <summary>
+    /// 第一次碰这个类型时补上 native 探测路径：WebView2 的 loader 只随包走，
+    /// 不补就会在 CreateAsync 里 DllNotFoundException（详见 NativePathBootstrap）。
+    /// </summary>
+    static WebBridge() => NativePathBootstrap.Ensure();
+
     private const string VirtualHost = "qscope.app";
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
