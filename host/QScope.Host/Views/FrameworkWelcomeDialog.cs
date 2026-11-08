@@ -42,9 +42,6 @@ public static class FrameworkWelcomeDialog
     /// <summary>未登记框架的回落色（中性灰紫）。</summary>
     private const string FallbackAccent = "#8E8EA0";
 
-    /// <summary>拖动卡片区期间置位——下载按钮据此忽略同一次鼠标松开（否则拖完就误触下载）。</summary>
-    private static bool DragMoved;
-
     public static void Show(Window? owner, AppSettings settings)
     {
         // ---- 顶部标题区 ----
@@ -64,42 +61,85 @@ public static class FrameworkWelcomeDialog
             Margin = new Thickness(0, Design.SpaceXs, 0, 0),
         });
 
-        // ---- 卡片区：横向流式，超出宽度出极窄滚动条，也支持按住拖动 ----
+        // ---- 卡片区：分页视口（每页 4 张）+ 广告图式圆点指示 ----
+        const int perPage = 4;
         var cardsPanel = new StackPanel { Orientation = Orientation.Horizontal };
-        var cardsScroll = new ScrollViewer
-        {
-            Content = cardsPanel,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            PanningMode = PanningMode.HorizontalOnly,
-        };
-        cardsScroll.Resources[typeof(ScrollBar)] = ThinScrollBar();
+        var slide = new TranslateTransform(0, 0);
+        cardsPanel.RenderTransform = slide;
+        var viewport = new Grid { ClipToBounds = true };
+        viewport.Children.Add(cardsPanel);
 
-        // 按住卡片区横向拖拽平移：移动超过 8px 才算拖，避免和下载按钮点击打架
-        Point? dragOrigin = null;
-        double dragStartOffset = 0;
-        cardsScroll.PreviewMouseLeftButtonDown += (_, e) =>
+        var dots = new List<Border>();
+        var dotsRow = new StackPanel
         {
-            dragOrigin = e.GetPosition(cardsScroll);
-            dragStartOffset = cardsScroll.HorizontalOffset;
-            DragMoved = false;
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, Design.SpaceS, 0, 0),
         };
-        cardsScroll.PreviewMouseMove += (_, e) =>
+        int page = 0;
+        int pageCount = 1;
+        double pageWidthCache = 648;
+
+        void GoPage(int target)
         {
-            if (dragOrigin == null) return;
-            double dx = e.GetPosition(cardsScroll).X - dragOrigin.Value.X;
-            if (Math.Abs(dx) > 8) DragMoved = true;
-            if (!DragMoved) return;
-            cardsScroll.ScrollToHorizontalOffset(dragStartOffset - dx);
-            cardsScroll.Cursor = Cursors.SizeWE;
-        };
-        cardsScroll.PreviewMouseLeftButtonUp += (_, _) =>
+            pageCount = Math.Max(1, Math.Min(3, (cardsPanel.Children.Count + perPage - 1) / perPage));
+            page = Math.Clamp(target, 0, pageCount - 1);
+            double pageWidth = pageWidthCache;
+            slide.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(-page * pageWidth, TimeSpan.FromMilliseconds(280))
+                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            // 只有一页就没必要显示点
+            dotsRow.Visibility = pageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+            for (int i = 0; i < dots.Count; i++)
+            {
+                dots[i].Visibility = i < pageCount ? Visibility.Visible : Visibility.Collapsed;
+                dots[i].Background = new SolidColorBrush(
+                    i == page ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(70, 255, 255, 255));
+                dots[i].Width = i == page ? 14 : 6;   // 当前页拉长成小胶囊，广告图常见
+            }
+        }
+
+        // 三个点固定建好，页数不够时隐藏多余的
+        for (int i = 0; i < 3; i++)
         {
-            dragOrigin = null;
-            cardsScroll.Cursor = Cursors.Arrow;
-            // 清标志放到下一轮消息：按钮的 Click 判定发生在同一轮
-            _ = cardsScroll.Dispatcher.BeginInvoke(() => DragMoved = false);
-        };
+            int index = i;
+            var dot = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+                Margin = new Thickness(3, 0, 3, 0),
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed,
+            };
+            dot.MouseLeftButtonUp += (_, e) => { GoPage(index); e.Handled = true; };
+            dots.Add(dot);
+            dotsRow.Children.Add(dot);
+        }
+
+        // 卡宽按视口自适应：每页正好 4 张铺满（外层 Border 左右各 4px margin）
+        void RelayoutCards()
+        {
+            double w = viewport.ActualWidth;
+            if (w <= 0) return;
+            double cardW = Math.Max(120, Math.Floor(w / perPage) - 8);
+            foreach (var item in cardsPanel.Children)
+                if (item is Border { Child: Border panel }) panel.Width = cardW;
+            slide.BeginAnimation(TranslateTransform.XProperty, null);
+            slide.X = -page * w;
+            pageWidthCache = w;
+        }
+
+        viewport.SizeChanged += (_, _) => RelayoutCards();
+
+        var cardsArea = new Grid();
+        cardsArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        cardsArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(viewport, 0);
+        cardsArea.Children.Add(viewport);
+        Grid.SetRow(dotsRow, 1);
+        cardsArea.Children.Add(dotsRow);
 
         // ---- footer ----
         var footer = new Grid { Margin = new Thickness(0, Design.SpaceXl, 0, 0) };
@@ -127,8 +167,8 @@ public static class FrameworkWelcomeDialog
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(header, 0);
         root.Children.Add(header);
-        Grid.SetRow(cardsScroll, 1);
-        root.Children.Add(cardsScroll);
+        Grid.SetRow(cardsArea, 1);
+        root.Children.Add(cardsArea);
         Grid.SetRow(footer, 2);
         root.Children.Add(footer);
 
@@ -137,7 +177,12 @@ public static class FrameworkWelcomeDialog
         win.SizeToContent = SizeToContent.Manual;
         win.Height = 430;
 
-        win.Loaded += async (_, _) => await FillAsync(cardsPanel);
+        win.Loaded += async (_, _) =>
+        {
+            await FillAsync(cardsPanel);
+            RelayoutCards();
+            GoPage(0);
+        };
         win.ShowDialog();
 
         if (dontAsk.IsChecked == true)
@@ -174,10 +219,7 @@ public static class FrameworkWelcomeDialog
 
         // 演示开关：QSCOPE_WELCOME_DEMO=1 时追加两张假卡（验证滚动条/拖动样式用）
         if (Environment.GetEnvironmentVariable("QSCOPE_WELCOME_DEMO") == "1")
-        {
-            ids.Add("qscope.arch.demo1");
-            ids.Add("qscope.arch.demo2");
-        }
+            for (int i = 1; i <= 8; i++) ids.Add("qscope.arch.demo" + i);
 
         cardsPanel.Children.Clear();
         foreach (var id in ids)
@@ -313,7 +355,7 @@ public static class FrameworkWelcomeDialog
         // 卡片：深色面板底 + 品牌色边框，固定尺寸（横向滚动的前提）
         var panel = new Border
         {
-            Width = 158,
+            Width = 148,
             Height = 208,
             CornerRadius = new CornerRadius(Design.RadiusL),
             Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
@@ -368,7 +410,7 @@ public static class FrameworkWelcomeDialog
 
         target.MouseLeftButtonUp += async (_, _) =>
         {
-            if (busy || DragMoved) return;   // 拖拽结束的误触不下载
+            if (busy) return;
             SetBusy(true);
             label.Text = "下载中…";
             try
@@ -405,6 +447,7 @@ public static class FrameworkWelcomeDialog
         };
     }
 
+
     /// <summary>未知框架 id 的显示短名（qscope.arch.xxx → Xxx）。</summary>
     private static string ShortName(string id)
     {
@@ -414,39 +457,4 @@ public static class FrameworkWelcomeDialog
         return tail.Length == 0 ? id : char.ToUpperInvariant(tail[0]) + tail[1..];
     }
 
-    /// <summary>
-    /// 极窄横向滚动条：6px 高的圆角滑块，无箭头按钮。
-    /// 用 XamlReader 解析模板——代码里的 FrameworkElementFactory 不能给 Track 挂子元素
-    /// （Track 不是 IAddChild），而 ScrollBar 会自动把模板里的 PART_Track 接上
-    /// Value/Maximum 等绑定，模板本身不用写。
-    /// </summary>
-    private static Style ThinScrollBar()
-    {
-        const string xaml = @"
-<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
-       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
-       TargetType='{x:Type ScrollBar}'>
-  <Setter Property='Height' Value='6'/>
-  <Setter Property='Template'>
-    <Setter.Value>
-      <ControlTemplate TargetType='{x:Type ScrollBar}'>
-        <Grid Background='Transparent'>
-          <Track x:Name='PART_Track' IsDirectionReversed='False'>
-            <Track.Thumb>
-              <Thumb>
-                <Thumb.Template>
-                  <ControlTemplate TargetType='{x:Type Thumb}'>
-                    <Border CornerRadius='3' Background='#5AFFFFFF'/>
-                  </ControlTemplate>
-                </Thumb.Template>
-              </Thumb>
-            </Track.Thumb>
-          </Track>
-        </Grid>
-      </ControlTemplate>
-    </Setter.Value>
-  </Setter>
-</Style>";
-        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
-    }
 }
