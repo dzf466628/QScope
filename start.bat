@@ -17,6 +17,10 @@ set "VP_SMOKE_EXE=tests\ViewportSmoke\bin\Debug\net8.0-windows\ViewportSmoke.exe
 set "VP_SMOKE_PROJ=tests\ViewportSmoke\ViewportSmoke.csproj"
 set "UI_SMOKE_EXE=tests\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe"
 set "UI_SMOKE_PROJ=tests\UiSmoke\UiSmoke.csproj"
+set "WPF_SMOKE_EXE=tests\WpfSmoke\bin\Debug\net8.0-windows\WpfSmoke.exe"
+set "WPF_SMOKE_PROJ=tests\WpfSmoke\WpfSmoke.csproj"
+set "WPF_HOST_SMOKE_EXE=tests\WpfHostSmoke\bin\Debug\net8.0-windows\WpfHostSmoke.exe"
+set "WPF_HOST_SMOKE_PROJ=tests\WpfHostSmoke\WpfHostSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
@@ -29,6 +33,7 @@ rem start.bat smoke [dir]        build and run the C# host smoke test
 rem start.bat web-smoke          build and run the web mode smoke test
 rem start.bat accept-pyqt DIR    full-chain acceptance on a real PyQt project
 rem start.bat accept-web DIR     full-chain acceptance on a real web project
+rem start.bat wpf-smoke          build and run both WPF smokes (probe + host path)
 rem start.bat publish [DIR]      build a distributable folder (host + agent probe)
 rem start.bat build-all          build the WHOLE solution (host + every test project)
 rem start.bat open-tests         open the tests folder in Explorer
@@ -48,6 +53,8 @@ if /i "%~1"=="vp-smoke" goto :test_viewportsmoke
 if /i "%~1"=="--vp-smoke" goto :test_viewportsmoke
 if /i "%~1"=="ui-smoke" goto :test_uismoke
 if /i "%~1"=="--ui-smoke" goto :test_uismoke
+if /i "%~1"=="wpf-smoke" goto :test_wpfsmoke
+if /i "%~1"=="--wpf-smoke" goto :test_wpfsmoke
 if /i "%~1"=="accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="--accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="accept-web" goto :accept_web
@@ -267,6 +274,47 @@ if "%RC%"=="0" (
     echo [QScope] WebSmoke passed.
 ) else (
     echo [QScope] WebSmoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+rem WPF smokes: two entries -- package probe (WpfSmoke) and the real host path
+rem (WpfHostSmoke). Run them one after another: both drive the same fixture app
+rem and both need a desktop session, so parallel runs time out.
+:test_wpfsmoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building WPF smokes...
+"%DOTNET%" build "%WPF_SMOKE_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] WpfSmoke build failed.
+    pause
+    exit /b 1
+)
+"%DOTNET%" build "%WPF_HOST_SMOKE_PROJ%" -c Debug -p:UseSharedCompilation=false --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] WpfHostSmoke build failed.
+    pause
+    exit /b 1
+)
+echo [QScope] Running WpfSmoke...
+"%WPF_SMOKE_EXE%"
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" goto :wpf_smoke_summary
+echo [QScope] Running WpfHostSmoke...
+"%WPF_HOST_SMOKE_EXE%"
+set "RC=%ERRORLEVEL%"
+:wpf_smoke_summary
+echo.
+if "%RC%"=="0" (
+    echo [QScope] WPF smokes passed.
+) else (
+    echo [QScope] WPF smokes finished with failures. Code=%RC%
 )
 pause
 exit /b %RC%
@@ -509,6 +557,7 @@ echo   start.bat smoke DIR   Run HostSmoke against a PyQt project DIR
 echo   start.bat web-smoke   Build and run the web mode smoke test
 echo   start.bat vp-smoke    Build and run the viewport scaling smoke test
 echo   start.bat ui-smoke    Build and run the off-screen UI smoke test
+echo   start.bat wpf-smoke   Build and run both WPF smokes (probe + host path)
 echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
 echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
 echo   start.bat publish [DIR]   Build a distributable folder (host + agent probe)

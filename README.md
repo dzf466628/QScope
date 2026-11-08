@@ -642,7 +642,7 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 
 | 文件 | 作用 |
 |---|---|
-| `start.bat` | 一键启动：默认**直接启动现有构建**（不编译），`build` / `--build` 才先编译；`--no-build` 保留兼容。另支持 `test` / `e2e` / `wtest` / `smoke` / `web-smoke` / `accept-pyqt` / `accept-web` 跑各类回归。保持纯 ASCII 以兼容 cmd。 |
+| `start.bat` | 一键启动：默认**直接启动现有构建**（不编译），`build` / `--build` 才先编译；`--no-build` 保留兼容。另支持 `test`（Python 回归）/ `e2e` / `wtest` / `smoke`（HostSmoke）/ `web-smoke` / `vp-smoke` / `ui-smoke` / `wpf-smoke`（WPF 两套）/ `accept-pyqt` / `accept-web` / `publish` / `build-all` / `open-tests` / `help`。保持纯 ASCII + CRLF 以兼容 cmd。 |
 | `.github/workflows/ci.yml` | 提交闸门：`windows-latest` 上 `dotnet build -c Release -warnaserror` + `python tests/run_all.py` + `WebAcceptance demo-web`（软件渲染的 WebView2，不依赖可见桌面）。需要真实桌面会话的 HostSmoke / WebSmoke / UiSmoke / WpfSmoke / WpfHostSmoke 留在本地跑，理由写在文件头。 |
 | `QScope.png` | Logo 源图（玫红圆角方块 + 白色 QS，Q 内含十字准星）。 |
 | `.gitignore` | Git 忽略规则（构建产物等）。 |
@@ -714,10 +714,12 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。剩下的 `catch` �
 | `test_geo_writeback.py` | 绝对定位控件 `move/resize` 回写单测。 |
 | `HostSmoke/` | C# 端到端冒烟（`Program.cs` 直接链接主壳真实源码，启动注入、收树、发命令验证整条链路）。需要传入一个 PyQt 工程根目录，或设置 `QSCOPE_TEST_APP`；`QSCOPE_TEST_PYTHON` 可指定解释器。 |
 | `WebSmoke/` | 网页模式端到端冒烟（WebView2 加载 demo-web，验证枚举/实时改/定位/HTML+CSS 回写/树合并/表单状态位）。断言针对 demo-web 的具体结构。 |
-| `UiSmoke/` | **界面离屏冒烟**：不显示任何窗口，把 PyQt/网页属性面板的每条分支、9 种弹窗、主界面两种状态渲染成 PNG，同时断言 67 项关键事实（只读行没有变成输入框、数据组在、兜底段有内容才出现且能展开、焦点虚框已关…）。`start.bat ui-smoke`。它补的是单元测试证明不了的那一层：**面板到底长什么样**。 |
+| `UiSmoke/` | **界面离屏冒烟**：不显示任何窗口，把 PyQt/网页属性面板的每条分支、9 种弹窗、主界面两种状态渲染成 PNG，同时断言 140 项关键事实（只读行没有变成输入框、数据组在、兜底段有内容才出现且能展开、焦点虚框已关…）。`start.bat ui-smoke`。它补的是单元测试证明不了的那一层：**面板到底长什么样**。 |
 | `ViewportSmoke/` | **视口缩放冒烟**：真实 WebView2 + CDP 设备模拟，在若干预览区宽度下量真实几何，判据是「内容完整显示 ⟺ 可见 CSS 宽度 ≥ 页面布局宽度」（右边看不全就是这条不成立）。`start.bat vp-smoke`。 |
 | `acceptance_pyqt_project.py` | **真实 PyQt 工程完整链路验收**：`python tests/acceptance_pyqt_project.py <工程根>`。阶段一只读跑真实工程（注入/收树/命令/实时改/性能）；阶段二在**工程副本**上做 PATCH_ALL + APPLY 落盘，并校验「只改了该改的文件、每处改动只动 1 行、结果仍可解析」。**绝不修改传入的真实工程。** |
 | `WebAcceptance/` | **真实网页工程完整链路验收**（不依赖具体工程的通用版本）：`start.bat accept-web <工程根>`。加载 → 枚举 → 定位/拾取 → 实时改（文本/颜色/字号 + 白名单拒绝）→ 副本上回写并校验 HTML 标签守恒、CSS 大括号配平、脚本生成元素未被误写。 |
+| `WpfSmoke/` | **WPF 包冒烟**：起 fixture 工程（`tests/fixtures/wpf_demo`）→ 启动钩子注入 → 收树 → 命名/未命名控件 → 属性改 → XAML 回写 → 备份。`start.bat wpf-smoke`。需要真实桌面会话。 |
+| `WpfHostSmoke/` | **WPF 宿主链路冒烟**：不走包内 `WpfProbeSession`，而是走 `MainWindow` 的真实路径（切会话 / 收树 / 渲染 / 宿主协议改属性 / 缩略图 / 停止），覆盖 `WpfSmoke` 到不了的那一段。同样需要桌面会话，且**必须串行**。 |
 
 ---
 
