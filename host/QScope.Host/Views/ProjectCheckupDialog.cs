@@ -88,15 +88,17 @@ public static class ProjectCheckupDialog
         right.Children.Add(track);
         right.Children.Add(new Border { Height = Design.SpaceM });
         right.Children.Add(rows);
-        // 按钮放右栏卡片内部：底边与清单下边缘齐平（用户口径），而不是悬在卡片外
-        right.Children.Add(new Border { Height = Design.SpaceM });
-        right.Children.Add(buttons);
 
         var body = new Grid { Margin = new Thickness(0, 0, Design.SpaceL, 0) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // 按钮放**左栏简介卡下方**（用户画的箭头位置）：左边管「这是啥+去哪操作」，
+        // 右边整栏留给检查结果
+        ((StackPanel)introPanel).Children.Add(new Border { Height = Design.SpaceM });
+        ((StackPanel)introPanel).Children.Add(buttons);
 
         var leftCard = new Border
         {
@@ -263,8 +265,11 @@ public static class ProjectCheckupDialog
                     ok ? Design.FallbackOk : Design.FallbackWarn);
                 if (refs.Spinner is TextBlock sp)
                 {
+                    // 阶段对号用紫色：和下面大项的绿点（结果分类）拉开——
+                    // 紫是「流程走完了」，绿/黄/红是「查出来是什么」，两种信息不混色
                     sp.Text = "✓";
-                    sp.Foreground = Design.Res("OkBrush", Design.FallbackOk);
+                    sp.Foreground = new SolidColorBrush(Color.FromRgb(0xB9, 0xA6, 0xFF));
+                    sp.FontSize = Design.FontBody;
                     sp.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, null);
                     // 打勾弹跳
                     var bounce = new DoubleAnimation(1, 1.35, new Duration(TimeSpan.FromMilliseconds(140)))
