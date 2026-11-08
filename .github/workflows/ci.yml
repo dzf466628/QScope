@@ -1,11 +1,16 @@
-# QScope 的提交闸门：构建 + Python 回归。
+# QScope 的提交闸门：构建 + Python 回归 + 网页验收。
 #
-# 为什么只跑这两样：
+# 为什么是这三样：
 #   · `dotnet build` 与 `tests/run_all.py` 都是**无界面**的，在 GitHub 托管 runner 上
 #     可以稳定跑（run_all 里已强制 QT_QPA_PLATFORM=offscreen）；
-#   · HostSmoke / WebSmoke / UiSmoke 需要真实的桌面会话与 WebView2 运行时，
-#     托管 runner 上没有可靠保证。它们留在本地，用 start.bat smoke / web-smoke /
-#     ui-smoke 跑——这也是 README「已验证结果」里那几组数字的来源。
+#   · `WebAcceptance` 2026-11-08 加进来：它虽然起 WebView2，但用
+#     `--disable-gpu --use-angle=swiftshader` 软件渲染，**不依赖可见桌面**，
+#     windows-latest 预装 WebView2 Runtime。加它的直接原因：这套验收在 plugin 化
+#     之后一直找着已删除的 `host/QScope.Host/Web/inject/probe.js`，第一步就 exit 64，
+#     因为不在 CI 里而长期没人发现——能自动发现「验收工具自己坏死」是这个步骤的全部价值。
+#   · HostSmoke / UiSmoke / WpfSmoke / WpfHostSmoke 需要真实桌面会话（开机窗口、
+#     WPF 渲染、注入真实进程），托管 runner 上没有可靠保证。它们留在本地，用
+#     start.bat smoke / ui-smoke 跑——这也是 README「已验证结果」里那几组数字的来源。
 #
 # 硬失败项：警告也当错误。README 把「0 警告 0 错误」写成基线的一部分，
 # 不落成 CI 规则的话，它迟早会再漂一次（2026-10-26 那版就是写着 0 警告、实际 6 个）。
@@ -43,8 +48,15 @@ jobs:
       - name: 构建（Release，警告即失败）
         run: dotnet build QScope.sln -c Release --nologo -warnaserror
 
-      - name: Python 回归（24 个脚本，含回写对抗性测试）
+      - name: Python 回归（28 个脚本，含回写对抗性测试）
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
         run: python tests/run_all.py
+
+      - name: 网页验收（WebView2 + demo-web）
+        # 软件渲染，不需要可见桌面；跑的是完整链路：加载 → DOM 枚举 → 定位/拾取 →
+        # 实时改 → 副本上回写并校验。失败时会打印具体断言行与 probe.js 是否找到，
+        # 先看那两行再怀疑产品。
+        timeout-minutes: 5
+        run: .\tests\WebAcceptance\bin\Release\net8.0-windows\WebAcceptance.exe demo-web
