@@ -14,50 +14,27 @@ namespace QScope.Host;
 
 public partial class MainWindow : Window
 {
-    /// <summary>工具 → 工程体检…：随时手动重跑。</summary>
-    private void MenuCheckup_Click(object sender, RoutedEventArgs e) => ShowProjectCheckup();
-
-    /// <summary>
-    /// 第一次添加工程后自动体检（同一工程只自动弹一次）。
-    ///
-    /// 「自动启动程序」是用户定的口径：PyQt/WPF 工程先走一遍启动注入
-    /// （被测程序自动跑起来，不用手动点「启动注入」），程序起来后树才有得抓，
-    /// 体检窗的等待阶段才能等到真树。
-    /// </summary>
-    private async void MaybeAutoCheckup(string folder, string kind)
+    /// <summary>第一次添加工程后自动体检（同一工程只自动弹一次）。</summary>
+    private void MaybeAutoCheckup(string folder, string kind)
     {
         var fingerprint = kind + "|" + Path.GetFullPath(folder).TrimEnd('\\', '/');
         if (_settings.CheckupDone.Contains(fingerprint)) return;
         _settings.CheckupDone.Add(fingerprint);
         _settings.Save();
-
-        if (kind is "pyqt" or "wpf")
-        {
-            try
-            {
-                await StartProbeCoreAsync();
-                // 启动成功不等于树已到：WPF 首次要构建被测工程，可能远超体检的等待窗。
-                // 关键状态落一份进 crash.log——「未能检测」再出现时有据可查。
-                AppLog.Write("[checkup-probe]" +
-                    $"自动启动完成：session={(_session == null ? "null" : "ok")}，树={_rootList.Count} 个根节点");
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write("[checkup-probe] " + "自动启动被测程序失败：" + ex.Message);
-                AppendLog("自动启动被测程序失败：" + ex.Message);
-            }
-        }
-        ShowProjectCheckup();
+        _ = ShowProjectCheckupAsync();
     }
+
+    /// <summary>工具 → 工程体检…：随时手动重跑。</summary>
+    private void MenuCheckup_Click(object sender, RoutedEventArgs e) => _ = ShowProjectCheckupAsync();
 
     /// <summary>
     /// 组装当前工程的体检参数并弹窗。
     ///
-    /// 等树闭包按框架分流：Qt/WPF 走探针会话（触发 TREE 后等合并），
-    /// 网页直接读控制器根列表，安卓读工作区根列表。闭包只负责「拿当前树」，
-    /// 轮询与超时是体检窗自己的事。
+    /// 「自动启动程序」对**两个入口**都生效（用户口径）：PyQt/WPF 工程如果树还没到，
+    /// 先自动走一遍启动注入，让被测程序跑起来——手动从工具菜单进和首次添加
+    /// 走的是同一条路。树已经在了（会话在跑）就不重启，避免打断使用中的会话。
     /// </summary>
-    private void ShowProjectCheckup()
+    private async Task ShowProjectCheckupAsync()
     {
         var rec = _current;
         if (rec == null || string.IsNullOrEmpty(rec.Path))
@@ -75,6 +52,23 @@ public partial class MainWindow : Window
             Views.ThemedDialog.Info(this, "QScope · 工程体检",
                 $"当前框架（{rec.Kind}）还不支持体检。");
             return;
+        }
+
+        if (rec.Kind is "pyqt" or "wpf" && _rootList.Count == 0)
+        {
+            try
+            {
+                await StartProbeCoreAsync();
+                // 启动成功不等于树已到：WPF 首次要构建被测工程，可能远超体检的等待窗。
+                // 关键状态落一份进 crash.log——「未能检测」再出现时有据可查。
+                AppLog.Write("[checkup-probe] " +
+                    $"自动启动完成：session={(_session == null ? "null" : "ok")}，树={_rootList.Count} 个根节点");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("[checkup-probe] 自动启动被测程序失败：" + ex.Message);
+                AppendLog("自动启动被测程序失败：" + ex.Message);
+            }
         }
 
         Func<IReadOnlyList<UiNode>?> getTree = rec.Kind switch

@@ -88,6 +88,9 @@ public static class ProjectCheckupDialog
         right.Children.Add(track);
         right.Children.Add(new Border { Height = Design.SpaceM });
         right.Children.Add(rows);
+        // 按钮放右栏卡片内部：底边与清单下边缘齐平（用户口径），而不是悬在卡片外
+        right.Children.Add(new Border { Height = Design.SpaceM });
+        right.Children.Add(buttons);
 
         var body = new Grid { Margin = new Thickness(0, 0, Design.SpaceL, 0) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) });
@@ -125,10 +128,6 @@ public static class ProjectCheckupDialog
         Grid.SetRow(rightCard, 0);
         body.Children.Add(rightCard);
 
-        Grid.SetColumn(buttons, 0);
-        Grid.SetColumnSpan(buttons, 2);
-        Grid.SetRow(buttons, 1);
-        body.Children.Add(buttons);
 
         var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
         // 高度跟内容走：内容少时窗口自动收短，不给空白留地方
