@@ -45,7 +45,7 @@ public sealed class WpfCheckup : ICheckupProvider
 
         intro.FileCount = files;
         intro.CodeLines = lines;
-        intro.Entry = "(由 csproj 的 StartupUri / App 决定)";
+        intro.Entry = "App.xaml（StartupUri）";
         intro.FrameworkVersion = tfm ?? ".NET";
         intro.Summary = xaml > 0
             ? $"C# + XAML 桌面程序（{xaml} 个 XAML 界面文件）"

@@ -33,8 +33,19 @@ public partial class MainWindow : Window
 
         if (kind is "pyqt" or "wpf")
         {
-            try { await StartProbeCoreAsync(); }
-            catch (Exception ex) { AppendLog("自动启动被测程序失败：" + ex.Message); }
+            try
+            {
+                await StartProbeCoreAsync();
+                // 启动成功不等于树已到：WPF 首次要构建被测工程，可能远超体检的等待窗。
+                // 关键状态落一份进 crash.log——「未能检测」再出现时有据可查。
+                AppLog.Write("[checkup-probe]" +
+                    $"自动启动完成：session={(_session == null ? "null" : "ok")}，树={_rootList.Count} 个根节点");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("[checkup-probe] " + "自动启动被测程序失败：" + ex.Message);
+                AppendLog("自动启动被测程序失败：" + ex.Message);
+            }
         }
         ShowProjectCheckup();
     }

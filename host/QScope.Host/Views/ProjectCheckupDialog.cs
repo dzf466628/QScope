@@ -31,6 +31,7 @@ public static class ProjectCheckupDialog
     {
         public Border Root = null!;
         public TextBlock Status = null!;
+        public TextBlock? Note;
         public FrameworkElement? Spinner;
     }
 
@@ -96,6 +97,7 @@ public static class ProjectCheckupDialog
         var leftCard = new Border
         {
             Child = introPanel,
+            VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(Design.RadiusL),
             Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)),
@@ -110,6 +112,7 @@ public static class ProjectCheckupDialog
         var rightCard = new Border
         {
             Child = right,
+            VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(Design.RadiusL),
             Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
@@ -127,9 +130,8 @@ public static class ProjectCheckupDialog
         body.Children.Add(buttons);
 
         var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
-        // 高度跟内容走：大项少（比如降级只有一行）时窗口自动收短，不留大片空白
-        win.MinHeight = 420;
-        win.MaxHeight = 620;
+        // 高度跟内容走：内容少时窗口自动收短，不给空白留地方
+        win.MaxHeight = 640;
 
         // ---- 按钮（查完才出现） ----
         var rerun = new Button
@@ -214,13 +216,27 @@ public static class ProjectCheckupDialog
             line.Children.Add(iconBox);
             line.Children.Add(nameText);
 
+            // 说明放名称行下方：长句换行也不破坏右栏排版
+            var note = new TextBlock
+            {
+                Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
+                FontSize = Design.FontCaption,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(Design.SpaceL, 2, 0, 0),
+                Visibility = Visibility.Collapsed,
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(line);
+            stack.Children.Add(note);
+
             refs.Root = new Border
             {
-                Child = line,
+                Child = stack,
                 Padding = new Thickness(Design.SpaceXs, Design.SpaceM, Design.SpaceXs, Design.SpaceM),
                 Opacity = 0,
             };
             refs.Status = status;
+            refs.Note = note;
             _ = ui.BeginInvoke(() =>
             {
                 rows.Children.Add(refs.Root);
@@ -376,10 +392,14 @@ public static class ProjectCheckupDialog
                     await Task.Delay(60);
                     row.Status.Text = sec.Detectable > 0
                         ? $"可检测 {sec.Detectable} · 可回写 {sec.Writable}"
-                        : (sec.Note.Length > 30 ? "" : sec.Note);
+                        : "";
                     row.Status.Foreground = Design.Res(ToneBrushKey(sec.Tone), Design.FallbackTextDim);
-                    if (sec.Detectable > 0 && sec.Note.Length > 0)
-                        row.Status.Text += $"  ·  {sec.Note}";
+                    // 说明放第二行：长句换行也不破坏右栏排版
+                    if (row.Note != null)
+                    {
+                        row.Note.Text = sec.Note;
+                        row.Note.Visibility = sec.Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    }
                 });
                 Bump();
                 await Task.Delay(140, ct);
@@ -389,8 +409,13 @@ public static class ProjectCheckupDialog
                 var row = AddRow("!", "注意", false);
                 _ = ui.BeginInvoke(() =>
                 {
-                    row.Status.Text = warn.Length > 46 ? warn[..46] + "…" : warn;
+                    row.Status.Text = "注意";
                     row.Status.Foreground = Design.Res("WarnBrush", Design.FallbackWarn);
+                    if (row.Note != null)
+                    {
+                        row.Note.Text = warn;
+                        row.Note.Visibility = Visibility.Visible;
+                    }
                 });
                 Bump();
                 await Task.Delay(120, ct);
