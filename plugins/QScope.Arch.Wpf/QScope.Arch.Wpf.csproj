@@ -10,6 +10,9 @@
     <RootNamespace>QScope.Arch.Wpf</RootNamespace>
     <AssemblyName>QScope.Arch.Wpf</AssemblyName>
     <Description>QScope WPF 功能包：启动钩子注入 / 进程内探针会话 / 树与回写（服务层）</Description>
+    <!-- 把本包的 NuGet 运行时依赖复制到 bin：类库默认 false，ArchPacks.targets 只拷 bin，
+         不开这个开关就会漏依赖（HTML 包曾因此缺 System.Drawing.Common）。 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>

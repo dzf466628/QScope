@@ -10,6 +10,9 @@
     <RootNamespace>QScope.Arch.PyQt</RootNamespace>
     <AssemblyName>QScope.Arch.PyQt</AssemblyName>
     <Description>QScope PyQt 功能包：探针会话 / 残留进程清理 / 解释器定位（服务层）</Description>
+    <!-- 把本包的 NuGet 运行时依赖复制到 bin：类库默认 false，导致 ArchPacks.targets
+         拷进包目录时只有自己的 dll。包要自包含，这一项必须开。 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>

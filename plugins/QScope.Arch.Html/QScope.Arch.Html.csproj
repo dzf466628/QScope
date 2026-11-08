@@ -10,6 +10,10 @@
     <RootNamespace>QScope.Arch.Html</RootNamespace>
     <AssemblyName>QScope.Arch.Html</AssemblyName>
     <Description>QScope HTML 功能包：DOM 节点模型 / 回写补丁 / 定位与分类（纯逻辑，不依赖 WebView2）</Description>
+    <!-- 把本包的 NuGet 运行时依赖复制到 bin：类库默认 false。WebView2 之所以一直在包里，
+         是它的 buildTransitive targets 强制复制；System.Drawing.Common 这种纯库就没有
+         这种待遇，必须靠这个开关，否则包目录会缺依赖。 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>

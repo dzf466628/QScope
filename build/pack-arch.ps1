@@ -97,6 +97,47 @@ $entry = Join-Path $stage $manifest.assembly
 if (-not (Test-Path $entry)) { throw "清单里的入口程序集不存在：$($manifest.assembly)" }
 if (-not (Test-Path (Join-Path $stage "arch.json"))) { throw "产物里没有 arch.json" }
 
+# 3.5) 依赖完整性：deps.json 里声明的每个运行时文件，都必须真的在包里。
+# 背景：类库项目默认 CopyLocalLockFileAssemblies=false，NuGet 运行时依赖不进 bin，
+# 而打包只拷 bin。曾因此出现过"包里少一个纯托管依赖、运行到相关功能才静默失效"的问题；
+# HTML 包的 System.Drawing.Common 也缺过，只是 WebView2 的 buildTransitive targets
+# 顺手复制了别的文件，把这个洞盖住了一半。这条断言就是为了不再靠人眼发现。
+#
+# 判据用 deps.json 而不是"csproj 的包名 = dll 名"：WebView2 的包装配名是拆开的
+# （Core / WinForms / Wpf），按包名找文件必然误报。deps.json 的 runtime 键才是实际清单，
+# 且路径可能带 lib/net8.0/ 这类前缀，所以只按文件名（Leaf）比对。
+$depsFile = Get-ChildItem $stage -Filter "*.deps.json" -File | Select-Object -First 1
+if (-not $depsFile) { throw "产物里没有 deps.json，无法校验依赖完整性" }
+$deps = Get-Content $depsFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+$targetName = @($deps.targets.PSObject.Properties.Name)[0]
+$targetNode = $deps.targets.PSObject.Properties[$targetName].Value
+
+$shellPrefixes = @()
+foreach ($dep in $manifest.dependencies) {
+    if ($dep.mode -eq "shell" -and $dep.id -eq "qscope.sdk") { $shellPrefixes += "QScope.Sdk" }
+}
+
+$missing = @()
+foreach ($libProp in $targetNode.PSObject.Properties) {
+    $skip = $false
+    foreach ($pre in $shellPrefixes) { if ($libProp.Name -like "$pre/*") { $skip = $true } }
+    if ($skip) { continue }
+    $node = $libProp.Value
+    $files = @()
+    if ($node.runtime) { $files += $node.runtime.PSObject.Properties.Name }
+    if ($node.runtimeTargets) { $files += $node.runtimeTargets.PSObject.Properties.Name }
+    foreach ($f in $files) {
+        $leaf = Split-Path $f -Leaf
+        if (-not (Get-ChildItem $stage -Filter $leaf -File -Recurse -ErrorAction SilentlyContinue)) {
+            $missing += ("{0} → {1}" -f $libProp.Name, $leaf)
+        }
+    }
+}
+if ($missing.Count -gt 0) {
+    throw ("包缺少运行时依赖：`n  {0}`n检查对应包 csproj 是否有 CopyLocalLockFileAssemblies=true。" -f ($missing -join "`n  "))
+}
+Write-Host ("[pack] 依赖完整：{0} 个库的运行时文件都在包内" -f @($targetNode.PSObject.Properties).Count)
+
 # 4) 包文件 + sha256（.qs 本质是 zip，文件名带版本，方便远端按版本比对）
 $out = Join-Path $root $OutDir
 if (-not (Test-Path $out)) { New-Item -ItemType Directory -Path $out | Out-Null }

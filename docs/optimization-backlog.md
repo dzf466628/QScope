@@ -2546,3 +2546,38 @@ WebSmoke 重跑 `WEB_SMOKE PASS`，新目录只剩 3 个固定名。
 
 **教训**：构建成功 ≠ 产物可用。这条只有把产物当黑盒跑一遍才会暴露——
 恰好 CI 不覆盖发布，`start.bat publish` 也没有任何断言。
+
+## OPT-071 功能包的依赖靠"撞运气"打包（已完成 2026-11-08）
+
+**动机**：做框架包体检时发现，包目录里有没有依赖，取决于该依赖碰巧有没有 buildTransitive
+targets，而不是项目配置。
+
+- **HTML 包**：`Microsoft.Web.WebView2` 的 SDK targets 会强制复制文件，所以包里有全套；
+  同包的 `System.Drawing.Common` 是纯库、没有 targets，就一直没进包。
+- 换句话说，**任何人给包加一个普通 NuGet 依赖，都会静默漏包**。
+
+**根因**：`ArchPacks.targets` 把各包的 `bin\<Config>\net8.0-windows\**` 整体拷进包目录，
+而 .NET 类库项目的 `CopyLocalLockFileAssemblies` 默认 `false` —— NuGet 运行时依赖不进 bin。
+
+`build/pack-arch.ps1` 那条链路（`dotnet publish`）反而正常：publish 有独立的依赖收集逻辑，
+不受这个开关影响。所以受影响的只有 **dist / 安装包里的包目录**，也就是用户实际装到的那份。
+
+典型表现：包里少了某个纯托管依赖，运行到相关功能时 `FileNotFoundException`；如果调用处
+包了 try/catch，就退化成"功能静默失效"——不报错、不崩溃，只是那个按钮没反应。
+
+**方案要点**：
+1. PyQt / HTML / WPF 三个包的 csproj 加 `<CopyLocalLockFileAssemblies>true</...>`，
+   让 bin 带上自己的 NuGet 运行时依赖，ArchPacks 照原样拷即可。
+2. `pack-arch.ps1` 加依赖完整性断言：读包内 `deps.json` 的 `targets`，把每个库的
+   `runtime` / `runtimeTargets` 文件按**文件名**在包里找，缺一个就抛错并指名道姓。
+   判据用 deps.json 而不是"包名 = dll 名"——WebView2 的装配名是拆开的（Core/WinForms/Wpf），
+   按包名找必然误报（第一版就是这么翻车的）；`lib/net8.0/` 这类路径前缀也只能靠 Leaf 比对。
+   校验时跳过 `mode: shell` 的依赖（QScope.Sdk 由主壳提供，2.5 步已从包里剔除）。
+
+**验收**：
+- HTML 包目录：`System.Drawing.Common.dll` 从"缺"变为"在"；`.qs` 17 个文件，含该 dll
+- PyQt / WPF 包目录结构不变（它们没有第三方依赖）
+- `pack-arch.ps1 -Arch html` → `[pack] 依赖完整：8 个库的运行时文件都在包内`
+- 构建 `-warnaserror` 0/0；WebSmoke PASS
+- **负向验证未真正触发**：把开关改回 false 后断言仍通过，因为 publish 自带依赖收集。
+  这条断言在当前架构下属保险丝，防的是"将来有人把打包改成只拷 bin"。
