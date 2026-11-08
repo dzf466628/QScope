@@ -143,6 +143,11 @@ public static class AndroidUiDump
             using Process? p = Process.Start(psi);
             if (p == null) return null;
 
+            // stderr 必须并行读掉：只重定向不读，adb 出错往 stderr 写满管道后（默认 4KB）
+            // 整个进程会卡死在写日志上，表现就是截图必超时、RunAsync 的忙状态解不开。
+            // 与 AndroidBridge.Run 的「先并行读两个流再等退出」是同一类坑。
+            Task errTask = p.StandardError.ReadToEndAsync();
+
             using var buffer = new MemoryStream();
             // 读流必须也带超时：只靠 WaitForExit 是不够的——如果 adb 卡住不关 stdout，
             // CopyTo 会永远阻塞，WaitForExit 根本轮不到执行，"超时"就成了摆设。
@@ -157,6 +162,7 @@ public static class AndroidUiDump
                 try { p.Kill(true); } catch { /* 已退出 */ }
                 return null;
             }
+            try { errTask.Wait(500); } catch { /* 读到什么不重要，别让它变未观察异常 */ }
             byte[] bytes = buffer.ToArray();
             // PNG 签名：\x89PNG。拿不到就说明 adb 报了错（设备掉线等），别把错误文本当图显示
             if (bytes.Length < 8 || bytes[0] != 0x89 || bytes[1] != 0x50) return null;

@@ -135,6 +135,15 @@ public sealed class AndroidTouchPick : IDisposable
             };
             _process = Process.Start(psi);
             if (_process == null) return (false, "无法启动 getevent");
+
+            // stderr 只重定向不读的话，getevent 报错时写满管道会把进程卡死、事件流跟着断。
+            // 这里起个后台任务持续丢弃：getevent 的错误信息对用户没有可操作性，不值得展示。
+            var errSource = _process.StandardError;
+            _ = Task.Run(() =>
+            {
+                try { while (errSource.ReadLine() != null) { } }
+                catch { /* 进程被 Stop() kill 时流会断 */ }
+            });
         }
         catch (Exception e)
         {
