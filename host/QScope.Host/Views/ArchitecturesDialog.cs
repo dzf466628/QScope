@@ -189,6 +189,7 @@ public static class ArchitecturesDialog
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,   // 动作按钮靠右，与卡片信息区分离
             Margin = new Thickness(0, 8, 0, 0),
         };
 
@@ -348,9 +349,10 @@ public static class ArchitecturesDialog
     {
         Content = text,
         Style = (Style?)Application.Current.TryFindResource(styleKey),
-        Padding = new Thickness(10, 2, 10, 2),
-        Margin = new Thickness(0, 0, 6, 0),
-        FontSize = 11,
+        Padding = new Thickness(Design.SpaceL, 2, Design.SpaceL, 2),
+        Margin = new Thickness(0, 0, Design.SpaceS, 0),
+        FontSize = Design.FontCaption,
+        HorizontalContentAlignment = HorizontalAlignment.Center,
     };
 
     private static readonly Brush GrayBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x5F));
