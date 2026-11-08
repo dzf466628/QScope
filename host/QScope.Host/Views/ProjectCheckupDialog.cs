@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using QScope.Host.Services;
 using QScope.Sdk;
 
 namespace QScope.Host.Views;
@@ -37,7 +38,7 @@ public static class ProjectCheckupDialog
     }
 
     public static void Show(Window? owner, string kind, string projectRoot,
-        ICheckupProvider checkup, Func<IReadOnlyList<UiNode>?> getTree)
+        ICheckupProvider checkup, Func<IReadOnlyList<UiNode>?> getTree, bool modal = true)
     {
         // ---- 编排状态（都是本次窗口的局部量：一次体检一份，不留全局） ----
         CancellationTokenSource? cts = null;
@@ -49,9 +50,9 @@ public static class ProjectCheckupDialog
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            // 往下放 + 水平居中：负底边距把 scroller 的底部留白吃掉，贴到卡片底边
+            // 水平居中；底边距正常值——之前的负边距会把按钮推出窗口被裁一半
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, Design.SpaceS, 0, -Design.SpaceL),
+            Margin = new Thickness(0, Design.SpaceS, 0, 0),
             Visibility = Visibility.Collapsed,
         };
 
@@ -197,6 +198,9 @@ public static class ProjectCheckupDialog
 
         RowRefs AddRow(string icon, string name, bool isStage, string? tone = null)
         {
+            // 编排跑在后台线程；UI 元素必须由 UI 线程创建——同步 Invoke
+            return ui.Invoke(() =>
+            {
             var refs = new RowRefs();
             // 大项行的圆点按 Tone 着色（绿=可回写/黄=只读/红=不该修改）——
             // 只靠形状区分度太弱，颜色才是主编码；阶段行不带 tone，保持灰色转圈
@@ -265,15 +269,8 @@ public static class ProjectCheckupDialog
             };
             refs.Status = status;
             refs.Note = note;
-            _ = ui.BeginInvoke(() =>
-            {
-                rows.Children.Add(refs.Root);
-                rows.UpdateLayout();
-                // 流式入场：淡入 + 轻微上浮
-                var fade = new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(280)));
-                refs.Root.BeginAnimation(UIElement.OpacityProperty, fade);
+                return refs;
             });
-            return refs;
         }
 
         void CompleteStage(RowRefs refs, string detail, bool ok = true)
@@ -307,48 +304,55 @@ public static class ProjectCheckupDialog
         // 数字滚动：从 0 匀速滚到目标（数据是真的，动画只是呈现方式）
         void AnimateNumber(TextBlock target, int to)
         {
-            numTimer?.Stop();
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            int current = 0;
-            timer.Tick += (_, _) =>
+            // numTimer 是 UI 线程的 DispatcherTimer——用 BeginInvoke（fire-and-forget）：
+            // 同步 Invoke 在嵌套泵里会把后台线程挂死（离屏实测）
+            _ = win.Dispatcher.BeginInvoke(() =>
             {
-                current += Math.Max(1, to / 24);
-                if (current >= to) { current = to; timer.Stop(); }
-                target.Text = current.ToString("N0");
-            };
-            numTimer = timer;
-            if (to == 0) { target.Text = "0"; return; }
-            win.Dispatcher.BeginInvoke(timer.Start);
+                numTimer?.Stop();
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                int current = 0;
+                timer.Tick += (_, _) =>
+                {
+                    current += Math.Max(1, to / 24);
+                    if (current >= to) { current = to; timer.Stop(); }
+                    target.Text = current.ToString("N0");
+                };
+                numTimer = timer;
+                if (to == 0) { target.Text = "0"; return; }
+                timer.Start();
+            });
+
         }
 
-        async Task RunAsync()
+        // 编排改为**纯后台线程**：早先版本用 async/await 靠 Dispatcher 泵恢复，
+        // 在嵌套消息泵（离屏、部分宿主）里 continuation 会被饿死——扫描完成后
+        // 整个流程就冻在原地。后台线程 + 全部 UI 更新走 Dispatcher 的老办法
+        // 没有这个依赖，真机/离屏行为完全一致。
+        void RunCheckupBackground()
         {
             cts = new CancellationTokenSource();
             var ct = cts.Token;
             doneSteps = 0;
-            ui.Invoke(() =>
+            totalSteps = 12;
+            ui.BeginInvoke(() =>
             {
                 rows.Children.Clear();
                 buttons.Visibility = Visibility.Collapsed;
             });
             Bump(0);
 
-            // ---- 阶段 1+2：静态扫描（Task.Run 里做文件 IO） ----
+            // ---- 阶段 1+2：静态扫描（本线程做文件 IO） ----
+            AppLog.Write("[checkup] 阶段1-2 开始：静态扫描");
             var s1 = AddRow("◌", "识别工程类型", true);
             var s2 = AddRow("◌", "统计工程规模", true);
             var intro = new CheckupIntro();
-            await Task.Run(() =>
-            {
-                try { checkup.ScanStatic(projectRoot, intro); } catch (Exception ex)
-                {
-                    intro.Summary = "静态扫描失败：" + ex.Message;
-                }
-            }, ct);
+            try { checkup.ScanStatic(projectRoot, intro); }
+            catch (Exception ex) { intro.Summary = "静态扫描失败：" + ex.Message; }
             if (ct.IsCancellationRequested) return;
 
             CompleteStage(s1, intro.TypeName);
             Bump();
-            _ = ui.BeginInvoke(() =>
+            ui.BeginInvoke(() =>
             {
                 typeBadge.Text = intro.TypeName;
                 titleText.Text = intro.Title;
@@ -357,8 +361,7 @@ public static class ProjectCheckupDialog
             });
             AnimateNumber(fileValue, intro.FileCount);
             AnimateNumber(lineValue, intro.CodeLines);
-            SetProgressText("正在统计工程规模…");
-            await Task.Delay(260, ct);
+            Sleep(ct, 260);
             CompleteStage(s2, $"{intro.FileCount} 文件 · {intro.CodeLines} 行");
             Bump();
             if (ct.IsCancellationRequested) return;
@@ -369,15 +372,15 @@ public static class ProjectCheckupDialog
             IReadOnlyList<UiNode>? tree = null;
             for (int i = 0; i < 62; i++)
             {
-                tree = await Task.Run(() => { try { return getTree(); } catch { return null; } });
+                try { tree = getTree(); } catch { tree = null; }
                 if (tree is { Count: > 0 }) break;
                 if (ct.IsCancellationRequested) return;
                 SetProgressText($"被测程序启动中… 已等待 {i * 400 / 1000.0:F0} 秒");
-                await Task.Delay(400, ct);
+                Sleep(ct, 400);
             }
             int controls = 0;
-            if (tree != null) foreach (var n in PyQtWalk(tree)) controls++;
-            _ = ui.BeginInvoke(() => ctrlValue.Text = controls.ToString("N0"));
+            if (tree != null) foreach (var n in CheckupWalk.Walk(tree)) controls++;
+            ui.BeginInvoke(() => ctrlValue.Text = controls.ToString("N0"));
             if (tree is { Count: > 0 })
             {
                 CompleteStage(s3, $"{controls:N0} 个控件");
@@ -385,7 +388,7 @@ public static class ProjectCheckupDialog
             }
             else
             {
-                CompleteStage(s3, "未能检测（探针未就绪）", ok: false);
+                CompleteStage(s3, "未能检测（被测程序没能起来）", ok: false);
                 Bump();
             }
             if (ct.IsCancellationRequested) return;
@@ -393,20 +396,17 @@ public static class ProjectCheckupDialog
             // ---- 阶段 4：评估大项（流式逐行） ----
             var s4 = AddRow("◌", "评估可改与只读", true);
             SetProgressText("正在评估可修改项…");
-            List<CheckupSection> sections = new();
-            List<string> warnings = new();
-            await Task.Run(() =>
+            var sections = new List<CheckupSection>();
+            var warnings = new List<string>();
+            try
             {
-                try
-                {
-                    sections = checkup.SectionsFromTree(tree, projectRoot);
-                    warnings = checkup.Warnings(tree, projectRoot);
-                }
-                catch (Exception ex)
-                {
-                    sections.Add(new CheckupSection { Name = "评估失败", Tone = "yellow", Note = ex.Message });
-                }
-            }, ct);
+                sections = checkup.SectionsFromTree(tree, projectRoot);
+                warnings = checkup.Warnings(tree, projectRoot);
+            }
+            catch (Exception ex)
+            {
+                sections.Add(new CheckupSection { Name = "评估失败", Tone = "yellow", Note = ex.Message });
+            }
             if (ct.IsCancellationRequested) return;
 
             CompleteStage(s4, $"{sections.Count} 大项");
@@ -416,11 +416,10 @@ public static class ProjectCheckupDialog
 
             foreach (var sec in sections)
             {
-                ct.ThrowIfCancellationRequested();
+                if (ct.IsCancellationRequested) return;
                 var row = AddRow(ToneDot(sec.Tone), sec.Name, false, sec.Tone);
-                _ = ui.BeginInvoke(async () =>
+                ui.BeginInvoke(() =>
                 {
-                    await Task.Delay(60);
                     row.Status.Text = sec.Detectable > 0
                         ? $"可检测 {sec.Detectable} · 可回写 {sec.Writable}"
                         : "";
@@ -433,12 +432,13 @@ public static class ProjectCheckupDialog
                     }
                 });
                 Bump();
-                await Task.Delay(140, ct);
+                Sleep(ct, 140);
             }
             foreach (var warn in warnings)
             {
+                if (ct.IsCancellationRequested) return;
                 var row = AddRow("⚠", "注意", false, "yellow");
-                _ = ui.BeginInvoke(() =>
+                ui.BeginInvoke(() =>
                 {
                     row.Status.Text = "注意";
                     row.Status.Foreground = Design.Res("WarnBrush", Design.FallbackWarn);
@@ -449,21 +449,50 @@ public static class ProjectCheckupDialog
                     }
                 });
                 Bump();
-                await Task.Delay(120, ct);
+                Sleep(ct, 120);
             }
 
             // 收官：分母对齐分子，进度条强制走满（浮点余数不该吃掉最后 15%）
             doneSteps = totalSteps;
             Bump(0);
             SetProgressText($"体检完成 · 100% · {intro.Title}");
-            _ = ui.BeginInvoke(() => buttons.Visibility = Visibility.Visible);
         }
 
-        rerun.Click += (_, _) => _ = RunAsync();
+        static void Sleep(CancellationToken ct, int ms)
+        {
+            for (int waited = 0; waited < ms; waited += 60)
+            {
+                if (ct.IsCancellationRequested) return;
+                Thread.Sleep(Math.Min(60, ms - waited));
+            }
+        }
+
+
+        rerun.Click += (_, _) => Task.Run(RunCheckupBackground);
         ok.Click += (_, _) => { cts?.Cancel(); win.Close(); };
 
-        win.Loaded += (_, _) => { track.UpdateLayout(); _ = RunAsync(); };
-        win.ShowDialog();
+        // 双保险启动：Loaded 正常触发时走这里；某些宿主环境（离屏/嵌套）Loaded
+        // 时序不可靠，Show 返回后 EnsureStarted 再兜底一次——started 防重入
+        var started = false;
+        void EnsureStarted()
+        {
+            if (started) return;
+            started = true;
+            track.UpdateLayout();
+            Task.Run(RunCheckupBackground);
+        }
+        win.Loaded += (_, _) => Task.Run(RunCheckupBackground);
+        if (modal)
+        {
+            // ShowDialog 泵消息期间 Loaded 会触发；这里再兜底一次也无妨（防重入）
+            win.Loaded += (_, _) => Task.Run(RunCheckupBackground);
+            win.ShowDialog();
+        }
+        else
+        {
+            win.Show();
+            EnsureStarted();
+        }
         cts?.Cancel();
         numTimer?.Stop();
     }
@@ -537,6 +566,7 @@ public static class ProjectCheckupDialog
             FontSize = Design.FontBody,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,   // 长值换行显示，不裁字
         };
         Grid.SetColumn(l, 0);
         Grid.SetColumn(value, 1);
