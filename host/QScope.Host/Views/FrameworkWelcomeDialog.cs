@@ -14,14 +14,15 @@ using QScope.Sdk;
 namespace QScope.Host.Views;
 
 /// <summary>
-/// 启动后弹一次的「现在支持哪些框架、还能下载哪些」欢迎窗，固定 560×350。
+/// 启动后弹一次的「现在支持哪些框架、还能下载哪些」欢迎窗，固定 620×470。
 ///
-/// 版式（全部数值出自 <see cref="Design"/>，规范见 docs/design-system.md）：
-/// 背景图 + 黑色遮罩压底；左栏品牌（logo 96 + Display 字号名），右栏圆角容器（RadiusL）
-/// 内竖排列出各框架与状态标签；footer 独立一行，列表只在容器内部滚，永不遮挡按钮。
+/// 版式（数值全部出自 <see cref="Design"/>）：
+/// 纯深色底（不再用背景图——噪点质感在深色 UI 里显脏，且与主题色打架）；
+/// 左栏品牌（logo 88 + Display 20 字号名），右栏带分组标题的框架清单，
+/// 状态用「描边小标签」而不是实色块——实色绿底在深色界面里像警示牌，太跳。
 ///
-/// 远端列表异步拉：网络慢/不通时窗口先出来，本地几个框架立刻可见，
-/// 拉不到就只在列表尾留一句提示，不弹错误框、不阻塞启动。
+/// 列表只在容器内部滚，footer 永远独立可见；四个方面板最多十来行，实际不滚。
+/// 远端列表异步拉：网络慢/不通时窗口先出来，本地几个框架立刻可见，拉不到就留一句提示。
 /// </summary>
 public static class FrameworkWelcomeDialog
 {
@@ -29,14 +30,14 @@ public static class FrameworkWelcomeDialog
     {
         // ---- 左右两栏 ----
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(192) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var brand = BrandPanel();
         Grid.SetColumn(brand, 0);
         body.Children.Add(brand);
 
-        // 右栏：圆角容器包住列表。超出只在容器内部滚，footer 永远独立可见。
+        // 右栏：说明行 + 圆角容器（容器内滚，footer 永远独立可见）
         var list = new StackPanel();
         var scroll = new ScrollViewer
         {
@@ -48,21 +49,19 @@ public static class FrameworkWelcomeDialog
         {
             Child = scroll,
             CornerRadius = new CornerRadius(Design.RadiusL),
-            Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(Design.SpaceM),
+            Padding = new Thickness(Design.SpaceL),
             Margin = new Thickness(Design.SpaceL, 0, 0, 0),
-            // 必须给上限：外层是 ScrollViewer，会给内容「无限高」，Star 行等于失效——
-            // 列表一长就把 footer 顶出视口（第一版实测如此）。上限 = 350 - 标题区 42
-            // - 底部留白 20 - footer 约 54，再留点余量。
-            MaxHeight = 226,
+            // 上限 = 470 - 标题区 42 - footer 约 58 - 上下留白 36，再留余量
+            MaxHeight = 330,
         };
         Grid.SetColumn(listHost, 1);
         body.Children.Add(listHost);
 
         // ---- footer：勾选框 + 主按钮，跨两栏 ----
-        var footer = new Grid { Margin = new Thickness(0, Design.SpaceM, 0, 0) };
+        var footer = new Grid { Margin = new Thickness(0, Design.SpaceL, 0, 0) };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -95,14 +94,12 @@ public static class FrameworkWelcomeDialog
         Grid.SetRow(footer, 1);
         root.Children.Add(footer);
 
-        var win = ModalShell.Create(owner, "QScope · 现在支持的框架", 560, root);
+        var win = ModalShell.Create(owner, "QScope · 现在支持的框架", 620, root);
         self = win;
 
-        // ModalShell 默认按内容定高；这个窗固定 560×350（用户指定），所以改手动尺寸
+        // 固定尺寸（不再是 560×350 的小窗：四个框架 + 两个分组塞不下，会被裁）
         win.SizeToContent = SizeToContent.Manual;
-        win.Height = 350;
-
-        ApplyBackdrop(win);
+        win.Height = 470;
 
         win.Loaded += async (_, _) => await FillAsync(list);
         win.ShowDialog();
@@ -111,50 +108,6 @@ public static class FrameworkWelcomeDialog
         {
             settings.FrameworkWelcomeDismissed = true;
             settings.Save();
-        }
-    }
-
-    /// <summary>
-    /// 背景图铺满外框 + 半透明黑遮罩。图右上角偏亮，不压遮罩白字会糊在光晕上。
-    /// 图片加载失败就保持纯色底并记日志——一张背景图不能影响窗口可用性。
-    /// </summary>
-    private static void ApplyBackdrop(Window win)
-    {
-        try
-        {
-            if (win.Content is not Border frame) return;
-
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.UriSource = new Uri("pack://application:,,,/Assets/welcome-bg.jpg", UriKind.Absolute);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            bmp.Freeze();
-
-            frame.Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
-
-            if (frame.Child is not UIElement inner) return;
-
-            // 顺序有讲究：先把 inner 从 frame 断开，再往新层里 Add——
-            // 带着旧逻辑父级 Add 会抛「已经是另一个元素的逻辑子元素」，
-            // 表现就是背景图悄悄降级成纯色底（crash.log 里查到过）。
-            frame.Child = null;
-
-            // 圆角与外框一致，否则遮罩会画出方角
-            var veil = new Border
-            {
-                CornerRadius = new CornerRadius(Design.RadiusM),
-                Background = new SolidColorBrush(Color.FromArgb(105, 0, 0, 0)),
-            };
-
-            var layer = new Grid();
-            layer.Children.Add(veil);
-            layer.Children.Add(inner);
-            frame.Child = layer;
-        }
-        catch (Exception ex)
-        {
-            AppLog.WarnOnce("welcome-bg", "欢迎窗背景图没加载上（保持纯色底）：" + ex.Message);
         }
     }
 
@@ -172,11 +125,11 @@ public static class FrameworkWelcomeDialog
             panel.Children.Add(new Image
             {
                 Source = new BitmapImage(new Uri("pack://application:,,,/Assets/QScope.png", UriKind.Absolute)),
-                Width = 96,
-                Height = 96,
+                Width = 88,
+                Height = 88,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, Design.SpaceM),
-                Clip = new RectangleGeometry(new Rect(0, 0, 96, 96), Design.RadiusXl, Design.RadiusXl),
+                Clip = new RectangleGeometry(new Rect(0, 0, 88, 88), Design.RadiusXl, Design.RadiusXl),
             });
         }
         catch { /* 没有 logo 不影响窗口可用性 */ }
@@ -185,7 +138,7 @@ public static class FrameworkWelcomeDialog
         {
             Text = "QScope",
             Foreground = Design.Res("TextBrush", Design.FallbackText),
-            FontSize = Design.FontDisplay,
+            FontSize = 20,
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Center,
         });
@@ -199,7 +152,7 @@ public static class FrameworkWelcomeDialog
         list.Children.Clear();
 
         var installed = ArchitectureRegistry.Entries;
-        list.Children.Add(Section("已安装"));
+        list.Children.Add(Section("已安装", first: true));
         if (installed.Count == 0)
             list.Children.Add(Hint("还没有安装任何功能包"));
         foreach (var e in installed)
@@ -223,7 +176,7 @@ public static class FrameworkWelcomeDialog
                 .ToList();
         }
 
-        list.Children.Add(Section("还能下载"));
+        list.Children.Add(Section("还能下载", first: downloadable.Count == 0));
         if (downloadable.Count == 0)
             list.Children.Add(Hint(remote.Count == 0
                 ? "网络不可用，暂无法获取可下载列表"
@@ -232,14 +185,15 @@ public static class FrameworkWelcomeDialog
             list.Children.Add(Row(ShortName(p.Id), p.Version, false));
     }
 
-    private static TextBlock Section(string text) => new()
+    /// <summary>分组标题。非首个分组上方留 24px：分组靠间距分隔，不靠横线。</summary>
+    private static TextBlock Section(string text, bool first) => new()
     {
         Text = text,
         Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
         FontSize = Design.FontCaption,
         FontWeight = FontWeights.SemiBold,
-        Opacity = 0.85,
-        Margin = new Thickness(Design.SpaceXs, 0, 0, Design.SpaceS),
+        Opacity = 0.8,
+        Margin = new Thickness(Design.SpaceXs, first ? 0 : Design.SpaceXl, 0, Design.SpaceS),
     };
 
     private static TextBlock Hint(string text) => new()
@@ -248,29 +202,36 @@ public static class FrameworkWelcomeDialog
         Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
         FontSize = Design.FontCaption,
         TextWrapping = TextWrapping.Wrap,
-        Opacity = 0.65,
+        Opacity = 0.6,
         Margin = new Thickness(Design.SpaceXs, 0, 0, Design.SpaceS),
     };
 
-    /// <summary>一行框架：名称 Body + 版本 Caption，右侧状态标签。分隔线由容器统一压底色。</summary>
+    /// <summary>
+    /// 一行框架：左侧名称 + 版本，右侧描边标签。
+    /// 行间不加分隔线——深色界面里十几条横线会碎成一片；行高与间距本身就分组。
+    /// </summary>
     private static Border Row(string name, string version, bool installed)
     {
         var line = new DockPanel { LastChildFill = true };
 
+        // 描边标签：深色界面上比实色块克制（实色绿底像警示牌）
         var tag = new Border
         {
             CornerRadius = new CornerRadius(Design.RadiusS),
-            Padding = new Thickness(Design.SpaceS, 1, Design.SpaceS, 1),
+            Padding = new Thickness(Design.SpaceS, 2, Design.SpaceS, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = installed
+            BorderThickness = new Thickness(1),
+            BorderBrush = installed
                 ? Design.Res("OkBrush", Design.FallbackOk)
-                : Design.Res("BorderBrush", Design.FallbackBorder),
+                : Design.Res("AccentBrush", "#FF3D6E"),
+            Background = Brushes.Transparent,
         };
         tag.Child = new TextBlock
         {
             Text = installed ? "已安装" : "可下载",
-            // 绿底用深字、灰底用浅字——统一白字会在浅绿上糊掉
-            Foreground = installed ? Brushes.Black : Design.Res("TextBrush", Design.FallbackText),
+            Foreground = installed
+                ? Design.Res("OkBrush", Design.FallbackOk)
+                : Design.Res("AccentBrush", "#FF3D6E"),
             FontSize = Design.FontCaption,
             FontWeight = FontWeights.SemiBold,
         };
@@ -283,22 +244,20 @@ public static class FrameworkWelcomeDialog
             Text = name,
             Foreground = Design.Res("TextBrush", Design.FallbackText),
             FontSize = Design.FontBody,
+            FontWeight = FontWeights.SemiBold,
         });
         text.Children.Add(new TextBlock
         {
             Text = version,
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
             FontSize = Design.FontCaption,
-            Opacity = 0.7,
+            Opacity = 0.6,
         });
         line.Children.Add(text);
 
         return new Border
         {
-            // 容器负责边界与底色，行自己只留一条淡淡的分隔线
-            BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(Design.SpaceXs, Design.SpaceS, Design.SpaceXs, Design.SpaceS),
+            Padding = new Thickness(Design.SpaceXs, Design.SpaceM - 2, Design.SpaceXs, Design.SpaceM - 2),
             Child = line,
         };
     }
@@ -314,6 +273,7 @@ public static class FrameworkWelcomeDialog
             "html" => "Web",
             "pyqt" => "PyQt",
             "wpf" => "WPF",
+            "android" => "Android",
             _ => char.ToUpperInvariant(tail.FirstOrDefault()) + tail[1..],
         };
     }
