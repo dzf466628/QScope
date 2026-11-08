@@ -49,7 +49,9 @@ public static class ProjectCheckupDialog
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            // 往下放 + 水平居中：负底边距把 scroller 的底部留白吃掉，贴到卡片底边
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, Design.SpaceS, 0, -Design.SpaceL),
             Visibility = Visibility.Collapsed,
         };
 
@@ -134,6 +136,9 @@ public static class ProjectCheckupDialog
         body.Children.Add(buttons);
 
         var win = ModalShell.Create(owner, "QScope · 工程体检", 720, body);
+        // 置顶：被测程序是自动启动的，起来时会抢焦点盖住体检窗——
+        // 体检窗必须全程看得见，点「确定」关窗后自然让位
+        win.Topmost = true;
         // 高度跟内容走：内容少时窗口自动收短，不给空白留地方
         win.MaxHeight = 640;
 
@@ -158,22 +163,33 @@ public static class ProjectCheckupDialog
         var ui = win.Dispatcher;
         totalSteps = 12;   // 先按「4 阶段 + 8 大项」估，抓完树用真实大项数修正
 
+        double currentRatio = 0;
         void Bump(int steps = 1)
         {
             doneSteps += steps;
-            double p = Math.Min(1.0, (double)doneSteps / totalSteps);
+            currentRatio = Math.Min(1.0, (double)doneSteps / totalSteps);
             _ = ui.BeginInvoke(() =>
             {
-                // 真实进度：数值来自完成步骤数，动画只负责平滑
-                var anim = new DoubleAnimation(p * track.ActualWidth,
+                // 真实进度：数值来自完成步骤数，动画只负责平滑。
+                // ActualWidth 可能还没布局出来（=0），用 1 兜底让动画目标至少不为 0。
+                double w = track.ActualWidth > 1 ? track.ActualWidth : 1;
+                var anim = new DoubleAnimation(currentRatio * w,
                     new Duration(TimeSpan.FromMilliseconds(420)))
                 { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-                fill.Width = track.ActualWidth * p;   // 动画兜底，立即赋值防止 ActualWidth=0
+                fill.Width = w * currentRatio;   // 动画兜底，立即赋值防止 ActualWidth=0
                 fill.BeginAnimation(FrameworkElement.WidthProperty, anim);
                 if (progressText != null)
-                    progressText.Text = p >= 1 ? "体检完成" : $"正在体检… {Math.Round(p * 100)}%";
+                    progressText.Text = currentRatio >= 1
+                        ? "体检完成 · 100%"
+                        : $"正在体检… {Math.Round(currentRatio * 100)}%";
             });
         }
+
+        // 窗口/容器尺寸变化时按当前比例重画进度条宽度，避免停在半截
+        track.SizeChanged += (_, e) =>
+        {
+            if (currentRatio > 0) fill.Width = e.NewSize.Width * currentRatio;
+        };
 
         void SetProgressText(string text) => ui.BeginInvoke(() => progressText.Text = text);
 
@@ -434,7 +450,10 @@ public static class ProjectCheckupDialog
                 await Task.Delay(120, ct);
             }
 
-            SetProgressText($"体检完成 · {intro.Title}");
+            // 收官：分母对齐分子，进度条强制走满（浮点余数不该吃掉最后 15%）
+            doneSteps = totalSteps;
+            Bump(0);
+            SetProgressText($"体检完成 · 100% · {intro.Title}");
             _ = ui.BeginInvoke(() => buttons.Visibility = Visibility.Visible);
         }
 
@@ -456,10 +475,10 @@ public static class ProjectCheckupDialog
         typeBadge = new TextBlock
         {
             Foreground = Design.Res("AccentLightBrush", "#FF7A9A"),
-            FontSize = Design.FontCaption,
-            FontWeight = FontWeights.SemiBold,
+            FontSize = Design.FontSubtitle,
+            FontWeight = FontWeights.Bold,
         };
-        typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceS, 2, Design.SpaceS, 2));
+        typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceM, 4, Design.SpaceM, 4));
         var badgeBorder = new Border
         {
             Child = typeBadge,
