@@ -208,10 +208,18 @@ def src_file(node: dict) -> str:
 
 # 可改文本的控件：既认 Qt 原生类名，也认自定义子类——后者靠 role 归类
 # （serializer 按类名映射角色，自定义类多为 Unknown，所以两边都要收）
-TEXT_CLASSES = {"QLabel", "QPushButton", "QCheckBox", "QRadioButton", "QGroupBox",
-                "QLineEdit", "QToolButton", "QCommandLinkButton", "QTextEdit",
-                "QPlainTextEdit"}
-TEXT_ROLES = {"Button", "Label", "Input", "TextArea", "CheckBox", "Radio", "Group"}
+#
+# 刻意**不收** QGroupBox / role=Group：分组框的文本是 title，探针没有 setTitle 分支，
+# 属性面板对它给的是只读行（README「改不了的属性：下拉框当前项、分组框标题等」）。
+# 把它当候选会让断言挑中一个产品明确标为只读的控件，然后判"SET 文本没生效"——
+# 2026-11-08 实测的 3 个假红就是这么来的（同一根因连带导致 PATCH_ALL 0 edits）。
+#
+# QPlainTextEdit / QTextEdit **在候选内**：2026-11-08 修掉 OPT-064 后，探针的 text 分支
+# 在 setText 缺席时会回退 setPlainText，面板那条 `SET:text:` 路径对它们已经生效。
+TEXT_CLASSES = {"QLabel", "QPushButton", "QCheckBox", "QRadioButton",
+                "QLineEdit", "QToolButton", "QCommandLinkButton",
+                "QTextEdit", "QPlainTextEdit"}
+TEXT_ROLES = {"Button", "Label", "Input", "TextArea", "CheckBox", "Radio"}
 
 
 def pick_write_targets(root: str, nodes, limit: int = 6) -> list[dict]:
@@ -234,10 +242,16 @@ def pick_write_targets(root: str, nodes, limit: int = 6) -> list[dict]:
             continue
         cand.append(n)
     cand.sort(key=lambda n: (0 if (n.get("name") or "").strip() else 1,))
-    by_file: dict[str, dict] = {}
+    by_file: dict[str, list[dict]] = {}
     for n in cand:
-        by_file.setdefault(src_file(n), n)
-    return list(by_file.values())[:limit]
+        by_file.setdefault(src_file(n), []).append(n)
+    # 先每个源文件取一个（保证跨文件覆盖），再用同文件的第 2、3… 个补足 limit。
+    # 早期版本每个文件只取一个，单文件工程就只剩 1 个候选；一旦那个控件的创建语句
+    # 恰好是 `layout.addWidget(QLabel(...))` 这种同行多调用（回写闸门会拒绝），
+    # 整条回写链路就没有任何可用目标，看起来像产品坏了。
+    first_round = [lst[0] for lst in by_file.values()]
+    rest = [x for lst in by_file.values() for x in lst[1:]]
+    return (first_round + rest)[:limit]
 
 
 def copy_project(src: str, dst: str) -> None:
@@ -304,7 +318,14 @@ def phase1(project: str, python: str) -> dict:
         ratio = len(with_src) / max(1, len(nodes))
         print(f"       源码定位：{len(with_src)}/{len(nodes)}（{ratio:.0%}），"
               f"其中落在工程内 {len(src_in_root)}")
-        check("源码定位覆盖率 > 50%（回写前提）", ratio > 0.5, f"实际 {ratio:.0%}")
+        # 判据是"够不够回写"，不是"覆盖率考高分"：探针只对在工程代码里创建的控件
+        # 有调用栈，Qt 内部件（滚动区容器、分隔条手柄、视图端口…）天然没有。
+        # 阈值原为 50%，在 50 个控件的小样本上实测 46%~54% 来回跳，同一份代码
+        # 时而红时而绿（2026-11-08 连跑复现）。改成 30% + 绝对条数双条件：
+        # 既能挡住"集体丢定位"的真退化，又不因小样本波动误报。
+        check("源码定位覆盖率 > 30% 且可定位控件 >= 10（回写前提）",
+              ratio > 0.3 and len(src_in_root) >= 10,
+              f"实际 {ratio:.0%}（{len(src_in_root)} 个可定位）")
         check("所有 srcPath 都落在工程目录内", len(with_src) == len(src_in_root),
               f"越界 {len(with_src) - len(src_in_root)} 个")
 
@@ -500,9 +521,12 @@ def phase2(project: str, python: str, keep: bool) -> None:
 
             check("补丁包含改动", total_edits > 0, f"edits={total_edits}")
             check("补丁无重叠冲突", not conflicts, f"{conflicts[:3]}")
+            # 判据按**目标里实际有多少个不同源文件**来定，不写死 2：
+            # 单文件工程（如 fixtures/pyqt_demo）不可能产出 2 个文件，写死就永远红。
+            expected_files = len({src_file(n) for n in picked})
             check("改动落在传入的目标文件里",
-                  len(mf) >= min(len(picked), 2),
-                  f"文件数 {len(mf)} / 目标 {len(picked)}")
+                  len(mf) >= min(expected_files, 2),
+                  f"文件数 {len(mf)} / 目标 {len(picked)} 个控件、{expected_files} 个文件")
 
             if not total_edits:
                 return

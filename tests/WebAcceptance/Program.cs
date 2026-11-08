@@ -38,9 +38,12 @@ public static class Program
             return 64;
         }
 
+        // probe.js 随 HTML 功能包走（插件化后从 host/QScope.Host/Web/inject/ 搬到
+        // plugins/QScope.Arch.Html/inject/）。这里曾漏改，导致验收直接 exit 64
+        // "未找到 probe.js" —— 与 WebSmoke 用同一个位置。
         string probePath = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "host", "QScope.Host", "Web", "inject", "probe.js"));
+            "plugins", "QScope.Arch.Html", "inject", "probe.js"));
         if (!File.Exists(probePath))
         {
             Console.Error.WriteLine($"[验收] 未找到 probe.js：{probePath}");

@@ -609,7 +609,10 @@ public static class Program
     cv.ProcessFailed += (_, e) =>
     {
         crashInfo = $"{e.ProcessFailedKind}";
-        Console.WriteLine($"[websmoke] !! 浏览器进程崩溃：{crashInfo}");
+        // 这里连非致命的 UtilityProcessExited 也打：冒烟环境本来就用 --disable-gpu，
+        // 工具进程退出属噪声。写成"崩溃"会让人以为真崩了（产品侧文案是
+        // 「内嵌浏览器进程异常」，只有 BrowserProcessExited 才显示"浏览器已崩溃"）。
+        Console.WriteLine($"[websmoke] 进程故障事件（非致命也打印）：{crashInfo}");
     };
 
     cv.SetVirtualHostNameToFolderMapping("qscope.app", root, CoreWebView2HostResourceAccessKind.Allow);

@@ -33,7 +33,7 @@ def main() -> int:
     # 父子两端都钉成 utf-8：否则中文断言名在管道里会按 cp936 解，乱码后连 FAIL 都认不出
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
-    # 并行 4 路：23 个测试是**相互独立的进程**（tempfile 各用各的目录、Qt 各起各的
+    # 并行 4 路：28 个测试是**相互独立的进程**（tempfile 各用各的目录、Qt 各起各的
     # offscreen 实例），瓶颈是每个进程冷启动 import PyQt6 的 1~2 秒——I/O 等待型，
     # 线程池并发子进程正好吃掉它。
     # 计时敏感的（e2e_injection / smoke_windows）不在这里——它们不是 test_*.py。
