@@ -496,11 +496,11 @@ public static class ProjectCheckupDialog
             FontSize = 20,
             FontWeight = FontWeights.Bold,
         };
-        typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceL, 6, Design.SpaceL, 6));
+        typeBadge.SetValue(Control.PaddingProperty, new Thickness(18, 8, 18, 8));
         var badgeBorder = new Border
         {
             Child = typeBadge,
-            CornerRadius = new CornerRadius(Design.RadiusS),
+            CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x6E)),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, Design.SpaceM),
