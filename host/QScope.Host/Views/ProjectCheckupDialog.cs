@@ -328,52 +328,46 @@ public static class ProjectCheckupDialog
 
         }
 
-        // 编排改为**纯后台线程**：早先版本用 async/await 靠 Dispatcher 泵恢复，
-        // 在嵌套消息泵（离屏、部分宿主）里 continuation 会被饿死——扫描完成后
-        // 整个流程就冻在原地。后台线程 + 全部 UI 更新走 Dispatcher 的老办法
-        // 没有这个依赖，真机/离屏行为完全一致。
-        void RunCheckupBackground()
+        // 编排用 async/await 跑在 UI 线程上——真机一直稳定；AddRow 内部的
+        // Dispatcher 同步调用只在「后台线程调它」时才会死锁，这条路径已不存在。
+        async Task RunAsync()
         {
             cts = new CancellationTokenSource();
             var ct = cts.Token;
             doneSteps = 0;
             totalSteps = 12;
-            ui.BeginInvoke(() =>
-            {
-                rows.Children.Clear();
-                buttons.Visibility = Visibility.Collapsed;
-            });
+            rows.Children.Clear();
+            buttons.Visibility = Visibility.Collapsed;
             Bump(0);
 
-            // ---- 阶段 1+2：静态扫描（本线程做文件 IO） ----
             AppLog.Write("[checkup] 阶段1-2 开始：静态扫描");
             var s1 = AddRow("◌", "识别工程类型", true);
             var s2 = AddRow("◌", "统计工程规模", true);
             var intro = new CheckupIntro();
-            try { checkup.ScanStatic(projectRoot, intro); }
-            catch (Exception ex) { intro.Summary = "静态扫描失败：" + ex.Message; }
+            await Task.Run(() =>
+            {
+                try { checkup.ScanStatic(projectRoot, intro); }
+                catch (Exception ex) { intro.Summary = "静态扫描失败：" + ex.Message; }
+            }, ct);
             if (ct.IsCancellationRequested) return;
 
             CompleteStage(s1, intro.TypeName);
             Bump();
-            ui.BeginInvoke(() =>
-            {
-                typeBadge.Text = intro.TypeName;
-                titleText.Text = intro.Title;
-                summaryText.Text = intro.Summary;
-                entryValue.Text = intro.Entry ?? "—";
-                // 三个数字先给真实终值（AnimateNumber 只是滚动特效，别依赖它显示）
-                fileValue.Text = intro.FileCount.ToString("N0");
-                lineValue.Text = intro.CodeLines.ToString("N0");
-            });
+            typeBadge.Text = intro.TypeName;
+            titleText.Text = intro.Title;
+            summaryText.Text = intro.Summary;
+            entryValue.Text = intro.Entry ?? "—";
+            // 数字直接给真实终值（AnimateNumber 只是滚动特效，别依赖它显示）
+            fileValue.Text = intro.FileCount.ToString("N0");
+            lineValue.Text = intro.CodeLines.ToString("N0");
             AnimateNumber(fileValue, intro.FileCount);
             AnimateNumber(lineValue, intro.CodeLines);
-            Sleep(ct, 260);
+            SetProgressText("正在统计工程规模…");
+            await Task.Delay(260, ct);
             CompleteStage(s2, $"{intro.FileCount} 文件 · {intro.CodeLines} 行");
             Bump();
             if (ct.IsCancellationRequested) return;
 
-            // ---- 阶段 3：等界面树（探针后台已经在拉起，这里轮询） ----
             var s3 = AddRow("◌", "抓取界面树", true);
             // Python 冷启动 + import PyQt6 可能要好几秒，等够 25 秒（每 400ms 试一次）
             IReadOnlyList<UiNode>? tree = null;
@@ -383,11 +377,11 @@ public static class ProjectCheckupDialog
                 if (tree is { Count: > 0 }) break;
                 if (ct.IsCancellationRequested) return;
                 SetProgressText($"被测程序启动中… 已等待 {i * 400 / 1000.0:F0} 秒");
-                Sleep(ct, 400);
+                await Task.Delay(400, ct);
             }
             int controls = 0;
             if (tree != null) foreach (var n in CheckupWalk.Walk(tree)) controls++;
-            ui.BeginInvoke(() => ctrlValue.Text = controls.ToString("N0"));
+            ctrlValue.Text = controls.ToString("N0");
             if (tree is { Count: > 0 })
             {
                 CompleteStage(s3, $"{controls:N0} 个控件");
@@ -400,7 +394,6 @@ public static class ProjectCheckupDialog
             }
             if (ct.IsCancellationRequested) return;
 
-            // ---- 阶段 4：评估大项（流式逐行） ----
             var s4 = AddRow("◌", "评估可改与只读", true);
             SetProgressText("正在评估可修改项…");
             var sections = new List<CheckupSection>();
@@ -425,58 +418,43 @@ public static class ProjectCheckupDialog
             {
                 if (ct.IsCancellationRequested) return;
                 var row = AddRow(ToneDot(sec.Tone), sec.Name, false, sec.Tone);
-                ui.BeginInvoke(() =>
+                row.Status.Text = sec.Detectable > 0
+                    ? $"可检测 {sec.Detectable} · 可回写 {sec.Writable}"
+                    : "";
+                row.Status.Foreground = Design.Res(ToneBrushKey(sec.Tone), Design.FallbackTextDim);
+                // 说明放第二行：长句换行也不破坏右栏排版
+                if (row.Note != null)
                 {
-                    row.Status.Text = sec.Detectable > 0
-                        ? $"可检测 {sec.Detectable} · 可回写 {sec.Writable}"
-                        : "";
-                    row.Status.Foreground = Design.Res(ToneBrushKey(sec.Tone), Design.FallbackTextDim);
-                    // 说明放第二行：长句换行也不破坏右栏排版
-                    if (row.Note != null)
-                    {
-                        row.Note.Text = sec.Note;
-                        row.Note.Visibility = sec.Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                    }
-                });
+                    row.Note.Text = sec.Note;
+                    row.Note.Visibility = sec.Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
                 Bump();
-                Sleep(ct, 140);
+                await Task.Delay(140, ct);
             }
             foreach (var warn in warnings)
             {
                 if (ct.IsCancellationRequested) return;
                 var row = AddRow("⚠", "注意", false, "yellow");
-                ui.BeginInvoke(() =>
+                row.Status.Text = "注意";
+                row.Status.Foreground = Design.Res("WarnBrush", Design.FallbackWarn);
+                if (row.Note != null)
                 {
-                    row.Status.Text = "注意";
-                    row.Status.Foreground = Design.Res("WarnBrush", Design.FallbackWarn);
-                    if (row.Note != null)
-                    {
-                        row.Note.Text = warn;
-                        row.Note.Visibility = Visibility.Visible;
-                    }
-                });
+                    row.Note.Text = warn;
+                    row.Note.Visibility = Visibility.Visible;
+                }
                 Bump();
-                Sleep(ct, 120);
+                await Task.Delay(120, ct);
             }
 
-            // 收官：分母对齐分子，进度条强制走满（浮点余数不该吃掉最后 15%）
+            // 收官：分母对齐分子，进度条强制走满（浮点余数不该吃掉最后一段）
             doneSteps = totalSteps;
             Bump(0);
             SetProgressText($"体检完成 · 100% · {intro.Title}");
-            ui.BeginInvoke(() => buttons.Visibility = Visibility.Visible);
-        }
-
-        static void Sleep(CancellationToken ct, int ms)
-        {
-            for (int waited = 0; waited < ms; waited += 60)
-            {
-                if (ct.IsCancellationRequested) return;
-                Thread.Sleep(Math.Min(60, ms - waited));
-            }
+            buttons.Visibility = Visibility.Visible;
         }
 
 
-        rerun.Click += (_, _) => Task.Run(RunCheckupBackground);
+        rerun.Click += (_, _) => { cts?.Cancel(); _ = RunAsync(); };
         ok.Click += (_, _) => { cts?.Cancel(); win.Close(); };
 
         // 双保险启动：Loaded 正常触发时走这里；某些宿主环境（离屏/嵌套）Loaded
@@ -487,13 +465,13 @@ public static class ProjectCheckupDialog
             if (started) return;
             started = true;
             track.UpdateLayout();
-            Task.Run(RunCheckupBackground);
+            _ = RunAsync();
         }
-        win.Loaded += (_, _) => Task.Run(RunCheckupBackground);
+        win.Loaded += (_, _) => EnsureStarted();
         if (modal)
         {
             // ShowDialog 泵消息期间 Loaded 会触发；这里再兜底一次也无妨（防重入）
-            win.Loaded += (_, _) => Task.Run(RunCheckupBackground);
+            win.Loaded += (_, _) => EnsureStarted();
             win.ShowDialog();
         }
         else
@@ -515,7 +493,7 @@ public static class ProjectCheckupDialog
         typeBadge = new TextBlock
         {
             Foreground = Brushes.White,
-            FontSize = Design.FontSubtitle,
+            FontSize = 16,
             FontWeight = FontWeights.Bold,
         };
         typeBadge.SetValue(Control.PaddingProperty, new Thickness(Design.SpaceM, 4, Design.SpaceM, 4));
