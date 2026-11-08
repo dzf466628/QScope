@@ -127,13 +127,26 @@ public static class FrameworkWelcomeDialog
             (byte)Math.Min(255, accent.R * 0.55 + 255 * 0.45),
             (byte)Math.Min(255, accent.G * 0.55 + 255 * 0.45),
             (byte)Math.Min(255, accent.B * 0.55 + 255 * 0.45));
-        top.Children.Add(new TextBlock
+        // 名称行：品牌色圆点做标记，文字用标准白色——彩底染色的问题就是从这里消失的
+        var nameLine = new StackPanel { Orientation = Orientation.Horizontal };
+        nameLine.Children.Add(new Border
+        {
+            Width = 8,
+            Height = 8,
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(accentBright),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, Design.SpaceS, 0),
+        });
+        nameLine.Children.Add(new TextBlock
         {
             Text = fw.Name,
-            Foreground = new SolidColorBrush(accentBright),
+            Foreground = Design.Res("TextBrush", Design.FallbackText),
             FontSize = 15,
             FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
         });
+        top.Children.Add(nameLine);
         var versionText = new TextBlock
         {
             Text = "—",
@@ -200,14 +213,13 @@ public static class FrameworkWelcomeDialog
         DockPanel.SetDock(bottom, Dock.Bottom);
         inner.Children.Add(bottom);
 
-        // 卡片底色＝该框架品牌色（accent 与包清单 badgeColor 同值）的暗化实底：
-        // 深色窗里四色可辨、又不至于像色卡；边框与标题用品牌色的亮化版。
-        var cardBg = Color.FromRgb((byte)(accent.R * 0.40), (byte)(accent.G * 0.40), (byte)(accent.B * 0.40));
+        // 卡片底色回到深色面板，框架色改由「圆点 + 边框 + 按钮」表达——
+        // 文字在深色底上才是干净的白，不会被彩底染色
         var panel = new Border
         {
             CornerRadius = new CornerRadius(Design.RadiusL),
-            Background = new SolidColorBrush(cardBg),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(200, accent.R, accent.G, accent.B)),
+            Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(110, accent.R, accent.G, accent.B)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(Design.SpaceL),
             Child = inner,
