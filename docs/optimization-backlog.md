@@ -76,6 +76,7 @@
 | OPT-066 | acceptance_pyqt 三处脚本缺陷造成 3+1 个假红 | 测试 | 中 | **已完成（2026-11-08）** |
 | OPT-067 | 非致命 WebView2 子进程退出被写成「浏览器进程崩溃」 | Web | 低 | **已否决（2026-11-08 澄清：产品文案没问题，是测试脚手架打印用词不准，已改）** |
 | OPT-068 | CI 闸门加 `WebAcceptance`（防「验收工具自己坏死」） | 工程卫生 | 中 | **已完成（2026-11-08）** |
+| OPT-069 | 测试临时目录只增不减（%TEMP% 累积 1.2GB） | 工程卫生 | 中 | **已完成（2026-11-08）** |
 
 ---
 
@@ -2460,3 +2461,37 @@ UiSmoke / WpfSmoke / WpfHostSmoke 要真实 WPF 渲染与会话，托管 runner 
 **待定问题**：**尚未在真实 GitHub runner 上跑过一轮**。首次推上去若红，优先看两处：
 ① 找不到 `probe.js`（说明插件目录没跟着 publish）；② WebView2 初始化失败（runner 镜像差异）。
 两种情况日志里都会有明确一行，别先怀疑产品。
+
+## OPT-069 测试临时目录只增不减（已完成 2026-11-08）
+
+**动机**：跑完测试顺手看 `%TEMP%`，发现三类目录各 79 份、合计约 **1.2GB**：
+
+| 前缀 | 来源 | 单份 | 累积 |
+|---|---|---|---|
+| `qscope_websmoke_<guid>` | WebSmoke 主 WebView2 数据目录 | 5.4MB | 428MB |
+| `qscope_ws_url_<guid>` | WebSmoke「按网址打开」用例 | 5.6MB | 445MB |
+| `qscope_ws_udf_<guid>` | WebSmoke「同目录二次初始化」用例 | 4.3MB | 336MB |
+| `qscope-git-test-<8位>` | HostSmoke 的 git 集成用例 | 18KB | 2.1MB × 117 |
+
+产品本身没问题：`WebBridge` 用的是固定目录 `%APPDATA%\QScope\webview`，会被 WebView2 复用，
+不累积。问题全在测试脚手架。
+
+**根因（两个，都值得记）**：
+1. **WebSmoke** 每次运行都 `Guid.NewGuid()` 新建目录，三处都没有清理代码；
+2. **HostSmoke** 其实有 `finally { Directory.Delete(gitTmp, true); }`，但 git 的
+   `.git/objects/**` 全是**只读文件**，`Directory.Delete(recursive: true)` 抛
+   `UnauthorizedAccessException` 后被 `catch { }` 静默吞掉——**清理代码写了，从来没生效过**。
+   这类「有清理但被异常静默吃掉」比「没写清理」更难发现。
+
+**方案要点**：
+- WebSmoke：三处改成固定目录（`qscope_websmoke_data` / `qscope_ws_url_smoke` /
+  `qscope_ws_udf_smoke`）+ 运行前清空。冒烟本来就不能并行，固定名不引入新约束。
+- HostSmoke：新增 `ForceDeleteDir()`（递归清只读位再删），并在每次运行前清掉上次残留；
+  仍用 GUID 建目录——固定名在句柄未释放时会复用脏仓库，让断言失真。
+- README：修正「用 `grep "catch { }"` 找不到任何一处空的 catch」这句不实承诺，
+  如实写成 37 处一行式清理属降级、原因在语句本身。
+
+**验收方式**：HostSmoke 前后 `qscope-git-test-*` 计数 **118 -> 0**，`HOSTSMOKE PASS`；
+WebSmoke 重跑 `WEB_SMOKE PASS`，新目录只剩 3 个固定名。
+
+**待定问题**：历史残留（1.2GB）还在 `%TEMP%` 里，需要手动清一次；之后的运行不再增长。
