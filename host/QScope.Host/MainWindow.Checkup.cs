@@ -43,8 +43,10 @@ public partial class MainWindow : Window
             return;
         }
 
+        // kind（"web"）与包 id 后缀（"html"）不同名，做一次映射
+        var archSuffix = rec.Kind switch { "web" => "html", var k => k };
         var provider = ArchitectureRegistry.Descriptors
-            .Where(d => d.Manifest.Id.EndsWith("." + rec.Kind, StringComparison.OrdinalIgnoreCase))
+            .Where(d => d.Manifest.Id.EndsWith("." + archSuffix, StringComparison.OrdinalIgnoreCase))
             .OfType<ICheckupProvider>()
             .FirstOrDefault();
         if (provider == null)
@@ -73,7 +75,7 @@ public partial class MainWindow : Window
 
         Func<IReadOnlyList<UiNode>?> getTree = rec.Kind switch
         {
-            "html" => () =>
+            "web" => () =>
             {
                 var list = _web.RootList?.Cast<UiNode>().ToList();
                 return list is { Count: > 0 } ? list : null;
