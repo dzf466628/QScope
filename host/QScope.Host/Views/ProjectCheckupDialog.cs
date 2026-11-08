@@ -269,6 +269,10 @@ public static class ProjectCheckupDialog
             };
             refs.Status = status;
             refs.Note = note;
+            rows.Children.Add(refs.Root);
+            // 流式入场：淡入 + 轻微上浮
+            var fade = new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(280)));
+            refs.Root.BeginAnimation(UIElement.OpacityProperty, fade);
                 return refs;
             });
         }
@@ -358,6 +362,9 @@ public static class ProjectCheckupDialog
                 titleText.Text = intro.Title;
                 summaryText.Text = intro.Summary;
                 entryValue.Text = intro.Entry ?? "—";
+                // 三个数字先给真实终值（AnimateNumber 只是滚动特效，别依赖它显示）
+                fileValue.Text = intro.FileCount.ToString("N0");
+                lineValue.Text = intro.CodeLines.ToString("N0");
             });
             AnimateNumber(fileValue, intro.FileCount);
             AnimateNumber(lineValue, intro.CodeLines);
@@ -456,6 +463,7 @@ public static class ProjectCheckupDialog
             doneSteps = totalSteps;
             Bump(0);
             SetProgressText($"体检完成 · 100% · {intro.Title}");
+            ui.BeginInvoke(() => buttons.Visibility = Visibility.Visible);
         }
 
         static void Sleep(CancellationToken ct, int ms)
