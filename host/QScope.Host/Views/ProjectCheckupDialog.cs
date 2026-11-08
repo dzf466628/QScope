@@ -493,14 +493,14 @@ public static class ProjectCheckupDialog
         typeBadge = new TextBlock
         {
             Foreground = Brushes.White,
-            FontSize = 20,
+            FontSize = 13,
             FontWeight = FontWeights.Bold,
         };
-        typeBadge.SetValue(Control.PaddingProperty, new Thickness(18, 8, 18, 8));
+        typeBadge.SetValue(Control.PaddingProperty, new Thickness(10, 3, 10, 3));
         var badgeBorder = new Border
         {
             Child = typeBadge,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(6),
             Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x6E)),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, Design.SpaceM),
