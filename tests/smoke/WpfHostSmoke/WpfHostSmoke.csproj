@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WpfHostSmoke</AssemblyName>
+    <RootNamespace>WpfHostSmoke</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\host\QScope.Host\QScope.Host.csproj" />
+    <ProjectReference Include="..\..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+  </ItemGroup>
+
+  <Import Project="..\..\..\build\ArchPacks.targets" />
+
+</Project>

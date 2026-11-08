@@ -1,7 +1,7 @@
 # QScope 的提交闸门：构建 + Python 回归 + 网页验收。
 #
 # 为什么是这三样：
-#   · `dotnet build` 与 `tests/run_all.py` 都是**无界面**的，在 GitHub 托管 runner 上
+#   · `dotnet build` 与 `tests/unit/run_all.py` 都是**无界面**的，在 GitHub 托管 runner 上
 #     可以稳定跑（run_all 里已强制 QT_QPA_PLATFORM=offscreen）；
 #   · `WebAcceptance` 2026-11-08 加进来：它虽然起 WebView2，但用
 #     `--disable-gpu --use-angle=swiftshader` 软件渲染，**不依赖可见桌面**，
@@ -52,11 +52,11 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
-        run: python tests/run_all.py
+        run: python tests/unit/run_all.py
 
       - name: 网页验收（WebView2 + demo-web）
         # 软件渲染，不需要可见桌面；跑的是完整链路：加载 → DOM 枚举 → 定位/拾取 →
         # 实时改 → 副本上回写并校验。失败时会打印具体断言行与 probe.js 是否找到，
         # 先看那两行再怀疑产品。
         timeout-minutes: 5
-        run: .\tests\WebAcceptance\bin\Release\net8.0-windows\WebAcceptance.exe demo-web
+        run: .\tests\acceptance\WebAcceptance\bin\Release\net8.0-windows\WebAcceptance.exe demo-web

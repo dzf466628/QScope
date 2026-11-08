@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>WebAcceptance</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 与主壳同版本的内嵌浏览器 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 共享节点模型与分类层（ElementProfile / UiNodeFacts）来自 SDK -->
+    <ProjectReference Include="..\..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <!-- 网页回写器与定位器来自 HTML 功能包 -->
+    <ProjectReference Include="..\..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj" />
+    <Using Include="QScope.Sdk" />
+    <Using Include="QScope.Arch.Html" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 回写纯逻辑（无 WPF 依赖），直接链接主壳真实源码 -->
+    <!-- WebNode.CategoryLabel 用到的分类层：ElementProfile 已迁到 QScope.Sdk，见上方 ProjectReference -->
+  </ItemGroup>
+
+</Project>

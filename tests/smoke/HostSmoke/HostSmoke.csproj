@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>HostSmoke</AssemblyName>
+    <!-- 与主壳同版本：注册表用程序集版本校验功能包的 minShellVersion，
+         测试进程若报 1.0.0 会把 1.3.12 的包全部判为“需要更新的主壳”。 -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\..\VERSION').Trim())</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 共享节点模型与契约已迁到 SDK：改为引用程序集，不再链接源码 -->
+    <ProjectReference Include="..\..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <!-- 网页回写/定位/树合并已迁到 HTML 功能包 -->
+    <ProjectReference Include="..\..\..\plugins\QScope.Arch.Html\QScope.Arch.Html.csproj" />
+    <!-- 探针会话与残留进程清理已迁到 PyQt 功能包 -->
+    <ProjectReference Include="..\..\..\plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj" />
+    <ProjectReference Include="..\..\..\plugins\QScope.Arch.Android\QScope.Arch.Android.csproj" />
+    <Using Include="QScope.Sdk" />
+    <Using Include="QScope.Arch.Android" />
+    <Using Include="QScope.Arch.Html" />
+    <Using Include="QScope.Arch.PyQt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 直接链接主程序的真实源码，测的就是交付代码 -->
+    <!-- 残留探针清理判据：命令行匹配（大小写不敏感）与 PID 复核（启动时刻），
+         另加一条真进程的清理验证。 -->
+    <!-- 元素分类 → 面板段落（OPT-001 第 1 步）：已随 UiNode 迁到 QScope.Sdk，
+         这里通过 ProjectReference 使用，不再链接源码。 -->
+    <!-- PyQt 节点 → NodeFacts 的翻译（分类逻辑的输入）也已迁到 SDK。 -->
+    <!-- PyQt 树过滤（关键字/隐藏/内部窗口/类别）：从 MainWindow 抽出的纯逻辑，
+         四个条件叠加的行为靠这里的断言钉住。 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\UiTreeFilter.cs" Link="UiTreeFilter.cs" />
+    <!-- 弹窗与崩溃兜底：限流是纯时间逻辑（可喂时间戳）；自绘弹窗要能构造出来，
+         否则 ThemedDialog 会静默失败——用户看不到任何提示，只留一行日志。 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\CrashPopupThrottle.cs" Link="CrashPopupThrottle.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\AppLog.cs" Link="AppLog.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\Telemetry.cs" Link="Telemetry.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\GitIntegration.cs" Link="GitIntegration.cs" />
+    <!-- 安卓服务层已搬进功能包（plugins/QScope.Arch.Android）；测试直接引用该包，
+         不再链接宿主源码，避免两处路径维护。 -->
+    <Compile Include="..\..\..\host\QScope.Host\Views\ThemedDialog.cs" Link="ThemedDialog.cs" />
+    <!-- 工程库数据层：改动历史的解析与「回退」都在这一侧，必须真测 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\ProjectStore.cs" Link="ProjectStore.cs" />
+    <!-- 工程库分型走功能包注册表：链接真实实现，避免测试与交付走两套分型 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\ArchitectureRegistry.cs" Link="ArchitectureRegistry.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\ArchitectureInstaller.cs" Link="ArchitectureInstaller.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\Updater.cs" Link="Updater.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\PackUpdates.cs" Link="PackUpdates.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />
+    <!-- 功能包缺失时的降级实现：零依赖的纯接口类，直接链进来就能测 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\OfflineProbeSession.cs" Link="OfflineProbeSession.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\OfflineWebModeController.cs" Link="OfflineWebModeController.cs" />
+    <!-- 工程分型与超时工具已迁到 QScope.Sdk，通过 ProjectReference 使用 -->
+    <Compile Include="..\..\..\host\QScope.Host\Services\UiTreeExpansion.cs" Link="UiTreeExpansion.cs" />
+    <Compile Include="..\..\..\host\QScope.Host\Services\AppSettings.cs" Link="AppSettings.cs" />
+    <!-- 网页回写器的纯逻辑部分（不依赖 WebView2/WPF），可在无浏览器环境下真测：
+         CSS 规则解析、样式追加缩进、路径解析与编码识别都在这一侧。 -->
+    <!-- 网页 DOM 树模型与增量合并：新增节点的 Parent 链决定「展开祖先 + 定位」是否可用，
+         纯逻辑，可脱离浏览器验证。 -->
+    <!-- WebNode.CategoryLabel 依赖 WebNodeFacts → ElementProfile（OPT-006 树上类别徽标）。
+         链接主壳源码时这里必须同步加，漏了就是 CS0103，整个 HostSmoke 编不出来。 -->
+  </ItemGroup>
+
+  <!-- 测试进程也要有 plugins/<id>/ 布局：注册表按它与交付环境一致地加载功能包 -->
+  <Import Project="..\..\..\build\ArchPacks.targets" />
+</Project>

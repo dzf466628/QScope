@@ -7,20 +7,20 @@ chcp 65001 >nul
 
 set "EXE=host\QScope.Host\bin\Debug\net8.0-windows\QScope.exe"
 set "PROJ=host\QScope.Host\QScope.Host.csproj"
-set "SMOKE_EXE=tests\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe"
-set "SMOKE_PROJ=tests\HostSmoke\HostSmoke.csproj"
-set "WEB_SMOKE_EXE=tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe"
-set "WEB_SMOKE_PROJ=tests\WebSmoke\WebSmoke.csproj"
-set "WEB_ACC_EXE=tests\WebAcceptance\bin\Debug\net8.0-windows\WebAcceptance.exe"
-set "WEB_ACC_PROJ=tests\WebAcceptance\WebAcceptance.csproj"
-set "VP_SMOKE_EXE=tests\ViewportSmoke\bin\Debug\net8.0-windows\ViewportSmoke.exe"
-set "VP_SMOKE_PROJ=tests\ViewportSmoke\ViewportSmoke.csproj"
-set "UI_SMOKE_EXE=tests\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe"
-set "UI_SMOKE_PROJ=tests\UiSmoke\UiSmoke.csproj"
-set "WPF_SMOKE_EXE=tests\WpfSmoke\bin\Debug\net8.0-windows\WpfSmoke.exe"
-set "WPF_SMOKE_PROJ=tests\WpfSmoke\WpfSmoke.csproj"
-set "WPF_HOST_SMOKE_EXE=tests\WpfHostSmoke\bin\Debug\net8.0-windows\WpfHostSmoke.exe"
-set "WPF_HOST_SMOKE_PROJ=tests\WpfHostSmoke\WpfHostSmoke.csproj"
+set "SMOKE_EXE=tests\smoke\HostSmoke\bin\Debug\net8.0-windows\HostSmoke.exe"
+set "SMOKE_PROJ=tests\smoke\HostSmoke\HostSmoke.csproj"
+set "WEB_SMOKE_EXE=tests\smoke\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe"
+set "WEB_SMOKE_PROJ=tests\smoke\WebSmoke\WebSmoke.csproj"
+set "WEB_ACC_EXE=tests\acceptance\WebAcceptance\bin\Debug\net8.0-windows\WebAcceptance.exe"
+set "WEB_ACC_PROJ=tests\acceptance\WebAcceptance\WebAcceptance.csproj"
+set "VP_SMOKE_EXE=tests\smoke\ViewportSmoke\bin\Debug\net8.0-windows\ViewportSmoke.exe"
+set "VP_SMOKE_PROJ=tests\smoke\ViewportSmoke\ViewportSmoke.csproj"
+set "UI_SMOKE_EXE=tests\smoke\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe"
+set "UI_SMOKE_PROJ=tests\smoke\UiSmoke\UiSmoke.csproj"
+set "WPF_SMOKE_EXE=tests\smoke\WpfSmoke\bin\Debug\net8.0-windows\WpfSmoke.exe"
+set "WPF_SMOKE_PROJ=tests\smoke\WpfSmoke\WpfSmoke.csproj"
+set "WPF_HOST_SMOKE_EXE=tests\smoke\WpfHostSmoke\bin\Debug\net8.0-windows\WpfHostSmoke.exe"
+set "WPF_HOST_SMOKE_PROJ=tests\smoke\WpfHostSmoke\WpfHostSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
@@ -160,7 +160,7 @@ exit /b 0
 call :test_env
 if errorlevel 1 exit /b 1
 echo [QScope] Running Python regression tests...
-"%PYTHON_EXE%" "%ROOT%tests\run_all.py"
+"%PYTHON_EXE%" "%ROOT%tests\unit\run_all.py"
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
@@ -175,7 +175,7 @@ exit /b %RC%
 call :test_env
 if errorlevel 1 exit /b 1
 echo [QScope] Running injection end-to-end test...
-"%PYTHON_EXE%" "%ROOT%tests\e2e_injection.py"
+"%PYTHON_EXE%" "%ROOT%tests\acceptance\e2e_injection.py"
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
@@ -190,7 +190,7 @@ exit /b %RC%
 call :test_env
 if errorlevel 1 exit /b 1
 echo [QScope] Running multi-dialog probe regression (smoke_windows.py)...
-"%PYTHON_EXE%" "%ROOT%tests\smoke_windows.py"
+"%PYTHON_EXE%" "%ROOT%tests\smoke\smoke_windows.py"
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
@@ -398,7 +398,7 @@ if "%~2"=="" (
     exit /b 1
 )
 echo [QScope] Running PyQt full-chain acceptance...
-"%PYTHON_EXE%" "%ROOT%tests\acceptance_pyqt_project.py" "%~2"
+"%PYTHON_EXE%" "%ROOT%tests\acceptance\acceptance_pyqt_project.py" "%~2"
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (

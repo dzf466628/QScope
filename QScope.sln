@@ -9,15 +9,15 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QScope.Host", "host\QScope.
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{A7677D79-2A6B-4453-81D3-2BC2E13355F7}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HostSmoke", "tests\HostSmoke\HostSmoke.csproj", "{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HostSmoke", "tests\smoke\HostSmoke\HostSmoke.csproj", "{5E2D5C58-B1B3-4BE0-A75D-BF6248953538}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebSmoke", "tests\WebSmoke\WebSmoke.csproj", "{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebSmoke", "tests\smoke\WebSmoke\WebSmoke.csproj", "{C4A91D22-7E30-4F6B-9B58-2A1D6E8F0C93}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebAcceptance", "tests\WebAcceptance\WebAcceptance.csproj", "{E861C63D-02CA-4C3A-8B5A-EC08B0D9B5E4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebAcceptance", "tests\acceptance\WebAcceptance\WebAcceptance.csproj", "{E861C63D-02CA-4C3A-8B5A-EC08B0D9B5E4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ViewportSmoke", "tests\ViewportSmoke\ViewportSmoke.csproj", "{40402555-B6BD-4661-ACD7-C8B998B0BE45}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ViewportSmoke", "tests\smoke\ViewportSmoke\ViewportSmoke.csproj", "{40402555-B6BD-4661-ACD7-C8B998B0BE45}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UiSmoke", "tests\UiSmoke\UiSmoke.csproj", "{8A179AD5-7FE6-4566-B81D-548B4DF27E55}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UiSmoke", "tests\smoke\UiSmoke\UiSmoke.csproj", "{8A179AD5-7FE6-4566-B81D-548B4DF27E55}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "sdk", "sdk", "{30A22050-52B1-44DB-B44C-BCEF3DAC671E}"
 EndProject
@@ -33,9 +33,9 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QScope.Arch.Android", "plug
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QScope.Arch.Wpf", "plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj", "{0A313704-7109-444B-8E06-CF36375E83E2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WpfSmoke", "tests\WpfSmoke\WpfSmoke.csproj", "{3B948816-239F-4D17-964B-756FD42282E1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WpfSmoke", "tests\smoke\WpfSmoke\WpfSmoke.csproj", "{3B948816-239F-4D17-964B-756FD42282E1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WpfHostSmoke", "tests\WpfHostSmoke\WpfHostSmoke.csproj", "{86AB9CD4-AD6B-411B-BB36-CDBC2C1D42F7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WpfHostSmoke", "tests\smoke\WpfHostSmoke\WpfHostSmoke.csproj", "{86AB9CD4-AD6B-411B-BB36-CDBC2C1D42F7}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
