@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -17,8 +19,8 @@ namespace QScope.Host.Views;
 /// <summary>
 /// 启动后弹一次的「现在支持哪些框架」欢迎窗，720×430，卡片横向排布。
 ///
-/// 卡片集合**动态生成**：本地已安装 ∪ 远端可下载，新增框架包无需改这里，
-/// 打开窗口就会自动出现；超过窗口宽度时容器出横向滚动条（纵向禁滚）。
+/// 卡片集合动态生成：本地已安装 ∪ 远端可下载，新增框架包无需改这里；
+/// 超过窗口宽度的部分靠**6px 极窄横向滚动条**或**按住卡片区拖动**平移（纵向禁滚）。
 /// 状态每次打开自动检测：已装显示版本 + ✓，可下载给下载按钮（点了就地安装）。
 ///
 /// 版式：顶部标题 + 一行说明；中间横排卡片（深色面板底 + 品牌色圆点/边框/按钮，
@@ -40,6 +42,9 @@ public static class FrameworkWelcomeDialog
     /// <summary>未登记框架的回落色（中性灰紫）。</summary>
     private const string FallbackAccent = "#8E8EA0";
 
+    /// <summary>拖动卡片区期间置位——下载按钮据此忽略同一次鼠标松开（否则拖完就误触下载）。</summary>
+    private static bool DragMoved;
+
     public static void Show(Window? owner, AppSettings settings)
     {
         // ---- 顶部标题区 ----
@@ -59,7 +64,7 @@ public static class FrameworkWelcomeDialog
             Margin = new Thickness(0, Design.SpaceXs, 0, 0),
         });
 
-        // ---- 卡片区：横向流式，超出宽度出横向滚动条 ----
+        // ---- 卡片区：横向流式，超出宽度出极窄滚动条，也支持按住拖动 ----
         var cardsPanel = new StackPanel { Orientation = Orientation.Horizontal };
         var cardsScroll = new ScrollViewer
         {
@@ -67,6 +72,33 @@ public static class FrameworkWelcomeDialog
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             PanningMode = PanningMode.HorizontalOnly,
+        };
+        cardsScroll.Resources[typeof(ScrollBar)] = ThinScrollBar();
+
+        // 按住卡片区横向拖拽平移：移动超过 8px 才算拖，避免和下载按钮点击打架
+        Point? dragOrigin = null;
+        double dragStartOffset = 0;
+        cardsScroll.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            dragOrigin = e.GetPosition(cardsScroll);
+            dragStartOffset = cardsScroll.HorizontalOffset;
+            DragMoved = false;
+        };
+        cardsScroll.PreviewMouseMove += (_, e) =>
+        {
+            if (dragOrigin == null) return;
+            double dx = e.GetPosition(cardsScroll).X - dragOrigin.Value.X;
+            if (Math.Abs(dx) > 8) DragMoved = true;
+            if (!DragMoved) return;
+            cardsScroll.ScrollToHorizontalOffset(dragStartOffset - dx);
+            cardsScroll.Cursor = Cursors.SizeWE;
+        };
+        cardsScroll.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            dragOrigin = null;
+            cardsScroll.Cursor = Cursors.Arrow;
+            // 清标志放到下一轮消息：按钮的 Click 判定发生在同一轮
+            _ = cardsScroll.Dispatcher.BeginInvoke(() => DragMoved = false);
         };
 
         // ---- footer ----
@@ -117,7 +149,7 @@ public static class FrameworkWelcomeDialog
 
     /// <summary>
     /// 自动检测：本地已安装 ∪ 远端可下载 → 动态生成卡片。
-    /// 顺序：内置框架按登记顺序在前，其他按名称排后面。
+    /// 顺序：内置框架按登记顺序在前，其他按发现顺序排后面。
     /// </summary>
     private static async Task FillAsync(StackPanel cardsPanel)
     {
@@ -139,6 +171,13 @@ public static class FrameworkWelcomeDialog
         foreach (var id in installed.Keys.Concat(remoteById.Keys))
             if (!ids.Contains(id, StringComparer.OrdinalIgnoreCase))
                 ids.Add(id);
+
+        // 演示开关：QSCOPE_WELCOME_DEMO=1 时追加两张假卡（验证滚动条/拖动样式用）
+        if (Environment.GetEnvironmentVariable("QSCOPE_WELCOME_DEMO") == "1")
+        {
+            ids.Add("qscope.arch.demo1");
+            ids.Add("qscope.arch.demo2");
+        }
 
         cardsPanel.Children.Clear();
         foreach (var id in ids)
@@ -271,7 +310,7 @@ public static class FrameworkWelcomeDialog
         DockPanel.SetDock(bottom, Dock.Bottom);
         inner.Children.Add(bottom);
 
-        // 卡片：深色面板底 + 品牌色边框，固定宽度（横向滚动的前提）
+        // 卡片：深色面板底 + 品牌色边框，固定尺寸（横向滚动的前提）
         var panel = new Border
         {
             Width = 158,
@@ -329,7 +368,7 @@ public static class FrameworkWelcomeDialog
 
         target.MouseLeftButtonUp += async (_, _) =>
         {
-            if (busy) return;
+            if (busy || DragMoved) return;   // 拖拽结束的误触不下载
             SetBusy(true);
             label.Text = "下载中…";
             try
@@ -373,5 +412,41 @@ public static class FrameworkWelcomeDialog
             ? id["qscope.arch.".Length..]
             : id;
         return tail.Length == 0 ? id : char.ToUpperInvariant(tail[0]) + tail[1..];
+    }
+
+    /// <summary>
+    /// 极窄横向滚动条：6px 高的圆角滑块，无箭头按钮。
+    /// 用 XamlReader 解析模板——代码里的 FrameworkElementFactory 不能给 Track 挂子元素
+    /// （Track 不是 IAddChild），而 ScrollBar 会自动把模板里的 PART_Track 接上
+    /// Value/Maximum 等绑定，模板本身不用写。
+    /// </summary>
+    private static Style ThinScrollBar()
+    {
+        const string xaml = @"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+       TargetType='{x:Type ScrollBar}'>
+  <Setter Property='Height' Value='6'/>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='{x:Type ScrollBar}'>
+        <Grid Background='Transparent'>
+          <Track x:Name='PART_Track' IsDirectionReversed='False'>
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType='{x:Type Thumb}'>
+                    <Border CornerRadius='3' Background='#5AFFFFFF'/>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>";
+        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 }
