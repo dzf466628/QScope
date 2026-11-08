@@ -495,7 +495,7 @@ internal static class Program
                 wb.OnPatch += p => patchTcs.TrySetResult(p);
                 var patchLog = wb.WaitForLogAsync("PATCH_ALL:", 8000);
                 wb.SendCommand("PATCH_ALL");
-                bool gotLog = patchLog.Wait(TimeSpan.FromSeconds(9)) && patchLog.Result.Contains("PATCH_ALL:");
+                bool gotLog = patchLog.Wait(TimeSpan.FromSeconds(9)) && patchLog.Result?.Contains("PATCH_ALL:") == true;
                 var patch = patchTcs.Task.Wait(TimeSpan.FromSeconds(5)) ? patchTcs.Task.Result : null;
 
                 Check("写回：生成补丁事件", patch != null);
@@ -518,7 +518,7 @@ internal static class Program
 
                 var applyLog = wb.WaitForLogAsync("APPLY_", 8000);
                 wb.SendCommand("APPLY");
-                bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result.Contains("APPLY_OK");
+                bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result?.Contains("APPLY_OK") == true;
                 Check("写回：APPLY 成功", applied);
                 string wbXaml = File.ReadAllText(Path.Combine(tempRoot, "MainWindow.xaml"));
                 Check("写回：XAML 文件已更新", wbXaml.Contains("Text=\"回写测试\""));

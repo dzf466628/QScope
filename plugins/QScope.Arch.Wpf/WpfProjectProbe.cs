@@ -11,7 +11,7 @@ namespace QScope.Arch.Wpf;
 /// </summary>
 public sealed class WpfProjectProbe : IProjectProbe
 {
-    public int Priority => 20;   // PyQt 40 > WPF 20 > Android 10
+    public int Priority => 20;   // PyQt 40 > Html 30 > WPF 20 > Android 10
 
     private static readonly Regex UseWpf = new(@"<UseWPF>\s*true\s*</UseWPF>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);

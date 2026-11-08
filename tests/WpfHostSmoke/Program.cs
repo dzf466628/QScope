@@ -59,7 +59,7 @@ internal static class Program
         catch { }
 
         var projectsBackup = Directory.Exists(projectsDir)
-            ? Directory.GetFiles(projectsDir).ToDictionary(Path.GetFileName, File.ReadAllBytes)
+            ? Directory.GetFiles(projectsDir).ToDictionary(x => Path.GetFileName(x)!, File.ReadAllBytes)
             : new Dictionary<string, byte[]>();
 
         var app = new App();
@@ -190,7 +190,7 @@ internal static class Program
             var padNode = Flatten(roots).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
             var lastTree = (TreeSnapshot?)session.GetType()
                 .GetField("_lastTree", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(session);
-            var sessionPad = lastTree == null ? null : Flatten(lastTree.Windows).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
+            var sessionPad = lastTree == null ? null : Flatten(lastTree.Windows ?? Enumerable.Empty<UiNode>()).FirstOrDefault(n => n.ObjectName == "BtnPrimary");
             Check("面板：改内边距后保持", padChanged && padNode?.Padding == "20,6,20,6",
                 $"host={padNode?.Padding ?? "null"} probe={sessionPad?.Padding ?? "null"}");
 
@@ -213,7 +213,7 @@ internal static class Program
 
             var applyLog = session.WaitForLogAsync("APPLY_", 8000);
             session.SendCommand("APPLY");
-            bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result.Contains("APPLY_OK");
+            bool applied = applyLog.Wait(TimeSpan.FromSeconds(9)) && applyLog.Result?.Contains("APPLY_OK") == true;
             string xaml = File.ReadAllText(Path.Combine(temp, "MainWindow.xaml"));
             Check("宿主：写回包含新文本", applied && xaml.Contains("Text=\"面板改的\""), applied ? "no text" : "apply timeout");
             Check("宿主：写回包含新背景色", xaml.Contains("Background=\"#102030\""), "");
@@ -283,8 +283,9 @@ internal static class Program
 
     // ---------------- 反射与泵 ----------------
 
+    // 字段不存在时返回 null；调用方一律强制转换后使用，找不到就是测试失败——保持这个约定。
     private static object Field(object target, string name)
-        => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(target);
+        => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(target)!;
 
     private static void Set(object target, string name, object value)
         => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)?.SetValue(target, value);
@@ -393,7 +394,7 @@ internal static class Program
         return null;
     }
 
-    private static System.Windows.Controls.TextBox EditorFor(DependencyObject panel, string label)
+    private static System.Windows.Controls.TextBox? EditorFor(DependencyObject panel, string label)
     {
         foreach (var box in All<System.Windows.Controls.TextBox>(panel))
         {
