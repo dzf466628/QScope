@@ -1,7 +1,7 @@
 # QScope 分块说明
 
 > 目的：下一次优化时，先在这里定位"该改哪一块"，而不是从 4000 行的主窗口里翻。
-> 最后更新：2026-11-07（契约 v6，三包全部出壳）
+> 最后更新：2026-11-08（契约 v9，四个功能包：PyQt / HTML / WPF / Android）
 
 ## 0. 依赖规则（违反这三条就会退回"包和壳绑死"）
 
@@ -15,11 +15,12 @@
 
 | 块 | 位置 | 职责 | 不该放在这里 |
 |---|---|---|---|
-| 主壳 | `host/QScope.Host` | 窗口/菜单/树/属性/历史/工程库/MCP；三种模式的**呈现** | 架构专属的设备交互、CDP、adb、Python 探针细节 |
+| 主壳 | `host/QScope.Host` | 窗口/菜单/树/属性/历史/工程库/MCP；四种模式的**呈现** | 架构专属的设备交互、CDP、adb、Python 探针细节、启动钩子 |
 | SDK | `sdk/QScope.Sdk` | 契约、共享模型、纯算法、弹窗外壳 | 具体架构判断、文件系统副作用（安装器除外，它属于壳） |
 | PyQt 包 | `plugins/QScope.Arch.PyQt` | 探针进程、收树协议、残留清理 | 树渲染、属性面板、保存流程 |
 | HTML 包 | `plugins/QScope.Arch.Html` | WebView2/CDP、DOM 树、样式回写、补丁与撤销 | 右侧列布局、树控件 |
 | Android 包 | `plugins/QScope.Arch.Android` | adb、uiautomator、布局索引、XML 回写、构建安装、两个对话框 | 主窗口树/属性/截图标注的呈现 |
+| WPF 包 | `plugins/QScope.Arch.Wpf` | 启动钩子（`netstandard2.0`）、进程内探针（`net6.0-windows`）、XAML 回写、构建与启动 | 树渲染、属性面板、保存流程 |
 | 构建 | `build/` | 包整理（`ArchPacks.targets`）、打包（`pack-arch.ps1`）、安装器脚本 | 运行时代码 |
 | 测试 | `tests/` | 四套烟测 + Python 回归 + 夹具 | 生产逻辑 |
 
@@ -29,7 +30,7 @@
 |---|---|---|
 | `MainWindow.xaml(.cs)` | 布局、模式切换、打开工程、缩略图、MCP 路由。列宽规则：无浏览器/模拟器时属性列固定 360（可拖到 420 上限），树列吃剩余；浏览器/安卓模式树列固定、属性与画面按比例 | 只调 `IProbeSession` / `IWebModeController` / `IAndroidWorkspace` |
 | `MainWindow.AndroidWorkspace.cs` | 安卓**呈现**：树同步、截图、标注、触摸拾取回调 | 设备交互全部走 `_android`（门面） |
-| `MainWindow.Props.cs` | 属性面板；三种模式的分支 | 网页走 `_web`，安卓走 `_android`，PyQt 用本地树 |
+| `MainWindow.Props.cs` | 属性面板；四种模式的分支 | 网页走 `_web`，安卓走 `_android`，PyQt / WPF 用本地树（`_selected`，WPF 另有「WPF 样式」组：内边距/边框/阴影） |
 | `MainWindow.Mcp.cs` | MCP 工具分发 | 安卓快照走 `_android.WriteMcpTree` |
 | `Services/ArchitectureRegistry.cs` | 扫描、加载、能力查找、缺包原因 | 唯一知道"包在哪"的地方 |
 | `Services/ArchitectureInstaller.cs` | .qs 安装 / 卸载；卸载写 `.uninstalled-<id>` 墓碑，防构建重新拷包后复活 | 不加载程序集，只做文件与清单校验 |
@@ -42,6 +43,8 @@
 
 **① 启动**：`MainWindow` 构造 → `ArchitectureRegistry.Default` 扫 `plugins/*/arch.json`
 → 按能力接口创建 `IProbeSession` / `IWebModeController` / `IAndroidWorkspace`，失败则用 `Offline*`。
+> WPF 复用 `IProbeSession` 这条路（`IProbeEngineProvider.CreateProbeSession()`），
+> 只是 `RequiresPythonRuntime = false`——主壳据此隐藏解释器栏，"解释器"对进程内探针无意义。
 > 引擎是**窗口级常驻**，装/卸包必须重启才生效。
 
 **② 打开工程**：`OpenProjectRecord` 先查缺包（三种 kind 都拦）→ 切模式 → 恢复该工程的 UI 状态
@@ -62,7 +65,7 @@
 
 | 要改什么 | 动哪里 | 同步项 |
 |---|---|---|
-| 契约签名 | `sdk/QScope.Sdk/Contracts/*` | `ArchitectureApi.Version++`、三个 `arch.json`、UiSmoke 的「接口 vN」 |
+| 契约签名 | `sdk/QScope.Sdk/Contracts/*` | `ArchitectureApi.Version++`、四个 `arch.json`、UiSmoke 的「接口 vN」 |
 | 新增架构（复用现有引擎） | 新建 `plugins/<id>/`：清单 + `IProjectProbe` + 能力接口 | `ArchPacks.targets`、`pack-arch.ps1` 的 map/ValidateSet、HostSmoke 注册表断言 |
 | 新增交互模式 | SDK 定义引擎接口 + 主壳加驱动 | 同上，另加 `Offline*` 降级与缺包提示 |
 | 安卓设备交互 | `plugins/QScope.Arch.Android` | `IAndroidWorkspace`；宿主呈现保持不动 |
@@ -79,17 +82,36 @@
 | Python 并行偶发失败 | `test_writeback_adversarial` 偶发，单独跑必过 | 需要抓并行时的临时目录冲突证据 |
 | 安装包签名 | **用户明确暂不需要证书与哈希** | 暂不做 |
 
-## 6. 检查基线（2026-11-07 实测）
+## 6. 检查基线（2026-11-08 四框架实测）
 
 ```bat
 dotnet build QScope.sln -c Debug -warnaserror      :: 0 警告 0 错误
-tests\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe  :: 120 项
-QSCOPE_TEST_PYTHON=<python> tests\HostSmoke\...\HostSmoke.exe tests\fixtures\pyqt_demo  :: PASS（322 条 OK）
-tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe  :: PASS
-python tests\run_all.py                            :: 26/26
+tests\UiSmoke\bin\Debug\net8.0-windows\UiSmoke.exe  :: 140 项全过
+QSCOPE_TEST_PYTHON=<python> tests\HostSmoke\...\HostSmoke.exe tests\fixtures\pyqt_demo  :: PASS（353 条 OK）
+tests\WebSmoke\bin\Debug\net8.0-windows\WebSmoke.exe  :: PASS（210 项）
+tests\ViewportSmoke\bin\Debug\net8.0-windows\ViewportSmoke.exe  :: PASS
+tests\WebAcceptance\bin\Debug\net8.0-windows\WebAcceptance.exe demo-web  :: PASS（节点 46 / 可定位 46）
+tests\WpfSmoke\bin\Debug\net8.0-windows\WpfSmoke.exe  :: PASS（79 项）
+tests\WpfHostSmoke\bin\Debug\net8.0-windows\WpfHostSmoke.exe  :: PASS（35 项）
+python tests\e2e_injection.py                      :: PASS
+python tests\smoke_windows.py                      :: PASS
+python tests\acceptance_pyqt_project.py tests\fixtures\pyqt_demo  :: 33/33 PASS（连跑两次稳定）
+python tests\run_all.py                            :: TOTAL=28 FAILED=0（14.1s）
 ```
 
-注意：HostSmoke / WebSmoke / UiSmoke **不能并行**，会互相拖到超时；必须串行。
+> **安卓真机链路本次未验证**：本机没有 adb（PATH / ANDROID_HOME / `C:\Android\Sdk` 全无），
+> 也没有连接设备。已覆盖的是 HostSmoke 里的纯逻辑用例（android / android-ui / android-tree /
+> android-xml / android-index / android-input / android-build / android-file）——它们验证的是
+> 命令构造、dump 解析、XML 回写、索引与构建调用，**不验证真机行为**。
+> 要完整验收安卓，需要一台开了调试的设备 + adb。
+>
+> WPF 两个入口 2026-11-08 才加进 `QScope.sln`，此前只能手工 `dotnet run`。
+> 加进去后 `dotnet build -warnaserror` 立刻报出 **9 个被长期掩盖的编译错误**
+> （WpfHostSmoke 7 处 `CS8632`：项目是 `Nullable=disable` 却写了 `string?`；
+> WpfSmoke 2 处 `CS8602`：`Task.Wait` 返回 true 后直接解引用 `.Result`）。已全部修掉。
+> 教训：**没进解决方案的项目 = 没进警告闸门**。
+
+注意：HostSmoke / WebSmoke / UiSmoke / WpfSmoke / WpfHostSmoke **不能并行**，会互相拖到超时；必须串行。
 
 ## 7. MCP 与功能包的关系
 

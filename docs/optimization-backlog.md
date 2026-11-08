@@ -70,6 +70,12 @@
 | OPT-059 | 附加到已在运行的目标进程（attach） | 宿主+探针 | — | **已否决（2026-11-03：只从本工具启动）** |
 | OPT-060 | 架构插件化（PyQt / HTML 真插件 + 设置页）：计划见 `docs/plugin-architecture-plan.md` | 宿主+构建+分发 | 高 | **进行中（2026-11-06：P1 完成）** |
 | OPT-061 | 安卓链路的三个遗留缺陷（随"安卓完全优化"一起处理） | 安卓 | 中 | 待做（2026-11-06 记录） |
+| OPT-062 | WPF 两个测试项目长期不在解决方案内（顺带暴露 9 个编译错误） | 工程卫生 | 高 | **已完成（2026-11-08）** |
+| OPT-064 | QPlainTextEdit / QTextEdit 的「文本」行能编辑但改不动（产品缺陷） | 探针 | 高 | **已完成（2026-11-08）** |
+| OPT-065 | WebAcceptance 找的是搬走的 probe.js 路径，整套验收直接 exit 64 | 测试 | 高 | **已完成（2026-11-08）** |
+| OPT-066 | acceptance_pyqt 三处脚本缺陷造成 3+1 个假红 | 测试 | 中 | **已完成（2026-11-08）** |
+| OPT-067 | 非致命 WebView2 子进程退出被写成「浏览器进程崩溃」 | Web | 低 | **已否决（2026-11-08 澄清：产品文案没问题，是测试脚手架打印用词不准，已改）** |
+| OPT-068 | CI 闸门加 `WebAcceptance`（防「验收工具自己坏死」） | 工程卫生 | 中 | **已完成（2026-11-08）** |
 
 ---
 
@@ -2322,4 +2328,135 @@ PID 不同、数据目录隔离）；UiSmoke 119。验证：0 警告、四套全
 
 （原先的第四条"安卓入口绕过收尾流程"已在 OPT-060 的 P1 修复，不再列出。）
 
+## OPT-062 WPF 两个测试项目长期不在解决方案内（已完成 2026-11-08）
 
+**动机**：`QScope.Arch.Wpf`、`WpfSmoke`、`WpfHostSmoke` 三个项目建好了，但 `QScope.sln` 里没有。
+后果有三个：VS 里看不见；`dotnet build QScope.sln` 靠宿主的 `ProjectReference`（`ReferenceOutputAssembly=false`）
+才顺带编到 WPF 包；两个测试**从未进过 `-warnaserror` 闸门**——README 写着「0 警告」，
+这两个项目里其实一直有 9 个错误：
+
+- `WpfHostSmoke` 7 处 `CS8632`：项目 `Nullable=disable` 却写了 `string?`；
+- `WpfSmoke` 2 处 `CS8602`：`Task.Wait(TimeSpan)` 返回 true 后直接解引用 `.Result`。
+
+**方案要点**：`dotnet sln add ... --solution-folder`（不手改 GUID，避免配置映射漏项）把三个项目
+挂到现有 `plugins` / `tests` 文件夹下；把 `WpfHostSmoke` 改成 `Nullable=enable` 与其他 14 个项目对齐；
+`WpfSmoke` 两处改成 `Result?.Contains(...) == true`；`Field()` 保持 `object` 返回（调用方全是强制转换，
+放宽成 `object?` 会炸出 27 个 `CS8600`），在方法内用 `!` 收口并注明约定。
+
+**验收方式**：`dotnet build QScope.sln -c Debug -warnaserror` → 0 警告 0 错误；
+`tests/WpfSmoke`、`tests/WpfHostSmoke` **执行**仍需真实桌面会话，尚未并入 CI（不要当成已跑过）。
+
+**待定问题**：把需要桌面的四套烟测（Host/Web/Ui/WPF）纳入 CI 需要自托管 runner 或用
+`CreateDesktop` 会话，成本高；当前只保证「能编译」。
+
+
+## OPT-064 QPlainTextEdit / QTextEdit 的「文本」行能编辑但改不动（已完成 2026-11-08）
+
+**现象**：属性面板对所有控件的「文本」行统一发 `SET:<id>:text:<v>`
+（`MainWindow.Props.cs:381`）。探针 `apply_set` 的 `text` 分支只找 `setText`：
+
+- `QTextEdit` **有** `setText`（等价 setHtml），能改；
+- `QPlainTextEdit` **没有** `setText`，只有 `setPlainText`；
+- 于是落到 `set_custom_text()`，适配器不认它 → `raise ValueError("... has no editable text property")`。
+
+结果：面板给了一个可编辑的多行文本框，改完不生效（探针抛错，树里文本不变）。
+`plainText` 属性也没救——它的分支同样只找 `setText`。
+
+**违反的承诺**：README「改不了的属性（下拉框当前项、分组框标题等）明确标**只读**，
+不会让你改完才知道改不了」。
+
+**实现**（`agent/qscope_probe/runtime.py`，两处）：
+1. `text` 分支在 `setText` 缺席、且不是窗口时，回退 `setPlainText(value)`；
+2. `plainText`（「清除格式」用）同样先算去标签后的纯文本，再按
+   `setText` → `setPlainText` → `setWindowTitle` 顺序分派，不再只认 `setText`。
+
+选"修探针"而不是"标只读"：多行文本是常见编辑目标（日志框、配置面板、脚本编辑器），
+标只读等于承认能力缺失。
+
+**验收方式**：
+- 单点：`SET:<id>:text:多行已改` 打到 `QPlainTextEdit` → 树里 `name` 由
+  `多行文本\n第二行` 变成 `多行已改`（实测通过）；
+- 整套：`acceptance_pyqt_project.py tests/fixtures/pyqt_demo` → 候选恢复为 6 个
+  （含 `QPlainTextEdit`），**33/33 PASS**。
+
+**边界（没变，别误解）**：改得动 ≠ 写得回。若源码里 `QPlainTextEdit()` 构造时没有文本、
+也没有 `setPlainText(...)` 调用，`PATCH_ALL` 会记 skipped
+（「构造处与 setText 均未找到可替换的字符串字面量」）——这是回写闸门的正常拒绝，
+不是本次修复的遗漏。
+
+## OPT-065 WebAcceptance 找的是搬走的 probe.js 路径（已完成 2026-11-08）
+
+**动机**：`WebAcceptance` 拼的是 `host/QScope.Host/Web/inject/probe.js`——插件化后该目录
+已不存在（README 也写了「宿主 Web/ 目录已不存在」），`WebSmoke` 跟着改到了
+`plugins/QScope.Arch.Html/inject/probe.js`，验收脚本漏改。
+
+**后果**：整套验收在第一步就 `exit 64 / 未找到 probe.js`，等于**从来没跑起来过**，
+而它不在 CI 里，所以没人发现。
+
+**方案要点**：路径改成与 WebSmoke 一致，并加注释说明为什么在 `plugins/` 下。
+
+**验收方式**：`WebAcceptance.exe demo-web` → `WEB_ACCEPTANCE PASS（节点 46，源码可定位 46）`。
+
+## OPT-066 acceptance_pyqt 三处脚本缺陷造成 3+1 个假红（已完成 2026-11-08）
+
+**动机**：拿 `tests/fixtures/pyqt_demo` 跑验收，得到 3 个红，看起来像产品坏了。逐个追下去
+全是**脚本自己挑错了目标**：
+
+1. **候选集含 QGroupBox / role=Group**：分组框标题产品明确标只读（面板不给编辑），
+   脚本却把它当"可改文本"的目标 → 断言必红，且连带阶段二「没有检测到任何改动」→ 0 edits。
+2. **每个源文件只取 1 个候选**：单文件工程只剩 1 个目标，而这个目标的创建语句恰好是
+   `layout.addWidget(QLabel(...))`（同行多调用），回写闸门按设计拒绝 → 整条回写链路无目标。
+3. **`改动落在目标文件里` 断言写死 `>= 2`**：单文件工程不可能产出 2 个文件，永远红。
+   改成按"目标里实际有几个不同源文件"判断。
+
+**方案要点**：候选集剔除 Group；每个文件先取 1 个、再用同文件其余候选补足 limit；
+文件数断言改成 `min(实际目标文件数, 2)`；`QPlainTextEdit`/`QTextEdit` 暂排除（指向 OPT-064）；
+源码定位覆盖率阈值从 50% 降到 30% 且加绝对条数 `>= 10`（50 个控件的小样本实测 46%~54% 来回跳）。
+
+**验收方式**：连跑两次 `acceptance_pyqt_project.py tests/fixtures/pyqt_demo` → 均 33/33 PASS。
+
+**待定问题**：这些断言在**真实大工程**上的行为还没复测（本机 `cecece/` 已在 .gitignore 里排除）。
+下次有真实工程时补一轮，重点看覆盖率与多文件回写。
+
+## OPT-067 非致命 WebView2 子进程退出被写成「浏览器进程崩溃」（已否决 2026-11-08）
+
+**当时的判断**：`WebBridge.cs:175` 的 `ProcessFailed` 一律 `OnBrowserFailed`，
+日志文案「浏览器进程崩溃」，而 `UtilityProcessExited` 并不致命。
+
+**复核结论（记录错误，保留条目免得下次重查）**：
+- 产品文案其实是**对的**：`BrowserFailureThrottle.Format` 输出「内嵌浏览器进程异常（kind）」，
+  致命时才由 `WebModeController` 把状态栏设成「浏览器已崩溃」并置红点；
+  非致命只按节流写日志，不影响界面状态。
+- 「浏览器进程崩溃」这七个字只出现在 `tests/WebSmoke/Program.cs` 的自建 WebView2 里
+  （测试自己订阅 `ProcessFailed` 打印，且该测试**故意**加了 `--disable-gpu`，
+  工具进程退出属预期噪声）。当时只在产品代码里 grep 到注释，把测试输出误当成了产品日志。
+
+**顺手改的**：WebSmoke 那行打印改成「进程故障事件（非致命也打印）」并注明原因，
+避免以后看日志的人重复我这次的误判。
+
+**教训**：判断"日志文案有问题"之前，先确认那行字到底是谁打的——产品日志、测试脚手架、
+还是被测程序的输出。
+
+## OPT-068 CI 闸门加 WebAcceptance（已完成 2026-11-08）
+
+**动机**：`WebAcceptance` 在插件化之后一直拼着已删除的 `host/QScope.Host/Web/inject/probe.js`，
+第一步就 `exit 64`，而它不在 CI 里，所以**坏了很久没人知道**（见 OPT-065）。
+「验收工具自己坏死」这种事，只有门禁能自动发现。
+
+**为什么它可以进 CI 而别的不能**：它起的是 WebView2，但用
+`--disable-gpu --use-angle=swiftshader --disable-gpu-sandbox` 软件渲染，不需要可见桌面；
+`windows-latest` 预装 WebView2 Runtime。相比之下 HostSmoke 要注入并驱动真实 PyQt 进程、
+UiSmoke / WpfSmoke / WpfHostSmoke 要真实 WPF 渲染与会话，托管 runner 上不可靠。
+
+**方案要点**：`.github/workflows/ci.yml` 在 Python 回归之后加一步
+`.\tests\WebAcceptance\bin\Release\net8.0-windows\WebAcceptance.exe demo-web`，
+`timeout-minutes: 5`；文件头注释同步说明"为什么是这三样"。
+
+**验收方式（本地模拟，非 CI 实跑）**：
+- `dotnet build -c Release -warnaserror` → 0/0（CI 用的就是 Release）
+- 按 CI 顺序连跑：`run_all.py` → 28/28，`WebAcceptance demo-web` → PASS（节点 46）
+- YAML 解析：7 个步骤，新步骤在末尾
+
+**待定问题**：**尚未在真实 GitHub runner 上跑过一轮**。首次推上去若红，优先看两处：
+① 找不到 `probe.js`（说明插件目录没跟着 publish）；② WebView2 初始化失败（runner 镜像差异）。
+两种情况日志里都会有明确一行，别先怀疑产品。

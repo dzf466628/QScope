@@ -1,6 +1,6 @@
 # 架构扩展点（端口清单）
 
-> 目的：主壳不认识 PyQt / 网页 / 安卓 的具体类型，只认下面这些接口。
+> 目的：主壳不认识 PyQt / 网页 / WPF / 安卓 的具体类型，只认下面这些接口。
 > **新增一个架构 = 加一个功能包 + 在注册表加一行**，不改主壳的分支。
 > 每加/改一个端口，就把 `ArchitectureApi.Version` +1，并同步发新包。
 
@@ -73,6 +73,12 @@ plugins/
     mcp.json                              ← 包自带的 MCP 工具声明（android_tap）
     QScope.Arch.Android.dll
     QRCoder.dll                           ← 仅本包用的第三方依赖
+  qscope.arch.wpf/
+    arch.json
+    QScope.Arch.Wpf.dll
+    agent/
+      hooks/QScope.Arch.Wpf.Hook.dll      ← 启动钩子（netstandard2.0，由 DOTNET_STARTUP_HOOKS 加载）
+      probe/QScope.Arch.Wpf.Probe.dll     ← 进程内探针（net6.0-windows，钩子反射调用 Install()）
   qscope.design-md/
     design-md/                            ← 可选资源（不是架构包，扫描器不认识它）
 ```
@@ -107,8 +113,12 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
                     IProbeSession / IWebModeController（常驻，跨工程复用）
 ```
 
-**优先级语义**：数字大的先问。当前 `PyQt=40` > `Html=30` > `Android=10`（目录里既有 `main.py`
+**优先级语义**：数字大的先问。当前 `PyQt=40` > `Html=30` > `Wpf=20` > `Android=10`（目录里既有 `main.py`
 又有 `index.html` 时按 PyQt 算——历史行为，拆包不能变）。
+
+> **两种探针形态**：PyQt 是**外部进程注入**（`python main.py` + `PYTHONPATH` 指向 agent 目录）；
+> WPF 是**进程内注入**（`DOTNET_STARTUP_HOOKS` 挂钩子，钩子反射加载探针 dll）。
+> 两者都实现 `IProbeSession`，主壳不需要区分——差别只在包自己 `RequiresPythonRuntime` 的取值。
 
 ---
 
@@ -140,6 +150,10 @@ arch.json ──► ArchitectureManifest ──► ArchitectureRegistry.Descript
 11. **包要自带运行时依赖/资源**：第三方 dll 直接作为包引用随 publish 进包（如 QRCoder、WebView2）；
     脚本类资源（如 PyQt 的 `agent\` 探针）在 `pack-arch.ps1` 加包名分支拷入，并在
     `ArchPacks.targets` 给开发态补同样的复制。
+12. **要多程序集（如钩子 + 探针）**：子项目单独建，TFM 可以不同（WPF 的钩子是 `netstandard2.0`、
+    探针是 `net6.0-windows`——钩子要和目标进程的运行时都兼容）。`pack-arch.ps1` 里有
+    `if ($manifest.id -eq "qscope.arch.wpf")` 这样的分支把两个产物拷到 `agent/hooks` 与 `agent/probe`；
+    主包 csproj 用 `ProjectReference` 保证构建顺序，但不引用它们的类型。
 
 ### 常见坑
 
