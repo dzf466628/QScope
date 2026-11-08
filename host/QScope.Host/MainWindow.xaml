@@ -279,6 +279,7 @@
                 </MenuItem>
 
                 <MenuItem Header="工具" SubmenuOpened="ToolsMenu_Opened">
+                    <MenuItem Header="工程体检…" Click="MenuCheckup_Click"/>
                     <MenuItem Header="支持的架构…" Click="MenuArchitectures_Click"/>
                     <MenuItem Header="MCP 接入…" Click="MenuMcp_Click"/>
                     <MenuItem Header="连接 Android 设备…" Click="MenuAndroidConnect_Click"/>

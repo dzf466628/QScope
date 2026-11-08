@@ -29,8 +29,14 @@ public sealed class PyQtProjectProbe : IProjectProbe
 /// PyQt 功能包的描述符：主壳靠它把 PyQt 工程收进工程库、显示徽标。
 /// 清单来自包内 `arch.json`（嵌入资源），与打包脚本共用同一份。
 /// </summary>
-public sealed class PyQtArchitecture : IArchitectureDescriptor, IProbeEngineProvider
+public sealed class PyQtArchitecture : IArchitectureDescriptor, IProbeEngineProvider, ICheckupProvider
 {
+    public ICheckupProvider Checkup { get; } = new PyQtCheckup();
+
+    public void ScanStatic(string projectRoot, CheckupIntro intro) => Checkup.ScanStatic(projectRoot, intro);
+    public List<CheckupSection> SectionsFromTree(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.SectionsFromTree(tree, projectRoot);
+    public List<string> Warnings(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.Warnings(tree, projectRoot);
+
     public ArchitectureManifest Manifest { get; } = LoadManifest();
 
     public IProjectProbe Prober { get; } = new PyQtProjectProbe();

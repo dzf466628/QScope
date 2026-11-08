@@ -21,13 +21,27 @@ public sealed class AndroidProjectProbe : IProjectProbe
 }
 
 /// <summary>安卓功能包描述符：清单读嵌入的 arch.json，引擎由 <see cref="IAndroidEngineProvider"/> 提供。</summary>
-public sealed class AndroidArchitecture : IArchitectureDescriptor, IAndroidEngineProvider, IMcpCommandHandler
+public sealed class AndroidArchitecture : IArchitectureDescriptor, IAndroidEngineProvider, IMcpCommandHandler, ICheckupProvider
 {
+
+    public ICheckupProvider Checkup { get; }
+
+
+    public void ScanStatic(string projectRoot, CheckupIntro intro) => Checkup.ScanStatic(projectRoot, intro);
+    public List<CheckupSection> SectionsFromTree(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.SectionsFromTree(tree, projectRoot);
+    public List<string> Warnings(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.Warnings(tree, projectRoot);
+
     public ArchitectureManifest Manifest { get; } = LoadManifest();
 
     public IProjectProbe Prober { get; } = new AndroidProjectProbe();
 
     private AndroidWorkspaceFacade? _facade;
+
+    public AndroidArchitecture()
+    {
+        Checkup = new AndroidCheckup(() => _facade);
+    }
+
 
     public IAndroidWorkspace CreateAndroidWorkspace(IHostServices host)
         => _facade ??= new AndroidWorkspaceFacade(host);

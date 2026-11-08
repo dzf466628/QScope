@@ -27,8 +27,14 @@ public sealed class HtmlProjectProbe : IProjectProbe
 /// 清单直接从包内 `arch.json`（嵌入资源）读取，不在代码里另抄一份 id/版本——
 /// 打包脚本和功能包读同一份文件，抄错导致的"装上了但主壳认不出"从源头消失。
 /// </summary>
-public sealed class HtmlArchitecture : IArchitectureDescriptor, IWebEngineProvider
+public sealed class HtmlArchitecture : IArchitectureDescriptor, IWebEngineProvider, ICheckupProvider
 {
+    public ICheckupProvider Checkup { get; } = new WebCheckup();
+
+    public void ScanStatic(string projectRoot, CheckupIntro intro) => Checkup.ScanStatic(projectRoot, intro);
+    public List<CheckupSection> SectionsFromTree(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.SectionsFromTree(tree, projectRoot);
+    public List<string> Warnings(IReadOnlyList<UiNode>? tree, string projectRoot) => Checkup.Warnings(tree, projectRoot);
+
     public ArchitectureManifest Manifest { get; } = LoadManifest();
 
     public IProjectProbe Prober { get; } = new HtmlProjectProbe();

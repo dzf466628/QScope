@@ -36,6 +36,12 @@ public class AppSettings
     /// 但仍希望自动检查更新；两者绑在一起会让「不想看欢迎页」变成「也不再提醒有新版本」。
     /// </summary>
     public bool FrameworkWelcomeDismissed { get; set; }
+
+    /// <summary>
+    /// 已做过开箱体检的工程（kind|路径 指纹）。同一工程只自动弹一次体检——
+    /// 不存体检结果本身：工程随时会改，禁区清单每次现算。
+    /// </summary>
+    public List<string> CheckupDone { get; set; } = new();
     /// <summary>首页（工程库）自己的窗口尺寸，与各工程的布局分开记。</summary>
     public double? HomeLeft { get; set; }
     public double? HomeTop { get; set; }

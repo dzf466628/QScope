@@ -492,6 +492,7 @@ public partial class MainWindow : Window, IHostServices
         if (!string.IsNullOrEmpty(entry)) rec.Entry = entry;
         ProjectStore.Save(rec);
         OpenProjectRecord(ProjectStore.Load(folder)!);
+        MaybeAutoCheckup(folder, kind);
     }
 
     /// <summary>
