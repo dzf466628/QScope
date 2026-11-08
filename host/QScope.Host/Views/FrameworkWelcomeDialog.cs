@@ -29,10 +29,10 @@ public static class FrameworkWelcomeDialog
 
     private static readonly Framework[] Frameworks =
     {
-        new("qscope.arch.html", "Web", "#5AC8FA", "HTML / CSS 页面"),
-        new("qscope.arch.pyqt", "PyQt", "#3DD68C", "Python + Qt 窗口"),
-        new("qscope.arch.wpf", "WPF", "#B9A6FF", "C# + XAML 桌面"),
-        new("qscope.arch.android", "Android", "#7ED321", "真机布局 XML"),
+        new("qscope.arch.html", "Web", "#C2410C", "HTML / CSS 页面"),
+        new("qscope.arch.pyqt", "PyQt", "#3776AB", "Python + Qt 窗口"),
+        new("qscope.arch.wpf", "WPF", "#512BD4", "C# + XAML 桌面"),
+        new("qscope.arch.android", "Android", "#2E7D32", "真机布局 XML"),
     };
 
     public static void Show(Window? owner, AppSettings settings)
@@ -122,10 +122,15 @@ public static class FrameworkWelcomeDialog
         var top = new StackPanel();
         var bottom = new StackPanel();
 
+        var accent = (Color)ColorConverter.ConvertFromString(fw.Accent);
+        var accentBright = Color.FromRgb(
+            (byte)Math.Min(255, accent.R * 0.55 + 255 * 0.45),
+            (byte)Math.Min(255, accent.G * 0.55 + 255 * 0.45),
+            (byte)Math.Min(255, accent.B * 0.55 + 255 * 0.45));
         top.Children.Add(new TextBlock
         {
             Text = fw.Name,
-            Foreground = Design.Res("TextBrush", Design.FallbackText),
+            Foreground = new SolidColorBrush(accentBright),
             FontSize = 15,
             FontWeight = FontWeights.Bold,
         });
@@ -154,7 +159,7 @@ public static class FrameworkWelcomeDialog
         status = new TextBlock
         {
             Text = "",
-            Foreground = Design.Res("OkBrush", Design.FallbackOk),
+            Foreground = new SolidColorBrush(accentBright),
             FontSize = Design.FontCaption,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
@@ -164,7 +169,7 @@ public static class FrameworkWelcomeDialog
 
         // 自绘按钮：Button 会被 App 级样式接管（默认 chrome 就是那坨浅蓝），
         // Border + 文字自己画，悬停变实底，外观完全可控
-        var accentColor = (Color)ColorConverter.ConvertFromString(fw.Accent);
+        var accentColor = accentBright;
         downloadLabel = new TextBlock
         {
             Text = "下载",
@@ -195,13 +200,14 @@ public static class FrameworkWelcomeDialog
         DockPanel.SetDock(bottom, Dock.Bottom);
         inner.Children.Add(bottom);
 
-        // 卡片底色直接用框架色（低透明度铺底、边框加深一点），不再用顶部彩条
-        var accent = (Color)ColorConverter.ConvertFromString(fw.Accent);
+        // 卡片底色＝该框架品牌色（accent 与包清单 badgeColor 同值）的暗化实底：
+        // 深色窗里四色可辨、又不至于像色卡；边框与标题用品牌色的亮化版。
+        var cardBg = Color.FromRgb((byte)(accent.R * 0.40), (byte)(accent.G * 0.40), (byte)(accent.B * 0.40));
         var panel = new Border
         {
             CornerRadius = new CornerRadius(Design.RadiusL),
-            Background = new SolidColorBrush(Color.FromArgb(26, accent.R, accent.G, accent.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(92, accent.R, accent.G, accent.B)),
+            Background = new SolidColorBrush(cardBg),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(200, accent.R, accent.G, accent.B)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(Design.SpaceL),
             Child = inner,
@@ -230,7 +236,6 @@ public static class FrameworkWelcomeDialog
             {
                 if (versionLabel != null) versionLabel.Text = manifest.Version;
                 status.Text = "✓ 已安装";
-                status.Foreground = Design.Res("OkBrush", Design.FallbackOk);
                 status.Visibility = Visibility.Visible;
                 if (download != null) download.Visibility = Visibility.Collapsed;
                 continue;
@@ -287,7 +292,6 @@ public static class FrameworkWelcomeDialog
                     ArchitectureRegistry.Reload();
                     target.Visibility = Visibility.Collapsed;
                     statusText.Text = "✓ 已安装（重启后生效）";
-                    statusText.Foreground = Design.Res("OkBrush", Design.FallbackOk);
                     statusText.Visibility = Visibility.Visible;
                     if (verLabel != null) verLabel.Text = pack.Version;
                 }
