@@ -267,12 +267,24 @@ public partial class MainWindow : Window, IHostServices
         // 列尺寸变化（拖分隔条/拉窗口）时重算预设的等比缩放
         BrowserBorder.SizeChanged += (_, _) => ApplyViewport();
 
-        // 启动 3 秒后静默检查更新（可关）：延迟是因为刚开机网络/代理未必就绪
+        // 启动 3 秒后静默检查更新（可关）：延迟是因为刚开机网络/代理未必就绪。
+        //
+        // 更新检查**最多等 6 秒**：HttpClient 的超时是 30 秒，内网 NAS 不在线或断网时
+        // 会一直等到超时。欢迎窗排在这条链子后面，实测就是"启动后三十几秒什么都不弹"。
+        // 超时后先弹欢迎窗，更新结果只写日志，避免两个模态窗叠在一起。
         Loaded += async (_, _) =>
         {
-            if (!_settings.AutoCheckUpdates) return;
-            await Task.Delay(3000);
-            await AutoCheckUpdateAsync();
+            if (_settings.AutoCheckUpdates)
+            {
+                await Task.Delay(3000);
+                var check = AutoCheckUpdateAsync();
+                if (await Task.WhenAny(check, Task.Delay(6000)) != check)
+                {
+                    _suppressUpdatePopup = true;
+                    AppendLog("更新检查超过 6 秒，先显示框架欢迎窗（结果稍后只记日志）");
+                }
+            }
+            ShowFrameworkWelcomeIfNeeded();
         };
 
         // ---- Ctrl+Z：撤销上一条改动（目前网页模式支持，见 OPT-003） ----
@@ -988,6 +1000,9 @@ public partial class MainWindow : Window, IHostServices
             : null;
 
     /// <summary>启动 3 秒后的静默检查：失败只写日志（刚开机网络未必就绪），发现新版才弹窗。</summary>
+    /// <summary>更新检查超时后置位：此后再查到新版本也只记日志，不再叠一个模态窗到欢迎窗上。</summary>
+    private bool _suppressUpdatePopup;
+
     private async Task AutoCheckUpdateAsync()
     {
         try
@@ -996,12 +1011,31 @@ public partial class MainWindow : Window, IHostServices
             if (found != null)
             {
                 AppendLog($"发现新版本 v{found.Value.VersionText}，可在「帮助 → 检查更新」里安装");
+                if (_suppressUpdatePopup) return;
                 Views.UpdateDialog.Show(this, found.Value.VersionText, found.Value.Url, PendingChangesGuard);
             }
         }
         catch (Exception ex)
         {
             AppendLog("自动检查更新失败（不影响使用）：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 启动后弹一次「现在支持哪些框架、还能下载哪些」。
+    /// 用户勾过「下次不再弹出」就跳过；打开失败只记日志，绝不因为一个欢迎页挡在启动路径上。
+    /// </summary>
+    private void ShowFrameworkWelcomeIfNeeded()
+    {
+        if (_settings.FrameworkWelcomeDismissed) return;
+        try
+        {
+            Services.Telemetry.Track("弹出框架欢迎窗");
+            Views.FrameworkWelcomeDialog.Show(this, _settings);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("框架欢迎窗没弹出来（不影响使用）：" + ex.Message);
         }
     }
 

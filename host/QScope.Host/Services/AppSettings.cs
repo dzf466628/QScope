@@ -28,6 +28,14 @@ public class AppSettings
 
     /// <summary>启动后自动检查更新（3 秒延迟）。默认开：更新是静默检查，发现新版才弹窗。</summary>
     public bool AutoCheckUpdates { get; set; } = true;
+
+    /// <summary>
+    /// 「支持的框架」欢迎窗不再弹出。
+    ///
+    /// 为什么单独一个开关而不是复用 AutoCheckUpdates：用户可能想关掉欢迎窗，
+    /// 但仍希望自动检查更新；两者绑在一起会让「不想看欢迎页」变成「也不再提醒有新版本」。
+    /// </summary>
+    public bool FrameworkWelcomeDismissed { get; set; }
     /// <summary>首页（工程库）自己的窗口尺寸，与各工程的布局分开记。</summary>
     public double? HomeLeft { get; set; }
     public double? HomeTop { get; set; }

@@ -37,20 +37,31 @@ public static class ArchitecturesDialog
             Margin = new Thickness(0, 0, 0, 8),
         });
 
-        var grid = new UniformGrid { Columns = 2 };
-        body.Children.Add(TopBar(owner, grid));
-        body.Children.Add(grid);
+        // 一行一个：卡片里承载了版本/依赖/接口/动作，两列时每一列只有 290px，
+        // 中文名 + 版本号经常折行。单列后横向空间翻倍，信息一眼扫完。
+        var list = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            Content = list,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            // 最多露 6 张卡（每张约 104px：内容 86 + 内边距 16 + 间距 6），再多就滚动。
+            MaxHeight = 6 * 104,
+        };
+
+        body.Children.Add(TopBar(owner, list));
+        body.Children.Add(scroll);
 
         // 先画本地包，远端结果到了再重建（网络失败也不影响本地卸载）
         foreach (var e in ArchitectureRegistry.Entries)
-            grid.Children.Add(Card(owner, e, null));
+            list.Children.Add(Card(owner, e, null));
 
         var win = ModalShell.Create(owner, "QScope · 支持的架构", 620, body);
-        win.Loaded += (_, _) => _ = RefreshAsync(owner, grid);
+        win.Loaded += (_, _) => _ = RefreshAsync(owner, list);
         return win;
     }
 
-    private static StackPanel TopBar(Window? owner, UniformGrid grid)
+    private static StackPanel TopBar(Window? owner, StackPanel list)
     {
         var row = new StackPanel
         {
@@ -65,7 +76,7 @@ public static class ArchitecturesDialog
             Padding = new Thickness(14, 3, 14, 3),
             Margin = new Thickness(0, 0, 8, 0),
         };
-        refresh.Click += (_, _) => _ = RefreshAsync(owner, grid);
+        refresh.Click += (_, _) => _ = RefreshAsync(owner, list);
         row.Children.Add(refresh);
 
         var openDir = new Button
@@ -93,22 +104,22 @@ public static class ArchitecturesDialog
     }
 
     /// <summary>重建卡片：本地已装 + 远端有但本地没装的（短名、灰标）。</summary>
-    private static async Task RefreshAsync(Window? owner, UniformGrid grid)
+    private static async Task RefreshAsync(Window? owner, StackPanel list)
     {
         IReadOnlyList<RemotePack> remote = Array.Empty<RemotePack>();
         try { remote = await PackUpdates.FetchAsync(); }
         catch { /* 远端读不到只影响拉取按钮，不打扰用户 */ }
 
-        grid.Children.Clear();
+        list.Children.Clear();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in ArchitectureRegistry.Entries)
         {
             string id = entry.Descriptor.Manifest.Id;
             seen.Add(id);
-            grid.Children.Add(Card(owner, entry, remote.FirstOrDefault(r => r.Id == id)));
+            list.Children.Add(Card(owner, entry, remote.FirstOrDefault(r => r.Id == id)));
         }
         foreach (var pack in remote.Where(r => !seen.Contains(r.Id)))
-            grid.Children.Add(Card(owner, null, pack));
+            list.Children.Add(Card(owner, null, pack));
     }
 
     private static Border Card(Window? owner, ArchitectureDescriptorEntry? entry, RemotePack? remote)
@@ -288,7 +299,7 @@ public static class ArchitecturesDialog
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 0, 6, 6),
+            Margin = new Thickness(0, 0, 0, 6),
             Child = panel,
         };
     }

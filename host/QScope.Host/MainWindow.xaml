@@ -663,7 +663,10 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
+                <!-- FocusVisualStyle=null：键盘从「+ 添加」移进来时，WPF 会给整个滚动区画一圈
+                     虚线焦点框，看起来像页面边框坏了。卡片本身有 hover/选中态，不需要这圈线。 -->
                 <ScrollViewer x:Name="LibraryContent" Grid.Row="0" Padding="0,0,0,0"
+                              FocusVisualStyle="{x:Null}"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
