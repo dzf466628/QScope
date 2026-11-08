@@ -385,6 +385,7 @@ bool twoProjectOk = RunTwoProjectChecks(agent!, py, root);
 bool installerOk = RunInstallerChecks();
 bool packUpdateOk = RunPackUpdateChecks();
 bool projectStoreOk = RunProjectStoreChecks();
+bool offlineOk = RunOfflineFallbackChecks();
 
 // 验收：能反复收到含主窗口的树（TREE 命令链路通）；SELECT 不报错且按契约
 // 不产生 click（防反馈循环）；PICK 开关不报错；THUMB 能产出合法 PNG。
@@ -397,9 +398,9 @@ if (!selectOk)
         ? "[smoke] FAIL: 树中没有 windowKind=main 的窗口，无法验证 SELECT"
         : "[smoke] FAIL: SELECT 不应回传 click（会造成树<->画面反馈循环）");
 
-bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && hoverOk && hoverUndoOk && layoutUndoOk && imageUndoOk && setManyOk && winOpacityOk;
+bool pass = treeOk && selectOk && thumbOk && thumbSize > 200 && pngSig && historyOk && treeOk2 && cssOk && cleanupOk && profileOk && filterOk && dialogOk && androidOk && androidUiOk && androidTreeOk && androidXmlOk && androidIndexOk && androidInputOk && androidBuildOk && androidFileOk && androidInstallOk && entryProbeOk && touchPickOk && manifestOk && archPortsOk && twoProjectOk && installerOk && packUpdateOk && projectStoreOk && offlineOk && hoverOk && hoverUndoOk && layoutUndoOk && imageUndoOk && setManyOk && winOpacityOk;
 Console.WriteLine(pass
-    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / layout-undo ok / image-undo ok / setmany ok / winopacity ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok）"
+    ? $"HOSTSMOKE PASS（树 {treeCount} 次 / preview {previewCount} 次 / thumb {thumbSize}B / history ok / css ok / cleanup ok / profile ok / filter ok / dialog ok / android ok / android-ui ok / android-tree ok / android-xml ok / android-index ok / android-input ok / android-build ok / android-file ok / entry-probe ok / hover ok / hover-undo ok / layout-undo ok / image-undo ok / setmany ok / winopacity ok / touch-pick ok / arch-manifest ok / arch-ports ok / two-project ok / installer ok / pack-update ok / offline-fallback ok）"
     : "HOSTSMOKE FAIL");
 
 var swStop = System.Diagnostics.Stopwatch.StartNew();
@@ -2377,6 +2378,109 @@ qscope.arch.pyqt-1.0.0.qs
 }
 
 /// <summary>安装器：合法包、版本不符、zip slip、覆盖安装、卸载。全部在临时目录里做。</summary>
+/// <summary>
+/// 功能包缺失时的降级：主壳必须照常可用，只是对应模式打不开。
+///
+/// 这条链路对应 OfflineProbeSession / OfflineWebModeController，它们存在的唯一理由
+/// 就是"别让用户在启动阶段看到崩溃弹窗"，但此前零测试覆盖——删掉某个包之后主壳
+/// 到底还能不能起来，只能靠人删了再试。这里把契约钉死：每个方法都得能安全调用。
+/// </summary>
+static bool RunOfflineFallbackChecks()
+{
+    Console.WriteLine();
+    Console.WriteLine("---- 功能包缺失降级 ----");
+    bool ok = true;
+    void Check(string name, bool cond, string detail = "")
+    {
+        Console.WriteLine($"  [{(cond ? "+OK" : "FAIL")}] {name}" + (cond ? "" : $"：{detail}"));
+        if (!cond) ok = false;
+    }
+
+    // ---- PyQt 包缺失 ----
+    var probe = new QScope.Host.Services.OfflineProbeSession();
+    Check("PyQt 降级：Start 返回 false 而不是抛", !probe.Start("agent", "python", "work", "main.py"));
+    Check("PyQt 降级：IsRunning 为 false", !probe.IsRunning);
+    Check("PyQt 降级：截图返回 false",
+        !probe.CaptureThumbnailAsync(Path.Combine(Path.GetTempPath(), "qscope_offline.png")).GetAwaiter().GetResult());
+    Check("PyQt 降级：WaitForLog 返回 null", probe.WaitForLogAsync("QSCOPE=").GetAwaiter().GetResult() == null);
+    Check("PyQt 降级：Stop / SendCommand / StopAsync 不抛", Safe(() =>
+    {
+        probe.Stop();
+        probe.SendCommand("TREE");
+        probe.StopAsync().GetAwaiter().GetResult();
+    }));
+
+    // ---- HTML 包缺失 ----
+    // OfflineWebModeController 在构造时就 new TextBlock（WPF 控件要求 STA），
+    // 而 HostSmoke 主线程是 MTA，必须丢到 STA 线程里测。顺带也就验证了这条约束：
+    // 主壳必须在 UI 线程创建它——非 UI 线程创建会直接抛 InvalidOperationException。
+    string? viewText = null;
+    bool webFlags = false, webOpen = false, webTree = false, webSafe = true;
+    string webErr = "";
+    var sta = new Thread(() =>
+    {
+        try
+        {
+            var web = new QScope.Host.Services.OfflineWebModeController();
+            viewText = (web.View as System.Windows.Controls.TextBlock)?.Text ?? "(不是 TextBlock)";
+            webFlags = !web.IsActive && !web.IsBrowserReady;
+            webOpen = !web.OpenUrlAsync("https://example.com").GetAwaiter().GetResult();
+            webTree = web.CountNodes() == 0 && !web.RootList.Cast<object>().Any();
+            try
+            {
+                web.SetZoom(1.0);
+                web.SetPick(true);
+                web.SetPick(false);
+                web.ClearSelection();
+                web.ApplyFilter("x");
+                web.SaveAll();
+                web.DiscardChanges();
+                web.Detach();
+                web.Shutdown();
+                _ = web.SelectedNode;
+                _ = web.ConfirmDetach();
+                web.OpenProjectAsync("C:\\nonexistent").GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                webSafe = false;
+                webErr = ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            webSafe = false;
+            webErr = ex.GetType().Name + ": " + ex.Message;
+        }
+    });
+    sta.SetApartmentState(ApartmentState.STA);
+    sta.Start();
+    sta.Join();
+
+    Check("HTML 降级：右侧面板给出说明而不是空白",
+        viewText != null && viewText.Contains("未安装"), viewText ?? webErr);
+    Check("HTML 降级：IsActive / IsBrowserReady 均为 false", webFlags, webErr);
+    Check("HTML 降级：OpenUrl 返回 false", webOpen, webErr);
+    Check("HTML 降级：树为空、计数 0", webTree, webErr);
+    Check("HTML 降级：面板上的每个操作都不抛", webSafe, webErr);
+
+    return ok;
+
+    static bool Safe(Action body)
+    {
+        try
+        {
+            body();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"    （意外异常）{ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+    }
+}
+
 static bool RunInstallerChecks()
 {
     Console.WriteLine();

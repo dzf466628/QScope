@@ -2582,7 +2582,7 @@ targets，而不是项目配置。
 - **负向验证未真正触发**：把开关改回 false 后断言仍通过，因为 publish 自带依赖收集。
   这条断言在当前架构下属保险丝，防的是"将来有人把打包改成只拷 bin"。
 
-## OPT-072 full_workflow 偶发失败（待做，先记录）
+## OPT-072 full_workflow 偶发失败（已修复 2026-11-08）
 
 **现象**：`tests/test_full_workflow.py` 在一次运行里报
 `FULLWF FAIL: 源码中未写入 RepoPulse666`，紧接着连跑四次全部 PASS。
@@ -2604,7 +2604,7 @@ text 那次 SET 可能还没落到控件上就去抓树、算补丁了，于是�
 **顺带记**：这个脚本用 `tempfile.mkdtemp` 且不清理，2026-11-08 已在 `%TEMP%` 清出上百个
 `qscope_full_*`；本次已补 `atexit` 清理。
 
-## OPT-073 WpfHostSmoke 偶发失败：改文本后树里保持新值（待做，先记录）
+## OPT-073 WpfHostSmoke 偶发失败：改文本后树里保持新值（已修复 2026-11-08）
 
 **现象**：2026-11-08 补跑时 3 次里有 1 次失败，失败项
 `[FAIL] 面板：改文本后树里保持新值（不弹回）：WPF 探针样本`，其余 34 项全过；
@@ -2621,3 +2621,31 @@ text 那次 SET 可能还没落到控件上就去抓树、算补丁了，于是�
 "轮询树直到属性等于期望值（带 2s 超时）"，超时再失败，并把最后一次树内容打进日志。
 
 **建议时机**：和 OPT-072 一起做，都是"测试等待模型"的问题，一次改完一轮验证。
+
+**实际做法（2026-11-08）**：根因比预想的更具体——用例等的是 `treeCount > before`，
+而"树计数 +1"可能是另一次推送（选中态、预览刷新），目标节点的 Name 还没更新就断言了。
+改成 `PumpUntil(() => TxtTitle.Name == "面板改的", 8000)` 后连跑三次全过。
+
+**验收**：改动前后各跑 3 次，改后 3/3 PASS（35 项）；HostSmoke 的 `WPF 面板` 相关项仍全过。
+
+---
+
+## OPT-074 功能包缺失时的降级实现零覆盖（已完成 2026-11-08）
+
+**问题**：`OfflineProbeSession`（47 行）与 `OfflineWebModeController`（70 行）存在的唯一理由是
+"删掉某个包之后主壳还能起来，别让用户看到崩溃弹窗"，但**从来没有测试**。
+要验证只能手动把 `plugins/qscope.arch.html/` 改名再启动——没人会这么做。
+
+**做法**：HostSmoke 链入这两个源文件（它们零依赖、纯接口实现），新增 10 项断言：
+- PyQt 侧：`Start` 返回 false 而非抛、`IsRunning=false`、截图 false、`WaitForLog` 为 null、
+  `Stop`/`SendCommand`/`StopAsync` 不抛
+- HTML 侧：右侧面板给出「未安装」文案而不是空白、`IsActive`/`IsBrowserReady` 为 false、
+  `OpenUrl` 返回 false、树为空、面板上每个操作都不抛
+
+**踩到的坑（值得记）**：`OfflineWebModeController` 在**构造函数里**就 `new TextBlock()`，
+WPF 控件要求 STA，而 HostSmoke 主线程是 MTA → 直接抛 `InvalidOperationException`。
+测试里必须把这段丢到 STA 线程。
+**顺带暴露一条隐含约束**：主壳必须在 UI 线程创建这个降级实现，非 UI 线程创建会崩。
+主壳当前是在 UI 线程创建的，安全；但这条约束此前没有任何地方写着。
+
+**验收**：`HOSTSMOKE PASS（… / offline-fallback ok）`，10 项断言全过。

@@ -125,9 +125,13 @@ internal static class Program
             Check("面板：WPF 不再出现 Qt 专用文案", !HasText(props, "Qt 内部创建"));
             Check("面板：源码定位显示 XAML 文件:行号", HasText(props, "MainWindow.xaml:"));
 
-            int before = treeCount;
             if (textBox != null) textBox.Text = "面板改的";
-            bool changed = PumpUntil(() => treeCount > before, 8_000);
+            // 等到「TxtTitle 的 Name 真的变成新值」再断言，而不是只等「树计数增加」：
+            // 计数 +1 可能是另一次推送（选中态、预览刷新），目标节点还没更新，
+            // 断言就会假红（OPT-073：3 次跑挂 1 次）。
+            bool changed = PumpUntil(
+                () => Flatten(roots).FirstOrDefault(n => n.ObjectName == "TxtTitle")?.Name == "面板改的",
+                8_000);
             var afterTitle = Flatten(roots).FirstOrDefault(n => n.ObjectName == "TxtTitle");
             Check("面板：改文本后树里保持新值（不弹回）",
                 changed && afterTitle?.Name == "面板改的", afterTitle?.Name ?? "null");

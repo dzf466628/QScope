@@ -148,6 +148,26 @@ def main():
             proc.stdin.flush()
             time.sleep(0.9)
 
+        # 发完所有 SET 后等最终态：直接轮询树文件里 logo 的 name。
+        # 原来只靠上面 6×0.9s 的固定等待就去算补丁，遇到慢渲染会踩空——
+        # 补丁里少了 text 那处，报错却是"源码中未写入"（OPT-072，3 次跑挂 1 次）。
+        # 现在把失败点前移到"SET 到底落到控件没有"，报错才是真原因。
+        deadline = time.time() + 6
+        settled = False
+        while time.time() < deadline:
+            try:
+                with open(tree_file, encoding="utf-8") as f:
+                    snap = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                snap = None
+            lg = find_logo(snap) if snap else None
+            if lg and lg.get("name") == "RepoPulse666":
+                settled = True
+                break
+            time.sleep(0.15)
+        if not settled:
+            fail("SET 未落到控件：等 6 秒后树里 logo 的 name 仍不是 RepoPulse666")
+
         # PATCH_ALL
         if os.path.exists(patch_file):
             os.remove(patch_file)

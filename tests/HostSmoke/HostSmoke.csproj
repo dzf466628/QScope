@@ -53,6 +53,9 @@
     <Compile Include="..\..\host\QScope.Host\Services\Updater.cs" Link="Updater.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\PackUpdates.cs" Link="PackUpdates.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\ChangeHistory.cs" Link="ChangeHistory.cs" />
+    <!-- 功能包缺失时的降级实现：零依赖的纯接口类，直接链进来就能测 -->
+    <Compile Include="..\..\host\QScope.Host\Services\OfflineProbeSession.cs" Link="OfflineProbeSession.cs" />
+    <Compile Include="..\..\host\QScope.Host\Services\OfflineWebModeController.cs" Link="OfflineWebModeController.cs" />
     <!-- 工程分型与超时工具已迁到 QScope.Sdk，通过 ProjectReference 使用 -->
     <Compile Include="..\..\host\QScope.Host\Services\UiTreeExpansion.cs" Link="UiTreeExpansion.cs" />
     <Compile Include="..\..\host\QScope.Host\Services\AppSettings.cs" Link="AppSettings.cs" />
