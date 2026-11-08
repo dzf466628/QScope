@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="QScope：给 AI 写的程序做界面微调的小工具。点中界面上的按钮、文字、图片，直接改颜色、改文案、挪位置，立刻看到效果，满意了存回程序里。不用懂代码，也不用跟 AI 描述半天。">
+<link rel="icon" href="assets/QScope.png">
+<title>QScope · 指哪，修哪</title>
+<style>
+:root{
+  --accent:#FF3D6E; --accent-h:#FF7095; --accent-soft:rgba(255,61,110,.14);
+  --gold:#FBBF24; --violet:#8B6EF0; --green:#3DD68C;
+  --bg:#080B12; --surface:#101620; --surface-2:#151D2A; --hover:#1C2635;
+  --line:#25303F; --text:#E8EDF5; --muted:#8B95A8; --faint:#5C6678;
+  --shadow:0 16px 44px rgba(0,0,0,.42); --shadow-lg:0 30px 80px rgba(0,0,0,.58);
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--text);
+  background:radial-gradient(circle at 50% 0%,#140A11 0%,#080B12 52%,#05070C 100%);
+  font:15px/1.75 "Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+img{display:block;max-width:100%}
+[hidden]{display:none !important}
+::selection{background:var(--accent);color:#1A0309}
+.wrap{width:min(1180px,calc(100% - 40px));margin:0 auto}
+h1,h2,h3,h4,p{margin-top:0}
+code{padding:1px 5px;border-radius:4px;background:rgba(120,140,180,.12);
+  font-family:Consolas,"Courier New",monospace;font-size:12px;color:#BFD9EC;word-break:break-all}
+
+/* ---------- 背景辉光 ---------- */
+.glow-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.glow-bg i{position:absolute;border-radius:50%;filter:blur(96px);opacity:.18}
+.glow-bg i:nth-child(1){width:560px;height:560px;background:#9E2E4E;top:-180px;left:-140px;animation:drift 18s ease-in-out infinite}
+.glow-bg i:nth-child(2){width:480px;height:480px;background:#5B3FA8;bottom:-200px;right:-120px;animation:drift 23s ease-in-out infinite reverse}
+.glow-bg i:nth-child(3){width:360px;height:360px;background:#FF3D6E;top:44%;left:56%;opacity:.09;animation:drift 27s ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(42px,30px) scale(1.12)}}
+
+/* ---------- 导航 ---------- */
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;height:66px;background:rgba(8,11,18,.82);
+  border-bottom:1px solid transparent;transition:.3s;backdrop-filter:blur(16px)}
+.nav.scrolled{border-color:var(--line);box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.nav-in{height:100%;display:flex;align-items:center;gap:26px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:17px;white-space:nowrap}
+.brand img{width:32px;height:32px;border-radius:8px;object-fit:cover}
+.brand b{color:var(--accent)}
+.nav-menu{display:flex;align-items:center;gap:2px;margin-left:auto}
+.nav-menu a{padding:7px 13px;border-radius:8px;color:var(--muted);font-size:14px;transition:.2s}
+.nav-menu a:hover{color:#fff;background:var(--accent-soft)}
+.btn{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:42px;padding:10px 20px;
+  border-radius:9px;border:1px solid transparent;cursor:pointer;font-weight:700;font-size:14px;transition:.22s;white-space:nowrap}
+.btn-primary{color:#1A0309;background:var(--accent);box-shadow:0 10px 24px rgba(255,61,110,.30)}
+.btn-primary:hover{background:var(--accent-h);transform:translateY(-2px);box-shadow:0 14px 30px rgba(255,61,110,.42)}
+.btn-ghost{color:var(--accent-h);background:var(--surface-2);border-color:#5C2436}
+.btn-ghost:hover{background:var(--hover);transform:translateY(-2px)}
+.btn.is-loading{opacity:.7;pointer-events:none}
+.nav-toggle{display:none;margin-left:auto;border:0;background:transparent;color:var(--accent);font-size:26px;cursor:pointer}
+
+/* ---------- Hero ---------- */
+.hero{padding:120px 0 80px;position:relative}
+.hero-grid{display:grid;grid-template-columns:.9fr 1.1fr;align-items:center;gap:52px}
+.hero-grid>*{min-width:0}
+.feature-row>*,.compat-grid>*,.change-grid>*{min-width:0}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent-h);font-size:12px;font-weight:800;letter-spacing:.08em}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);
+  box-shadow:0 0 0 4px rgba(255,61,110,.18);animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 9px rgba(255,61,110,0)}}
+h1{margin:22px 0 18px;font-size:clamp(34px,4vw,52px);line-height:1.16;letter-spacing:-.02em;font-weight:900}
+h1 span{display:block;margin-top:6px;font-size:.8em;line-height:1.28;background:linear-gradient(90deg,#FF8FAE,#8B6EF0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{max-width:540px;margin-bottom:28px;color:#BFC9D8;font-size:16px}
+.hero-actions{display:flex;flex-wrap:wrap;gap:12px}
+.hero-stats{display:flex;flex-wrap:wrap;gap:14px;margin-top:34px}
+.stat{flex:1;min-width:112px;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.stat strong{display:block;color:var(--accent);font-size:24px;line-height:1.2;font-weight:900}
+.stat small{color:var(--muted);font-size:12px}
+
+/* Hero 主图 */
+.stage-card{position:relative;border:1px solid var(--line);border-radius:18px;
+  background:linear-gradient(180deg,#14101A,#0B1018);box-shadow:var(--shadow-lg);padding:16px}
+.stage-head{display:flex;align-items:center;gap:7px;margin-bottom:12px}
+.stage-head i{width:11px;height:11px;border-radius:50%}
+.stage-head i:nth-child(1){background:#ff5f57}.stage-head i:nth-child(2){background:#febc2e}.stage-head i:nth-child(3){background:#28c840}
+.stage-head span{margin-left:8px;color:var(--muted);font-size:11px}
+.stage{position:relative;border-radius:10px;overflow:hidden;background:#04060A;border:1px solid rgba(120,140,180,.16);aspect-ratio:1360/960}
+.stage img{width:100%;height:100%;object-fit:contain;display:block}
+.stage-tabs{display:flex;gap:8px;margin-top:12px}
+.stage-tab{flex:1;padding:9px 0;text-align:center;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);
+  color:var(--muted);font-size:13px;font-weight:700;cursor:pointer;transition:.2s}
+.stage-tab:hover{color:#fff;border-color:var(--accent-h)}
+.stage-tab.active{color:#1A0309;background:var(--accent);border-color:var(--accent)}
+.hero-float{position:absolute;z-index:3;display:flex;align-items:center;gap:9px;padding:10px 14px;
+  background:#0F1622;border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);font-size:12.5px;font-weight:700}
+.hero-float .fi{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:#1A0309;background:var(--accent);font-size:15px}
+.hero-float small{display:block;color:var(--muted);font-size:10px;font-weight:400}
+.hero-float.f1{top:96px;left:-42px;animation:floaty 4.6s ease-in-out infinite}
+.hero-float.f2{bottom:104px;right:-40px;animation:floaty 5.2s ease-in-out .8s infinite}
+@keyframes floaty{50%{transform:translateY(-13px)}}
+
+/* ---------- 痛点条 ---------- */
+.pain{padding:22px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#0B1018}
+.pain-in{display:flex;justify-content:center;align-items:center;gap:16px;flex-wrap:wrap;text-align:center;color:#B9C6D8}
+.pain b{color:var(--accent-h)}.pain .arrow{color:var(--accent);font-size:20px}
+
+/* ---------- 通用 section ---------- */
+section{position:relative}
+section[id]{scroll-margin-top:82px}
+.section{padding:92px 0}
+.section-head{max-width:780px;margin:0 auto 52px;text-align:center}
+.section-tag{display:inline-block;margin-bottom:14px;padding:5px 12px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent-h);font-size:11px;font-weight:800;letter-spacing:.14em}
+.section-title{margin-bottom:14px;font-size:clamp(26px,3vw,38px);line-height:1.24;letter-spacing:-.01em;font-weight:900}
+.section-sub{color:var(--muted);font-size:15px}
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}
+.reveal.in{opacity:1;transform:none}
+.hero .reveal{opacity:1;transform:none}
+html.static .reveal{opacity:1 !important;transform:none !important}
+.d1{transition-delay:.08s}.d2{transition-delay:.16s}.d3{transition-delay:.24s}
+
+/* ---------- 三步 ---------- */
+.workflow-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.step{position:relative;padding:30px 26px;border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--surface);overflow:hidden;transition:.25s}
+.step:hover{transform:translateY(-4px);border-color:rgba(255,61,110,.42);box-shadow:var(--shadow)}
+.step::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:.25s;
+  background:radial-gradient(220px circle at var(--mx,50%) var(--my,0%),rgba(255,61,110,.14),transparent 60%)}
+.step:hover::after{opacity:1}
+.step-no{display:grid;place-items:center;width:40px;height:40px;margin-bottom:18px;border-radius:12px;
+  background:var(--accent-soft);border:1px solid rgba(255,61,110,.32);color:var(--accent-h);font-weight:900;font-size:17px}
+.step h3{margin-bottom:8px;font-size:18px}
+.step p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.75}
+.step em{color:var(--accent-h);font-style:normal;font-weight:700}
+.step b{color:#DDE5F0}
+
+/* ---------- 功能行 ---------- */
+.feature-row{display:grid;grid-template-columns:1.04fr .96fr;align-items:center;gap:56px;margin-bottom:84px}
+.feature-row:last-child{margin-bottom:0}
+.feature-row.reverse .feature-visual{order:2}
+.feature-visual{min-width:0}
+.visual-frame{padding:10px;border:1px solid var(--line);border-radius:16px;background:#0B1018;box-shadow:var(--shadow);transition:.3s}
+.visual-frame:hover{transform:translateY(-3px);border-color:rgba(255,61,110,.34)}
+.visual-frame img{border-radius:9px;width:100%}
+.visual-caption{margin-top:10px;color:var(--faint);font-size:11.5px;text-align:center}
+.feature-kicker{margin-bottom:10px;color:var(--accent);font-size:11px;font-weight:800;letter-spacing:.16em}
+.feature h3{margin-bottom:12px;font-size:26px;line-height:1.28;font-weight:800}
+.feature p{color:var(--muted);font-size:14.5px}
+.check-list{list-style:none;margin:20px 0;padding:0}
+.check-list li{display:flex;gap:10px;margin-bottom:10px;color:#C7D3E2;font-size:13.5px}
+.check{display:grid;place-items:center;flex:none;width:18px;height:18px;margin-top:3px;border-radius:50%;
+  background:rgba(61,214,140,.12);color:#5EE0A8;font-size:11px;font-weight:800}
+.chip-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.chip{padding:5px 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);color:#B9C6D8;font-size:11.5px}
+.chip.hot{border-color:rgba(255,61,110,.42);background:var(--accent-soft);color:var(--accent-h)}
+.visual-frame.tall img{max-width:470px;width:100%;height:auto;margin:0 auto}
+.visual-frame.narrow{padding:14px}
+.visual-frame.narrow img{max-width:330px;width:100%;height:auto;margin:0 auto;border-radius:7px}
+
+/* ---------- 能改什么 ---------- */
+.change-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.change-card{padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);transition:.22s}
+.change-card:hover{transform:translateY(-3px);border-color:rgba(255,61,110,.34);box-shadow:var(--shadow)}
+.change-icon{display:grid;place-items:center;width:40px;height:40px;margin-bottom:14px;border-radius:11px;
+  background:var(--accent-soft);border:1px solid rgba(255,61,110,.28);color:var(--accent-h);font-size:16px;font-weight:800}
+.change-card h3{margin-bottom:6px;font-size:16px}
+.change-card p{margin:0;color:var(--muted);font-size:13px}
+.change-card .say{display:block;margin-top:10px;color:#9BA8BC;font-size:12px;font-style:normal}
+.change-card .say::before{content:"「";color:var(--faint)}
+.change-card .say::after{content:"」";color:var(--faint)}
+
+/* ---------- 和 AI 一起 ---------- */
+.chat{display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid var(--line);border-radius:14px;background:#070A10}
+.msg{max-width:88%;padding:10px 14px;border-radius:12px;font-size:13.5px;line-height:1.65}
+.msg.me{align-self:flex-end;background:var(--accent);color:#1A0309;border-bottom-right-radius:4px;font-weight:600}
+.msg.ai{align-self:flex-start;background:var(--surface-2);border:1px solid var(--line);color:#C7D3E2;border-bottom-left-radius:4px}
+.msg .tag{display:block;margin-bottom:4px;color:var(--faint);font-size:10.5px;letter-spacing:.06em}
+.msg.ai .done{display:inline-flex;align-items:center;gap:5px;margin-top:6px;color:#5EE0A8;font-size:11.5px}
+.msg.ai .done::before{content:"✓"}
+
+/* ---------- 数据条 ---------- */
+.metrics{padding:70px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#0B1018}
+.metrics-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;text-align:center}
+.metric strong{display:block;color:var(--accent);font-size:clamp(30px,3.4vw,40px);line-height:1.1;font-weight:900}
+.metric span{color:var(--muted);font-size:12.5px}
+
+/* ---------- 双模式 ---------- */
+.view-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:20px}
+.view-card{padding:26px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.view-card h3{margin-bottom:8px;font-size:19px}
+.view-card p{color:var(--muted);font-size:13.5px;margin-bottom:14px}
+.mode-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.mode-head small{display:block;color:var(--faint);font-size:11.5px;margin-top:2px}
+.mode-head h3{margin:0}
+.mode-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:11px;
+  background:var(--accent-soft);border:1px solid rgba(255,61,110,.3);color:var(--accent-h);font-size:18px}
+.mode-icon.alt{background:rgba(139,110,240,.12);border-color:rgba(139,110,240,.3);color:#B9A6FF}
+.view-list{list-style:none;margin:0;padding:0;color:#A9B4C6;font-size:13px}
+.view-list li{padding:5px 0 5px 18px;position:relative}
+.view-list li::before{content:"";position:absolute;left:0;top:13px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+
+/* ---------- 改坏怎么办 ---------- */
+.safe-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;max-width:920px;margin:0 auto}
+.safe-card{display:flex;gap:14px;padding:20px 22px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.safe-no{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:9px;
+  background:rgba(61,214,140,.12);color:#5EE0A8;font-size:14px;font-weight:900}
+.safe-card h3{margin-bottom:4px;font-size:15px}
+.safe-card p{margin:0;color:var(--muted);font-size:12.5px}
+
+/* ---------- 兼容性 ---------- */
+.compat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.compat-card{padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.engine-line{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.engine{padding:4px 9px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);color:#B9C6D8;font-size:10.5px;font-weight:700}
+.compat-card h3{margin-bottom:6px;font-size:15.5px}
+.compat-card p{margin:0;color:var(--muted);font-size:12.5px}
+
+/* ---------- FAQ ---------- */
+.faq-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 22px}
+details{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+details summary{list-style:none;cursor:pointer;padding:18px 22px;font-size:14.5px;font-weight:700;position:relative;padding-right:44px}
+details summary::-webkit-details-marker{display:none}
+details summary::after{content:"+";position:absolute;right:20px;top:16px;color:var(--accent);font-size:18px;font-weight:400}
+details[open] summary::after{content:"−"}
+details p{margin:0;padding:0 22px 18px;color:var(--muted);font-size:13px}
+
+/* ---------- 下载 ---------- */
+.download{padding:92px 0}
+.download-card{max-width:700px;margin:0 auto;padding:44px 40px;text-align:center;
+  border:1px solid var(--line);border-radius:20px;background:linear-gradient(180deg,#161020,#0B1018);box-shadow:var(--shadow-lg)}
+.download-card>img{width:72px;height:72px;margin:0 auto 18px;border-radius:18px;box-shadow:0 12px 30px rgba(255,61,110,.18)}
+.download-card h2{margin-bottom:10px;font-size:30px;font-weight:900}
+.download-card>p{max-width:560px;margin:0 auto 24px;color:var(--muted);font-size:14px}
+.download-actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
+.download-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 22px;margin-top:22px;color:var(--faint);font-size:12px}
+.download-meta b{color:var(--accent-h)}
+.dl-note{margin-top:18px;color:var(--faint);font-size:11.5px}
+
+/* ---------- Footer ---------- */
+footer{padding:64px 0 40px;border-top:1px solid var(--line);background:#070A10}
+.foot-grid{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:40px}
+.foot-brand{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:16px;font-weight:800}
+.foot-brand img{width:28px;height:28px;border-radius:7px}
+.foot-grid p{color:var(--muted);font-size:12.5px;max-width:430px}
+.foot-oss{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--muted);font-size:11.5px}
+.foot-oss b{color:#B9C6D8}
+.foot-col h4{margin-bottom:12px;font-size:13px;color:#C7D3E2}
+.foot-col a{display:block;margin-bottom:8px;color:var(--muted);font-size:12.5px;transition:.2s}
+.foot-col a:hover{color:var(--accent-h)}
+.foot-bottom{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:40px;padding-top:22px;
+  border-top:1px solid var(--line);color:var(--faint);font-size:11.5px}
+
+/* ---------- 响应式 ---------- */
+@media(max-width:980px){
+  .nav-menu{position:fixed;top:66px;left:0;right:0;display:none;flex-direction:column;align-items:stretch;gap:0;
+    padding:12px 20px 20px;background:#080B12;border-bottom:1px solid var(--line)}
+  .nav-menu.open{display:flex}
+  .nav-menu a{padding:12px 8px}
+  .nav-cta{display:none}
+  .nav-toggle{display:block}
+  .hero{padding-top:100px}
+  .hero-grid{grid-template-columns:1fr;gap:44px}
+  .workflow-grid,.change-grid{grid-template-columns:1fr 1fr}
+  .feature-row,.feature-row.reverse{grid-template-columns:1fr;gap:30px}
+  .feature-row.reverse .feature-visual{order:0}
+  .view-grid,.safe-grid{grid-template-columns:1fr}
+  .compat-grid{grid-template-columns:1fr 1fr}
+  .faq-grid{grid-template-columns:1fr}
+  .metrics-grid{grid-template-columns:1fr 1fr;gap:32px}
+  .foot-grid{grid-template-columns:1fr 1fr}
+}
+@media(max-width:640px){
+  .wrap{width:calc(100% - 28px)}
+  .hero-float{display:none}
+  .hero-stats{gap:10px}
+  .stat{min-width:calc(50% - 10px)}
+  .workflow-grid,.change-grid,.compat-grid,.foot-grid{grid-template-columns:1fr}
+  .download-card{padding:32px 22px}
+  .section{padding:72px 0}
+  .msg{max-width:94%}
+}
+</style>
+<noscript><style>.reveal{opacity:1;transform:none}</style></noscript>
+</head>
+<body>
+<div class="glow-bg"><i></i><i></i><i></i></div>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top"><img src="assets/QScope.png" alt="QScope"><span>Q<b>Scope</b></span></a>
+    <nav class="nav-menu" id="navMenu">
+      <a href="/duadu/" title="回到嘟嘟主站">主站</a>
+      <a href="#how">怎么用</a>
+      <a href="#what">能改什么</a>
+      <a href="#withai">和 AI 一起</a>
+      <a href="#safe">改坏了？</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+    <a class="btn btn-primary nav-cta" href="#download">免费下载</a>
+    <button class="nav-toggle" id="navToggle" aria-label="菜单">☰</button>
+  </div>
+</header>
+
+<main>
+  <!-- HERO -->
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div class="reveal">
+        <span class="eyebrow"><i class="dot"></i>不用写代码 · WINDOWS</span>
+        <h1>指哪，修哪。<br><span>AI 写的界面，你也能改</span></h1>
+        <p class="lead">程序是 AI 写的，界面总有那么几处看着别扭。以前只能跟 AI 说「右上角那个蓝色的按钮」，说半天它还改错地方。现在打开 QScope，直接点中它——改文字、改颜色、挪位置，立刻看到效果，满意了存回程序里。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#download">⬇ 免费下载</a>
+          <a class="btn btn-ghost" href="#how">先看怎么用</a>
+        </div>
+        <div class="hero-stats">
+          <div class="stat"><strong>0 行</strong><small>代码都不用写</small></div>
+          <div class="stat"><strong>3 秒</strong><small>改完就见效</small></div>
+          <div class="stat"><strong>1 键</strong><small>改错随时退回</small></div>
+        </div>
+      </div>
+
+      <div class="reveal d2">
+        <div class="stage-card">
+          <div class="stage-head"><i></i><i></i><i></i><span id="stageName">QScope · 你的程序旁边</span></div>
+          <div class="stage">
+            <img id="stageImg" src="assets/shot-workspace.png" alt="QScope 界面：左边是程序里的所有东西，右边是选中项的设置">
+          </div>
+          <div class="stage-tabs">
+            <button class="stage-tab active" data-shot="assets/shot-workspace.png" data-name="QScope · 你的程序旁边">整体</button>
+            <button class="stage-tab" data-shot="assets/shot-tree.png" data-name="QScope · 左边的清单">左边的清单</button>
+            <button class="stage-tab" data-shot="assets/shot-panel.png" data-name="QScope · 选中后的设置">设置面板</button>
+            <button class="stage-tab" data-shot="assets/shot-writeback.png" data-name="QScope · 存回程序前给你看">存回前确认</button>
+          </div>
+          <div class="hero-float f1"><span class="fi">◎</span><div>点一下就选中<small>不用记名字</small></div></div>
+          <div class="hero-float f2"><span class="fi">↩</span><div>改错能退回<small>程序不会坏</small></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="pain"><div class="wrap pain-in">
+    <span>跟 AI 说「右上角那个按钮」</span><span class="arrow">→</span>
+    <span>它改错了</span><span class="arrow">→</span>
+    <span>再解释三遍</span><span class="arrow">→</span>
+    <span><b>不如自己点一下</b></span>
+  </div></section>
+
+  <!-- 怎么用 -->
+  <section class="section" id="how">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="section-tag">HOW IT WORKS</span>
+        <h2 class="section-title">三步，比跟 AI 描述还快</h2>
+        <p class="section-sub">整个过程不用看一行代码，也不用记任何名字。</p>
+      </div>
+      <div class="workflow-grid">
+        <article class="step reveal">
+          <div class="step-no">1</div>
+          <h3>打开你的程序</h3>
+          <p>选一下那个程序的文件夹，QScope 会把它<b>照常启动</b>起来。窗口该长什么样还是什么样，你的程序一点没变。</p>
+        </article>
+        <article class="step reveal d1">
+          <div class="step-no">2</div>
+          <h3>点中要改的地方</h3>
+          <p>按一下「拾取」，然后在程序窗口里<em>直接点那个按钮、那行字、那张图</em>。左边清单会亮起对应的那一项，右边立刻显示它的所有设置。</p>
+        </article>
+        <article class="step reveal d2">
+          <div class="step-no">3</div>
+          <h3>改完存回去</h3>
+          <p>改颜色、改文案、拖位置——<em>边改边看</em>，不满意接着调。都满意了点保存，它会先告诉你要改哪儿，确认才真正写进程序。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 能改什么 -->
+  <section class="section" id="what" style="background:#070A10;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="section-tag">WHAT YOU CAN CHANGE</span>
+        <h2 class="section-title">你最想改的那几样，都在</h2>
+        <p class="section-sub">不是甩给你一堆按钮自己研究，是按「你会想改什么」摆好的。</p>
+      </div>
+
+      <div class="change-grid">
+        <article class="change-card reveal"><div class="change-icon">文</div><h3>文字</h3><p>按钮上写错了、标题想换个说法、提示语太生硬。</p><i class="say">这个「保存」改成「存一下」</i></article>
+        <article class="change-card reveal d1"><div class="change-icon">色</div><h3>颜色</h3><p>背景太黑、按钮不够醒目、字看不清。</p><i class="say">这个按钮换成玫红</i></article>
+        <article class="change-card reveal d2"><div class="change-icon">形</div><h3>大小与位置</h3><p>字太小、按钮太挤、两块内容挨得太近。</p><i class="say">再大一点，往右挪一点</i></article>
+        <article class="change-card reveal"><div class="change-icon">隐</div><h3>显示与隐藏</h3><p>这个功能我不需要，那个按钮先藏起来。</p><i class="say">这块先不要了</i></article>
+        <article class="change-card reveal d1"><div class="change-icon">圆</div><h3>圆角与边框</h3><p>想要更圆润一点，或者加条细细的边。</p><i class="say">圆角再大一些</i></article>
+        <article class="change-card reveal d2"><div class="change-icon">图</div><h3>图片与图标</h3><p>换成自己的 logo、换张图、换个比例。</p><i class="say">这个图标换成我的</i></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 和 AI 一起 -->
+  <section class="section" id="withai">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="section-tag">WORK WITH AI</span>
+        <h2 class="section-title">自己改得动，AI 也接得上</h2>
+        <p class="section-sub">小事自己点两下就完事；要动一批、要改逻辑，再叫 AI。</p>
+      </div>
+
+      <div class="feature-row">
+        <div class="feature-visual reveal">
+          <div class="visual-frame">
+            <div class="chat">
+              <div class="msg me">这个「保存」按钮太不显眼了，换成玫红，圆角大一点</div>
+              <div class="msg ai"><span class="tag">AI</span>找到了，你说的是 <code>btnSave</code>，现在背景 #2A2A30、圆角 4px。<span class="done">已改成 #FF3D6E / 8px，回窗口看看？</span></div>
+              <div class="msg me">可以，就这样，存起来吧</div>
+              <div class="msg ai"><span class="tag">AI</span>已经调起保存，你在 QScope 里确认一下改动就行。<span class="done">只改了第 42 行那一句</span></div>
+            </div>
+            <div class="visual-caption">AI 不用猜「右上角那个按钮」是哪个——它读得到真实名字</div>
+          </div>
+        </div>
+        <div class="feature reveal d1">
+          <div class="feature-kicker">WHY IT WORKS</div>
+          <h3>AI 终于「看得见」你的界面了</h3>
+          <p>AI 改 UI 总是改错地方，是因为它看不见你屏幕上现在是什么样。QScope 把整个界面的真实结构摆给它看：每个按钮叫什么、在哪儿、现在什么颜色、写在哪一行。</p>
+          <ul class="check-list">
+            <li><span class="check">✓</span>它不用再靠你描述，也不用瞎猜哪个是哪个</li>
+            <li><span class="check">✓</span>改了哪一处、什么时候改的，你都能在 QScope 里看见</li>
+            <li><span class="check">✓</span>AI 起的名字看不懂？点一下那个按钮，名字就显示在旁边</li>
+          </ul>
+          <div class="chip-row"><span class="chip hot">接 Claude / Cursor</span><span class="chip">12 个工具</span><span class="chip">改动要你点头</span></div>
+        </div>
+      </div>
+
+      <div class="feature-row reverse">
+        <div class="feature-visual reveal"><div class="visual-frame tall"><img src="assets/shot-panel.png" alt="选中一个按钮后，右边会列出它的全部设置" loading="lazy"><div class="visual-caption">选中之后，右边的设置按你关心的顺序排好</div></div></div>
+        <div class="feature reveal d1">
+          <div class="feature-kicker">NO CODE NEEDED</div>
+          <h3>常用的几组，都摆在最上面</h3>
+          <p>你不需要知道什么叫控件、什么叫属性。最上面那几组就是「文字」「颜色」「大小」「圆角」，改完按回车，程序窗口里立刻变。下面那些带英文名的，是给想再深入一点的人看的，用不上可以不管。</p>
+          <ul class="check-list">
+            <li><span class="check">✓</span>数字能直接输，也能按上下箭头一点点试</li>
+            <li><span class="check">✓</span>颜色有个取色板，点一下就能挑</li>
+            <li><span class="check">✓</span>改不了的地方会直接说「这个改不了」，不让你白折腾</li>
+          </ul>
+          <div class="chip-row"><span class="chip hot">常用的排最前</span><span class="chip">回车即时生效</span><span class="chip">不用重启</span><span class="chip">支持撤回</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 数据条 -->
+  <section class="metrics">
+    <div class="wrap metrics-grid">
+      <div class="metric reveal"><strong>0 行</strong><span>要你写的代码</span></div>
+      <div class="metric reveal d1"><strong>1 次</strong><span>点击就能选中</span></div>
+      <div class="metric reveal d2"><strong>3 秒</strong><span>看到改动结果</span></div>
+      <div class="metric reveal d3"><strong>随时</strong><span>一键退回上一步</span></div>
+    </div>
+  </section>
+
+  <!-- 改坏了怎么办 -->
+  <section class="section" id="safe" style="background:#070A10;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="section-tag">IS IT SAFE</span>
+        <h2 class="section-title">改坏了怎么办？</h2>
+        <p class="section-sub">这是最多人问的一句。答案是：改的时候，根本还没动你的文件。</p>
+      </div>
+
+      <div class="safe-grid">
+        <article class="safe-card reveal"><div class="safe-no">1</div><div><h3>调的时候，只在运行的程序里变</h3><p>你点、你改，动的都是正在跑的那个窗口。硬盘上的程序文件一个字都没改，关掉就恢复原样。</p></div></article>
+        <article class="safe-card reveal d1"><div class="safe-no">2</div><div><h3>存之前，先给你看要改哪儿</h3><p>点保存时不是闷头就写，而是列出「原来是什么 → 改成什么」，你点头才动手。</p></div></article>
+        <article class="safe-card reveal d2"><div class="safe-no">3</div><div><h3>只改你点的那一处，不碰别的</h3><p>不会顺手把你的其他代码重新排一遍。找不到该改哪儿，它会直接告诉你，而不是硬改。</p></div></article>
+        <article class="safe-card reveal d3"><div class="safe-no">4</div><div><h3>改完还留着原来的，随时退回</h3><p>每次保存前都留一份原来的文件。改完发现不对，一键退回上一次，不用重做。</p></div></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 四种程序 -->
+  <section class="section" id="modes">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="section-tag">WHAT IT WORKS ON</span>
+        <h2 class="section-title">你的程序是哪种？</h2>
+        <p class="section-sub">AI 给你做的大多是这四种。不确定的话，下载后选一下文件夹，它会自己认。</p>
+      </div>
+
+      <div class="view-grid">
+        <article class="view-card reveal">
+          <div class="mode-head">
+            <span class="mode-icon">◧</span>
+            <div><h3>桌面小工具</h3><small>用 Python + Qt 写的窗口程序</small></div>
+          </div>
+          <p>就是那种有窗口、有按钮、双击才打开的程序。选它的文件夹，QScope 帮你启动，然后你就能点着改了。</p>
+          <ul class="view-list">
+            <li>PyQt6 / PySide6 写的都行</li>
+            <li>窗口、按钮、输入框、列表、菜单都能点</li>
+            <li>改完存回程序，下次打开还是新样子</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal d1">
+          <div class="mode-head">
+            <span class="mode-icon alt">◨</span>
+            <div><h3>网页 / 网页版工具</h3><small>用 HTML / CSS 写的页面</small></div>
+          </div>
+          <p>QScope 里开一个浏览器，把页面显示出来。点中页面上的任何一块，改颜色、改间距、改文字，一样即时生效。</p>
+          <ul class="view-list">
+            <li>静态页面能直接存回文件</li>
+            <li>需要启动命令才能跑的工程，能改能看但不存回</li>
+            <li>不会动你平时用的那个浏览器</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal d2">
+          <div class="mode-head">
+            <span class="mode-icon">◩</span>
+            <div><h3>Windows 桌面程序</h3><small>用 C# / XAML 写的 WPF 程序</small></div>
+          </div>
+          <p>Visual Studio 里那种 .NET 桌面应用。QScope 把它照常启动，整个界面结构都摆出来给你点。</p>
+          <ul class="view-list">
+            <li>带 x:Name 的控件直接定位</li>
+            <li>按钮、文本框、菜单、数据表格都能选</li>
+            <li>属性改完存回 XAML，工程里留着</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal d3">
+          <div class="mode-head">
+            <span class="mode-icon alt">◳</span>
+            <div><h3>手机 App</h3><small>Android 真机 · USB 或无线连接</small></div>
+          </div>
+          <p>手机插上 USB（或扫码无线连接），手机屏幕变成可点的界面。布局改完存回工程。</p>
+          <ul class="view-list">
+            <li>点手机屏幕选控件，和桌面一样直观</li>
+            <li>改 resource-id 对应的布局 XML，存回工程</li>
+            <li>需要电脑有 adb（装过 Android Studio 就有）</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section faq" id="faq" style="background:#070A10;border-top:1px solid var(--line)">
+    <div class="wrap">
+      <div class="section-head reveal"><span class="section-tag">FAQ</span><h2 class="section-title">第一次用，会想问这些</h2></div>
+      <div class="faq-grid">
+        <details class="reveal"><summary>我完全不会写代码，能用吗？</summary><p>能。整个软件里没有要你敲代码的地方，改的都是「文字」「颜色」「大小」这种填格子的事。唯一需要知道一点的，是你的程序文件夹在哪儿。</p></details>
+        <details class="reveal d1"><summary>会不会把我的程序改坏？</summary><p>调的时候完全没动文件，只在运行中的窗口里变，关掉就恢复。点保存时会先给你看要改哪儿，确认才写；写之前还会留一份原来的。</p></details>
+        <details class="reveal d2"><summary>让 AI 改，它会不会又改错地方？</summary><p>比纯聊天靠谱：AI 能读到每个按钮的真实名字和位置，不用猜。它改完你能当场看见效果，不对就退回。真正写进文件的最后一步，也要你在 QScope 里点确认。</p></details>
+        <details class="reveal d3"><summary>我的程序就是 AI 写的，能用吗？</summary><p>正是给它用的。只要你的程序能正常跑起来，QScope 就能把它打开、点着改。</p></details>
+        <details class="reveal"><summary>改完要重新编译 / 重新打包吗？</summary><p>不用。改的时候即时生效；存回之后，下次直接运行程序就是新样子。打包成 exe 的话，按你原来的方式再打一次就行。</p></details>
+        <details class="reveal d1"><summary>改不了的东西多吗？</summary><p>常见的那几样（文字、颜色、大小、显隐、圆角、图片）都能改。少数改不了的，比如自动排版挤在一起的位置、写死在代码里的样式，QScope 会直接标「改不了」并说明原因，不让你点了没反应。</p></details>
+        <details class="reveal d2"><summary>支持 Mac 吗？</summary><p>目前只有 Windows 10 / 11。没有 Mac 版本，别下错了。</p></details>
+        <details class="reveal d3"><summary>装的时候要另外装什么吗？</summary><p>不用。安装包自带运行环境，装完直接打开。框架也不用提前装——第一次打开会弹出「支持的框架」，要检查哪种程序，点一下就从云端下载。要检查的那个工程本身得能跑（比如 Python 程序要有 Python，这本来就有）；安卓模式需要电脑上有 adb（装过 Android Studio 就有，QScope 也会自动找）。</p></details>
+      </div>
+    </div>
+  </section>
+
+  <!-- 下载 -->
+  <section class="download" id="download">
+    <div class="wrap">
+      <div class="download-card reveal">
+        <img src="assets/QScope.png" alt="QScope">
+        <h2>下载 QScope</h2>
+        <p>装完打开，选一下你那个程序的文件夹，就能开始点了。<b>不用会代码</b>，也不用先配什么东西。</p>
+        <div class="download-actions">
+          <a id="dlExe" class="btn btn-primary is-loading" href="#" aria-disabled="true">安装包 · 获取最新版…</a>
+          <a class="btn btn-ghost" href="#how">先看三步怎么用</a>
+        </div>
+        <div class="download-meta">
+          <span>当前版本 <b id="curVersion">获取中…</b></span>
+          <span>Windows 10 / 11 · 64 位</span>
+          <span>自带运行环境 · 装完即用</span>
+        </div>
+        <div class="dl-note" id="dlNote">安装包实时读取更新目录，自动选最高版本。第一次打开会让你选程序的文件夹，并弹出「支持的框架」——PyQt、网页、WPF、Android 四种，要改哪种点一下就能装上。</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <div class="foot-brand"><img src="assets/QScope.png" alt="">QScope</div>
+        <p>给 AI 写的程序做界面微调的小工具。点中就能改，改完存回程序里；也能接上 AI，让它指哪修哪。</p>
+        <div class="foot-oss">本地运行：界面数据、改动记录、备份都在你自己电脑上。只有你主动接上的 AI 客户端会读到当前这个程序的界面。</div>
+      </div>
+      <div class="foot-col">
+        <h4>先看这些</h4>
+        <a href="#how">三步上手</a><a href="#what">能改什么</a><a href="#withai">和 AI 一起用</a><a href="#safe">改坏了怎么办</a>
+      </div>
+      <div class="foot-col">
+        <h4>快速入口</h4>
+        <a href="#download">下载安装包</a><a href="#top">返回顶部</a>
+        <a href="https://duadu.cc" target="_blank" rel="noopener">网站 duadu.cc</a>
+        <a href="#" id="qqLink">联系 QQ：3140992714</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>QScope · 指哪修哪 · Windows 桌面小工具与网页界面</span>
+      <span>© duadu.cc</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+if(/[?&]static=1/.test(location.search))document.documentElement.classList.add('static');
+const _y=new URLSearchParams(location.search).get('y');
+if(_y)requestAnimationFrame(()=>scrollTo(0,+_y||0));
+const nav=document.getElementById('nav');
+addEventListener('scroll',()=>nav.classList.toggle('scrolled',scrollY>12),{passive:true});
+const menu=document.getElementById('navMenu');
+document.getElementById('navToggle').addEventListener('click',()=>menu.classList.toggle('open'));
+menu.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>menu.classList.remove('open')));
+
+// ---------- Hero 主图切换 ----------
+const stageImg=document.getElementById('stageImg');
+const stageName=document.getElementById('stageName');
+document.querySelectorAll('.stage-tab').forEach(tab=>{
+  tab.addEventListener('click',()=>{
+    document.querySelectorAll('.stage-tab').forEach(t=>t.classList.remove('active'));
+    tab.classList.add('active');
+    if(stageImg)stageImg.src=tab.dataset.shot;
+    if(stageImg)stageImg.alt=tab.dataset.name;
+    if(stageName)stageName.textContent=tab.dataset.name;
+  });
+});
+
+// ---------- 入场 ----------
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{threshold:.12});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+setTimeout(()=>{
+  document.querySelectorAll('.reveal:not(.in)').forEach(el=>{
+    const r=el.getBoundingClientRect();
+    if(r.top<innerHeight&&r.bottom>0) el.classList.add('in');
+  });
+},1200);
+
+// ---------- 卡片鼠标光斑 ----------
+document.querySelectorAll('.step').forEach(card=>{
+  card.addEventListener('pointermove',ev=>{const r=card.getBoundingClientRect();
+    card.style.setProperty('--mx',(ev.clientX-r.left)+'px');card.style.setProperty('--my',(ev.clientY-r.top)+'px');});
+});
+
+// ---------- QQ 复制 ----------
+document.getElementById('qqLink').addEventListener('click',ev=>{
+  ev.preventDefault();
+  const qq='3140992714';
+  if(navigator.clipboard)navigator.clipboard.writeText(qq).then(()=>alert('QQ 号已复制：'+qq),()=>alert('联系 QQ：'+qq));
+  else alert('联系 QQ：'+qq);
+});
+
+// ---------- 安装包：实时读取更新目录，自动取最高版本 ----------
+(function(){
+  const DIR='https://dudua.synology.me:8443/download/QScope/';
+  const INDEX=DIR+'.index.php';
+  const FALLBACK='QScope_Setup_1.3.4.exe';
+  const btn=document.getElementById('dlExe'),ver=document.getElementById('curVersion');
+  const parseV=s=>String(s).split('.').reduce((a,x)=>{const d=x.replace(/\D/g,'');if(d)a.push(+d);return a;},[]);
+  const cmp=(a,b)=>{for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return d;}return 0;};
+  const pick=html=>{const m=html.match(/QScope_Setup_\d+(?:\.\d+)*\.exe/gi)||[];
+    return [...new Set(m)].sort((x,y)=>cmp(parseV(x),parseV(y))).pop();};
+  const apply=fn=>{const mm=fn.match(/QScope_Setup_(\d+(?:\.\d+)*)\.exe/i);if(!mm)return;
+    if(btn){btn.href=DIR+fn;btn.textContent='⬇ 下载安装包 v'+mm[1]+'（Windows）';
+      btn.removeAttribute('aria-disabled');btn.classList.remove('is-loading');}
+    if(ver)ver.textContent='v'+mm[1];};
+  const fb=()=>apply(FALLBACK);
+  if(!window.fetch){fb();return;}
+  fetch(INDEX,{cache:'no-store',headers:{Accept:'text/html'}})
+    .then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.text();})
+    .then(html=>{const latest=pick(html);if(!latest)throw Error('none');apply(latest);})
+    .catch(fb);
+})();
+</script>
+<script src="/htsj/tracker.js" data-site="qscope"></script>
+
+<div class="duadu-unified-footer" style="text-align:center;padding:36px 20px 48px;border-top:2px dashed rgba(255,255,255,0.08);background:#05070C;">
+  <style>
+    .duadu-cat-link{position:relative;width:70px;height:56px;margin:0 auto 13px;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;border-radius:14px;cursor:pointer;text-decoration:none;}
+    .duadu-cat-img{width:70px;height:70px;object-fit:cover;object-position:top;border-radius:12px;transform-origin:50% 20%;transition:transform .35s cubic-bezier(.22,1,.36,1);animation:duaduCatBreath 3.4s ease-in-out infinite;}
+    .duadu-cat-link:hover{overflow:visible;z-index:50;}
+    .duadu-cat-link:hover .duadu-cat-img{animation:duaduCatWiggle .6s ease;}
+    @keyframes duaduCatBreath{0%,100%{transform:scale(1);}50%{transform:scale(1.05);}}
+    @keyframes duaduCatWiggle{0%,100%{transform:scale(1.12) rotate(0);}25%{transform:scale(1.12) rotate(-10deg);}55%{transform:scale(1.12) rotate(8deg);}80%{transform:scale(1.12) rotate(-4deg);}}
+    .duadu-home-btn{display:inline-block;margin:0 auto 16px;padding:5px 14px;background:#FF3D6E;color:#1A0309 !important;border-radius:16px;font-size:12px;font-weight:700;letter-spacing:.02em;text-decoration:none !important;box-shadow:0 4px 12px rgba(255,61,110,.28);transition:transform .22s ease,box-shadow .22s ease,background .22s ease;}
+    .duadu-home-btn:hover{background:#FF7095;transform:translateY(-2px);box-shadow:0 10px 24px rgba(255,61,110,.42);color:#1A0309 !important;}
+  </style>
+  <a href="/duadu/" class="duadu-cat-link" title="回到嘟嘟主站" aria-label="回到嘟嘟主站">
+    <img src="assets/logo-sleep.png" alt="回到嘟嘟主站" class="duadu-cat-img">
+  </a>
+  <a href="/duadu/" class="duadu-home-btn">← 回到嘟嘟主站</a>
+  <p style="margin:0 0 14px;font-size:12px;color:#888;"><a href="https://duadu.cc/duadu/qitao.html" style="color:#FF8FAE;text-decoration:none;font-weight:600;">点击看看作者是谁哇！</a></p>
+  <p style="font-size:12px;color:#888;margin-bottom:6px;letter-spacing:0.02em;">本地运行 · 数据留在本机 · 免费使用</p>
+  <p style="font-size:12px;color:#888;margin-bottom:0;letter-spacing:0.02em;">© 2026 duadu.cc · 本页面由嘟嘟的咖啡因和 deadline 驱动 · INTJ 出品</p>
+</div>
+</body>
+</html>
