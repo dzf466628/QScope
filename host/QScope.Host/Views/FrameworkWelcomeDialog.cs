@@ -58,14 +58,14 @@ public static class FrameworkWelcomeDialog
         var cards = new Grid();
         for (int i = 0; i < Frameworks.Length; i++)
             cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var cardRefs = new Dictionary<string, (Button? Download, TextBlock Status)>(StringComparer.OrdinalIgnoreCase);
+        var cardRefs = new Dictionary<string, (Border? Download, TextBlock? Label, TextBlock Version, TextBlock Status)>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < Frameworks.Length; i++)
         {
             var fw = Frameworks[i];
-            var card = FrameworkCard(fw, out var download, out var status);
+            var card = FrameworkCard(fw, out var download, out var downloadLabel, out var versionLabel, out var status);
             Grid.SetColumn(card, i);
             cards.Children.Add(card);
-            cardRefs[fw.Id] = (download, status);
+            cardRefs[fw.Id] = (download, downloadLabel, versionLabel, status);
         }
 
         // ---- footer ----
@@ -115,7 +115,7 @@ public static class FrameworkWelcomeDialog
     }
 
     /// <summary>一张框架卡：顶部类型色条 + 名称/版本 + 状态区（已安装文字或下载按钮）。</summary>
-    private static Border FrameworkCard(Framework fw, out Button? download, out TextBlock status)
+    private static Border FrameworkCard(Framework fw, out Border? download, out TextBlock? downloadLabel, out TextBlock versionLabel, out TextBlock status)
     {
         // 名称/版本贴顶，状态与下载按钮贴底——卡片中间留白，视觉更稳
         var inner = new DockPanel { LastChildFill = false };
@@ -136,6 +136,7 @@ public static class FrameworkWelcomeDialog
             FontSize = Design.FontCaption,
             Margin = new Thickness(0, 2, 0, 0),
         };
+        versionLabel = versionText;
         top.Children.Add(versionText);
         top.Children.Add(new TextBlock
         {
@@ -161,56 +162,58 @@ public static class FrameworkWelcomeDialog
         };
         bottom.Children.Add(status);
 
-        download = new Button
+        // 自绘按钮：Button 会被 App 级样式接管（默认 chrome 就是那坨浅蓝），
+        // Border + 文字自己画，悬停变实底，外观完全可控
+        var accentColor = (Color)ColorConverter.ConvertFromString(fw.Accent);
+        downloadLabel = new TextBlock
         {
-            Content = "下载",
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, Design.SpaceL, 0, 0),
-            Padding = new Thickness(Design.SpaceL, 4, Design.SpaceL, 4),
+            Text = "下载",
+            Foreground = new SolidColorBrush(accentColor),
             FontSize = Design.FontCaption,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x6E)),
-            Background = Brushes.Transparent,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x3D, 0x6E)),
+        };
+        download = new Border
+        {
+            Child = downloadLabel,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, Design.SpaceL, 0, 0),
+            Padding = new Thickness(Design.SpaceL, 5, Design.SpaceL, 5),
+            CornerRadius = new CornerRadius(Design.RadiusS),
             BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(accentColor),
+            Background = new SolidColorBrush(Color.FromArgb(32, accentColor.R, accentColor.G, accentColor.B)),
             Cursor = System.Windows.Input.Cursors.Hand,
             Visibility = Visibility.Collapsed,
-            Tag = versionText,
         };
+        // out 参数不能进 lambda，先落到局部变量
+        var buttonRef = download;
+        var normalBg = buttonRef.Background;
+        var hoverBg = new SolidColorBrush(Color.FromArgb(70, accentColor.R, accentColor.G, accentColor.B));
+        buttonRef.MouseEnter += (_, _) => buttonRef.Background = hoverBg;
+        buttonRef.MouseLeave += (_, _) => buttonRef.Background = normalBg;
         bottom.Children.Add(download);
         DockPanel.SetDock(bottom, Dock.Bottom);
         inner.Children.Add(bottom);
 
-        // 卡片：面板底 + 顶部 3px 类型色条（叠层实现，比整体描边更利落）
-        var accentBar = new Border
-        {
-            Height = 3,
-            CornerRadius = new CornerRadius(Design.RadiusL, Design.RadiusL, 0, 0),
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(fw.Accent)),
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-
+        // 卡片底色直接用框架色（低透明度铺底、边框加深一点），不再用顶部彩条
+        var accent = (Color)ColorConverter.ConvertFromString(fw.Accent);
         var panel = new Border
         {
             CornerRadius = new CornerRadius(Design.RadiusL),
-            Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(26, accent.R, accent.G, accent.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(92, accent.R, accent.G, accent.B)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(Design.SpaceL, Design.SpaceL + 3, Design.SpaceL, Design.SpaceL),
+            Padding = new Thickness(Design.SpaceL),
             Child = inner,
         };
-
-        var layered = new Grid();
-        layered.Children.Add(panel);
-        layered.Children.Add(accentBar);
-        return new Border { Child = layered, Margin = new Thickness(Design.SpaceXs, 0, Design.SpaceXs, 0) };
+        return new Border { Child = panel, Margin = new Thickness(Design.SpaceXs, 0, Design.SpaceXs, 0) };
     }
 
     /// <summary>
     /// 拉取安装状态与远端列表，填四张卡。
     /// 已装的显示版本 + 「✓ 已安装」；没装的如果远端有就显示下载按钮（点了就地安装）。
     /// </summary>
-    private static async Task FillAsync(Dictionary<string, (Button? Download, TextBlock Status)> refs)
+    private static async Task FillAsync(Dictionary<string, (Border? Download, TextBlock? Label, TextBlock Version, TextBlock Status)> refs)
     {
         var installed = ArchitectureRegistry.Entries
             .ToDictionary(e => e.Descriptor.Manifest.Id, e => e.Descriptor.Manifest, StringComparer.OrdinalIgnoreCase);
@@ -221,8 +224,7 @@ public static class FrameworkWelcomeDialog
         foreach (var fw in Frameworks)
         {
             if (!refs.TryGetValue(fw.Id, out var ui)) continue;
-            var (download, status) = ui;
-            var versionLabel = download?.Tag as TextBlock;
+            var (download, downloadLabel, versionLabel, status) = ui;
 
             if (installed.TryGetValue(fw.Id, out var manifest))
             {
@@ -245,20 +247,29 @@ public static class FrameworkWelcomeDialog
 
             if (versionLabel != null) versionLabel.Text = pack.Version;
             status.Visibility = Visibility.Collapsed;
-            if (download == null) continue;
+            if (download == null || downloadLabel == null) continue;
 
             download.Visibility = Visibility.Visible;
             var target = download;
+            var label = downloadLabel;
             var statusText = status;
             var verLabel = versionLabel;
-            target.Click += async (_, _) =>
+            bool busy = false;
+            void SetBusyState(bool value)
             {
-                target.IsEnabled = false;
-                target.Content = "下载中…";
+                busy = value;
+                target.Cursor = value ? System.Windows.Input.Cursors.Wait : System.Windows.Input.Cursors.Hand;
+                target.Opacity = value ? 0.6 : 1.0;
+            }
+            target.MouseLeftButtonUp += async (_, _) =>
+            {
+                if (busy) return;
+                SetBusyState(true);
+                label.Text = "下载中…";
                 try
                 {
                     string path = await PackUpdates.DownloadAsync(pack);
-                    target.Content = "安装中…";
+                    label.Text = "安装中…";
                     var r = ArchitectureInstaller.Install(
                         path,
                         ArchitecturePackageScanner.DefaultPluginsRoot,
@@ -266,8 +277,8 @@ public static class FrameworkWelcomeDialog
                         ArchitectureRegistry.ShellVersion);
                     if (!r.Ok)
                     {
-                        target.Content = "重试";
-                        target.IsEnabled = true;
+                        label.Text = "重试";
+                        SetBusyState(false);
                         statusText.Text = r.Message;
                         statusText.Foreground = Design.Res("TextDangerBrush", "#FF5A6E");
                         statusText.Visibility = Visibility.Visible;
@@ -282,8 +293,8 @@ public static class FrameworkWelcomeDialog
                 }
                 catch (Exception ex)
                 {
-                    target.Content = "重试";
-                    target.IsEnabled = true;
+                    label.Text = "重试";
+                    SetBusyState(false);
                     statusText.Text = "下载失败：" + ex.Message;
                     statusText.Foreground = Design.Res("TextDangerBrush", "#FF5A6E");
                     statusText.Visibility = Visibility.Visible;
