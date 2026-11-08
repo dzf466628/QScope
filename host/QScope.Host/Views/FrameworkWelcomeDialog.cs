@@ -30,7 +30,7 @@ public static class FrameworkWelcomeDialog
     public static void Show(Window? owner, AppSettings settings)
     {
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         // 左：logo + 名称 + 一句定位语
@@ -38,18 +38,27 @@ public static class FrameworkWelcomeDialog
         Grid.SetColumn(brand, 0);
         body.Children.Add(brand);
 
-        // 右：框架竖排列表
+        // 右：框架竖排列表，套在圆角容器里。
+        // 高度由外层 Star 行约束，超出只在**容器内部**滚——footer 是独立一行，永远不被遮。
         var list = new StackPanel();
         var scroll = new ScrollViewer
         {
             Content = list,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            // 右边留 8：Auto 滚动条出现时会占约 17px，不留的话卡片会被挤到窗口边上
-            Margin = new Thickness(6, 0, 16, 0),
         };
-        Grid.SetColumn(scroll, 1);
-        body.Children.Add(scroll);
+        var listHost = new Border
+        {
+            Child = scroll,
+            CornerRadius = new CornerRadius(18),
+            Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(6, 0, 4, 0),
+        };
+        Grid.SetColumn(listHost, 1);
+        body.Children.Add(listHost);
 
         // 底部：勾选框 + 按钮，跨两列
         var footer = new Grid { Margin = new Thickness(0, 8, 0, 0) };
@@ -283,13 +292,10 @@ public static class FrameworkWelcomeDialog
 
         return new Border
         {
-            // 半透明白：压在背景图上能看出边界，又不至于糊成一块
-            Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(9, 4, 9, 4),
-            Margin = new Thickness(0, 0, 0, 4),
+            // 容器负责边界与底色，行自己只留一条淡淡的分隔线
+            BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(4, 7, 4, 7),
             Child = line,
         };
     }
