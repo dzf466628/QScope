@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Controls.Primitives;
 using QScope.Host.Services;
 using QScope.Sdk;
 
@@ -134,7 +135,7 @@ public static class FrameworkWelcomeDialog
         var win = ModalShell.Create(owner, "QScope · 现在支持的框架", 700, root);
         self = win;
         win.SizeToContent = SizeToContent.Manual;
-        win.Height = 470;
+        win.Height = 460;
 
         win.Loaded += async (_, _) => await FillAsync(groupsRow, detailBox);
         win.ShowDialog();
@@ -173,9 +174,9 @@ public static class FrameworkWelcomeDialog
             {
                 Text = icon + "  " + title,
                 Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 12.5,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 6),
+                Margin = new Thickness(0, 0, 0, 5),
             });
 
             var ordered = new List<string>();
@@ -205,11 +206,20 @@ public static class FrameworkWelcomeDialog
                     detailBox));
             }
 
-            // 组面板：品牌色边框 + 深色面板底（样式与旧卡片一致）
+            // 组面板：品牌色边框 + 深色面板底（样式与旧卡片一致）。
+            // 包数量再增加时，面板内容超高 → 面板内出 6px 极窄竖向滚动条（窗口整体永远无滚动条）。
             var groupAccent = GroupAccent(gi);
+            var scroll = new ScrollViewer
+            {
+                Content = groupPanel,
+                MaxHeight = 300,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            };
+            scroll.Resources[typeof(ScrollBar)] = ThinVerticalScrollBar();
             var board = new Border
             {
-                Child = groupPanel,
+                Child = scroll,
                 Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
                 CornerRadius = new CornerRadius(Design.RadiusL),
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
@@ -263,7 +273,7 @@ public static class FrameworkWelcomeDialog
         {
             Text = name,
             Foreground = Design.Res("TextBrush", Design.FallbackText),
-            FontSize = 12.5,
+            FontSize = 12,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -283,7 +293,7 @@ public static class FrameworkWelcomeDialog
         {
             Text = desc,
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
-            FontSize = 10.5,
+            FontSize = 10,
             Opacity = 0.75,
             Margin = new Thickness(Design.SpaceL + 2, 1, 0, 0),
         });
@@ -339,7 +349,7 @@ public static class FrameworkWelcomeDialog
             status.Visibility = Visibility.Visible;
         }
 
-        var grid = new Grid { Margin = new Thickness(Design.SpaceS, 4, Design.SpaceS, 4) };
+        var grid = new Grid { Margin = new Thickness(Design.SpaceXs, 3, Design.SpaceXs, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(info, 0);
@@ -430,6 +440,37 @@ public static class FrameworkWelcomeDialog
                 status.Visibility = Visibility.Visible;
             }
         };
+    }
+
+    /// <summary>面板内的极窄竖向滚动条：6px 宽、无箭头按钮、半透明白胶囊 Thumb。</summary>
+    private static Style ThinVerticalScrollBar()
+    {
+        const string xaml = @"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+       TargetType='{x:Type ScrollBar}'>
+  <Setter Property='Width' Value='6'/>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='{x:Type ScrollBar}'>
+        <Grid Background='Transparent'>
+          <Track x:Name='PART_Track' IsDirectionReversed='True'>
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType='{x:Type Thumb}'>
+                    <Border CornerRadius='3' Background='#5AFFFFFF'/>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>";
+        return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
     /// <summary>未知框架 id 的显示短名（qscope.arch.xxx → Xxx）。</summary>
