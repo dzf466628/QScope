@@ -210,11 +210,12 @@ Win10/11 多数已内置。
 <summary><b>支持哪些技术栈？</b></summary>
 
 PyQt6 / PySide6 桌面程序（注入式探测）、静态网页工程（WebView2 探测），以及
-**React / Vue 3 前端工程**（dev server 模式）：启动 dev server 后打开工程目录，界面元素
+**React / Vue（2 / 3）前端工程**（dev server 模式）：启动 dev server 后打开工程目录，界面元素
 直接定位到源码组件文件，改文本 / className / style 属性可保存回写（React 回 JSX、
 Vue 回 SFC 模板）。React 走 sourcemap 反解精确到源码行列；Vue 是组件级定位 +
-模板内特征匹配（v-for 重复元素等歧义场景明确跳过）。动态内容（表达式文本、
-动态 className、无 style 对象的样式）明确提示不硬写。
+模板内特征匹配（v-for 重复元素等歧义场景明确跳过）。样式改动在内联不可写时
+（无 style 对象 / :style 绑定 / :hover）自动写进 CSS 文件（React）或 SFC 的 style 块（Vue）。
+动态内容（表达式文本、动态 className）明确提示不硬写。
 
 </details>
 
@@ -508,7 +509,7 @@ PyQt 侧一次下发（一条 `SETMANY`）只重抓一次树，粘十几项不�
 
 ### 网页模式下 React / Vue 工程怎么用
 
-React/Vite 与 Vue 3 工程的源码必须经 dev server 转译才能运行——用文件协议直接打开是坏页面。
+React/Vite 与 Vue（2 / 3）工程的源码必须经 dev server 转译才能运行——用文件协议直接打开是坏页面。
 正确姿势是**映射会话**（dev server 渲染 + 工程目录回写），两种进入方式：
 
 1. **自动**：点【选择工程】选前端工程目录（`package.json` 里带 react 或 vue 依赖），
@@ -523,11 +524,15 @@ React/Vite 与 Vue 3 工程的源码必须经 dev server 转译才能运行—�
   实现原理是 dev 模式下 React 自带的 owner stack + dev server 的 sourcemap 反解，
   **用户零配置**（React 18 及以下走 `_debugSource`，同样零配置）；
   Vue 元素带「组件名 · 组件文件」——Vue 没有官方的元素级源码注入，定位粒度是组件级，
-  元素在模板内的位置由回写时的特征匹配补上。
+  元素在模板内的位置由回写时的特征匹配补上（Vue 2 走元素上的 `__vue__` 属性，同口径）。
 - **改了能回写源码**：文本、className/class、style 属性三类支持保存回写——React 写回
   JSX 源码（锚点行列精确），Vue 写回 SFC 的 `<template>`（模板内按标签+class+祖先链
   匹配，全文件唯一命中才写）。`{count}` / `{{ x }}` 表达式文本、动态 className、
   无 style 对象 / `:style` 绑定的样式改动会明确跳过并说明原因——绝不硬写。
+- **样式改动的 CSS 回退**：内联不可写时（无 style 对象 / `:style` 绑定 / `:hover`），
+  自动写进 CSS——React 写组件同目录的 CSS 文件（同名 css 优先），Vue 写 SFC 的
+  `<style>` 块；合并仅限唯一命中的规则（同名规则多处出现即歧义 Skipped），
+  Tailwind utility class 不写 CSS。
 - **v-for 与歧义**：Vue 模板里同一身份出现多次（v-for 生成的重复元素）定位歧义，明确
   Skipped——宁可让用户手动改，不猜。
 - **写前防线**：锚点/身份比对（结构漂移拒绝）→ 写前校验源码未被外部改动 →
