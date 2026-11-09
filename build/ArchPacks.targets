@@ -1,0 +1,186 @@
+<!--
+  ArchPacks.targets：构建/发布后，把四个功能包整理成 `plugins/<id>/` 布局
+  （与安装后 / pack-arch.ps1 打出的包结构一致，供 ArchitecturePackageScanner 扫描与加载）。
+
+  背景：本文件只存在于作者开发机，曾被 .gitignore 的 build/* 吞掉没进版本控制，
+  换机器 clone 后主壳直接 MSB4019 构建不了——2026-11-09 按以下证据重建：
+  · pack-arch.ps1 是包布局的权威规则（publish 包工程 → 从源码拷 arch.json/mcp.json →
+    剥 QScope.Sdk.* → WPF 加 agent\hooks+probe → PyQt 加 agent\qscope_probe+sitecustomize）
+  · 包 csproj 的 CopyLocalLockFileAssemblies=true 注释（"ArchPacks.targets 只拷 bin"）
+  · host csproj 的 Import 注释（"构建后把功能包整理成 plugins/<id>/ 布局"）
+  · build_installer.ps1 的校验点（PyQt 包 agent\sitecustomize.py、宿主 agent\mcp_server.py）
+
+  结构说明（两次踩坑后定型，别"优化"回去）：
+  · Build 与 Publish 是两个**完全独立**的 target，拷贝逻辑各自内联，不用 CallTarget
+    共享——CallTarget + Target 内属性设置在 publish pipeline 下的属性可见性有怪问题
+    （父 target 刚设的非空属性，子 target 的 Copy 读到空，MSB3023，原因未深究）。
+  · $(OutDir) / $(PublishDir) 在 target **执行时**求值才是对的；放到顶层 PropertyGroup
+    缓存会在 Import 期求值成空串（SDK targets 此时还没导入）。
+  · dotnet publish 不复制 Copy task 写出的目录，Publish 阶段必须单独再暂存一次——
+    否则 build_installer.ps1 的校验（PyQt 探针 / 设计库 / mcp_server.py）全部失败。
+
+  规则（与 pack-arch.ps1 逐条对应）：
+  1. 包 bin 的全部文件（含 agent\ 子目录——WPF 的 CopyWpfAgent 已把钩子/探针放好）
+     拷进 `plugins\<id>\`，但剥掉 QScope.Sdk.*（同一份契约被加载两次会导致类型身份
+     不一致、is 判断静默失败）与 ref\ 引用程序集。
+  2. arch.json 从包源码目录拷进包目录（清单嵌入资源不随构建复制，多包同名会撞）。
+  3. Android 包的 mcp.json（声明 MCP 工具 android_tap）同上。
+  4. PyQt 包的 Python 探针（sitecustomize.py + qscope_probe\）从仓库根 agent\ 拷进
+     包目录 agent\，剥 __pycache__（陈旧 .pyc 会遮住源码）。
+  5. 仓库根 agent\ 全量拷进输出 agent\（MCP 服务端 / 设计库 / 探针）——
+     发布脚本会删掉宿主侧探针，开发态保留（PyQt / MCP 开发还要用）。
+  6. VERSION 拷进输出根：qscope_probe 与 mcp_server.py 靠它报版本，缺失退化为 0.0.0-dev。
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup>
+    <ArchPacksRepoRoot>$(MSBuildThisFileDirectory)..\</ArchPacksRepoRoot>
+  </PropertyGroup>
+
+  <!-- 0) 构建顺序：导入本文件的工程对四个包建立 ProjectReference（只拿顺序，
+          不引用输出）。为什么不用 Stage target 里的 MSBuild task 逐个构建——
+          sln 并行下多个导入工程（主壳 + UiSmoke / HostSmoke / WpfHostSmoke）
+          的 Stage 同时跑，MSBuild task 会并发加载/构建同一批包工程，CopyWpfAgent
+          与 bin 读写互相踩（MSB3030 的根因）。ProjectReference 的顺序由 sln
+          依赖图统一调度，包在导入工程构建之前必然就绪，Stage 只做无冲突拷贝。 -->
+  <ItemGroup>
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\QScope.Arch.Html.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <!-- ============ 开发态：Build 后整理到 $(OutDir) ============ -->
+  <!-- Target 级 Condition：publish pipeline 的早期子阶段（GetTargetFrameworks 等）
+       会触发 Build 但 OutDir 尚未定义——此时相对路径 Copy 会把 plugins/agent 落到
+       csproj 目录根（工程根冒出垃圾目录）。OutDir 为空时整个 target 跳过。 -->
+  <Target Name="StageArchPacks" AfterTargets="Build"
+          Condition="'$(OutDir)' != '' And '$(OutDir)' != '\'">
+    <Message Text="[ArchPacks] 暂存功能包布局 → $(OutDir)" Importance="normal"
+             Condition="'$(ArchPacksVerbose)' == 'true'" />
+
+    <!-- 1) 包 bin → plugins\<id>\（递归，含 agent\）；剥 shell 契约与 ref 引用程序集 -->
+    <ItemGroup>
+      <HtmlBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\**\*"
+                    Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <PyQtBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\**\*"
+                    Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WpfBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\*"
+                   Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <AndroidBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HtmlBinFiles)"
+          DestinationFiles="@(HtmlBinFiles -> '$(OutDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(PyQtBinFiles)"
+          DestinationFiles="@(PyQtBinFiles -> '$(OutDir)plugins\qscope.arch.pyqt\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WpfBinFiles)"
+          DestinationFiles="@(WpfBinFiles -> '$(OutDir)plugins\qscope.arch.wpf\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AndroidBinFiles)"
+          DestinationFiles="@(AndroidBinFiles -> '$(OutDir)plugins\qscope.arch.android\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <!-- 2) 清单与 MCP 声明：从包源码目录拷（嵌入资源不随构建复制） -->
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.html" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.pyqt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.wpf" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
+          Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />
+
+    <!-- 3) PyQt 包的 Python 探针（agent\sitecustomize.py + agent\qscope_probe\） -->
+    <ItemGroup>
+      <PyqtProbeFiles Include="$(ArchPacksRepoRoot)agent\sitecustomize.py;
+                               $(ArchPacksRepoRoot)agent\qscope_probe\**\*"
+                      Exclude="$(ArchPacksRepoRoot)agent\qscope_probe\**\__pycache__\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PyqtProbeFiles)"
+          DestinationFiles="@(PyqtProbeFiles -> '$(OutDir)plugins\qscope.arch.pyqt\agent\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <!-- 4) 宿主 agent\ 全量（MCP 服务端 / 设计库 / 探针）+ VERSION -->
+    <ItemGroup>
+      <ShellAgentFiles Include="$(ArchPacksRepoRoot)agent\**\*"
+                       Exclude="$(ArchPacksRepoRoot)agent\**\__pycache__\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ShellAgentFiles)"
+          DestinationFiles="@(ShellAgentFiles -> '$(OutDir)agent\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)VERSION"
+          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+
+  </Target>
+
+  <!-- ============ 发布态：Publish 后整理到 $(PublishDir)（安装包用） ============ -->
+  <Target Name="StageArchPacksForPublish" AfterTargets="Publish"
+          Condition="'$(PublishDir)' != '' And '$(PublishDir)' != '\'">
+
+    <ItemGroup>
+      <HtmlBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <PyQtBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WpfBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\*"
+                      Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <AndroidBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HtmlBinFilesPub)"
+          DestinationFiles="@(HtmlBinFilesPub -> '$(PublishDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(PyQtBinFilesPub)"
+          DestinationFiles="@(PyQtBinFilesPub -> '$(PublishDir)plugins\qscope.arch.pyqt\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WpfBinFilesPub)"
+          DestinationFiles="@(WpfBinFilesPub -> '$(PublishDir)plugins\qscope.arch.wpf\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AndroidBinFilesPub)"
+          DestinationFiles="@(AndroidBinFilesPub -> '$(PublishDir)plugins\qscope.arch.android\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.html" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.PyQt\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.pyqt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.wpf" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
+          Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />
+
+    <ItemGroup>
+      <PyqtProbeFilesPub Include="$(ArchPacksRepoRoot)agent\sitecustomize.py;
+                                $(ArchPacksRepoRoot)agent\qscope_probe\**\*"
+                         Exclude="$(ArchPacksRepoRoot)agent\qscope_probe\**\__pycache__\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PyqtProbeFilesPub)"
+          DestinationFiles="@(PyqtProbeFilesPub -> '$(PublishDir)plugins\qscope.arch.pyqt\agent\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <ItemGroup>
+      <ShellAgentFilesPub Include="$(ArchPacksRepoRoot)agent\**\*"
+                          Exclude="$(ArchPacksRepoRoot)agent\**\__pycache__\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ShellAgentFilesPub)"
+          DestinationFiles="@(ShellAgentFilesPub -> '$(PublishDir)agent\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)VERSION"
+          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+
+  </Target>
+
+</Project>
