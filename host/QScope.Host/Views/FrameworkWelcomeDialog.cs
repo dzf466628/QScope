@@ -92,7 +92,7 @@ public static class FrameworkWelcomeDialog
         var detailBox = new Border
         {
             Child = _detailText,
-            Padding = new Thickness(18, Design.SpaceS, 18, Design.SpaceS),
+            Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
             CornerRadius = new CornerRadius(Design.RadiusS),
             Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
             Margin = new Thickness(0, Design.SpaceS, 0, 0),
@@ -118,7 +118,7 @@ public static class FrameworkWelcomeDialog
         Grid.SetColumn(buttons, 1);
         footer.Children.Add(buttons);
 
-        var root = new Grid { Margin = new Thickness(Design.SpaceL, 0, Design.SpaceL, 0) };
+        var root = new Grid { Margin = new Thickness(0, 0, Design.SpaceL, 0) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -174,9 +174,9 @@ public static class FrameworkWelcomeDialog
             {
                 Text = icon + "  " + title,
                 Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0, 0, 0, 6),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 5),
             });
 
             var ordered = new List<string>();
@@ -220,12 +220,12 @@ public static class FrameworkWelcomeDialog
             var board = new Border
             {
                 Child = scroll,
-                Padding = new Thickness(18, Design.SpaceS, 18, Design.SpaceS),
+                Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
                 CornerRadius = new CornerRadius(Design.RadiusL),
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(4, 0, 4, 0),
+                Margin = new Thickness(3),
             };
             Grid.SetColumn(board, gi);
             groupsRow.Children.Add(board);
@@ -295,8 +295,7 @@ public static class FrameworkWelcomeDialog
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
             FontSize = 10,
             Opacity = 0.75,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(Design.SpaceL + 2, 1, 2, 0),
+            Margin = new Thickness(Design.SpaceL + 2, 1, 0, 0),
         });
 
         // 右侧状态/按钮列
@@ -350,12 +349,12 @@ public static class FrameworkWelcomeDialog
             status.Visibility = Visibility.Visible;
         }
 
-        var grid = new Grid { Margin = new Thickness(12, 3, 12, 3) };
+        var grid = new Grid { Margin = new Thickness(Design.SpaceXs, 3, Design.SpaceXs, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(info, 0);
         grid.Children.Add(info);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Design.SpaceL, 0, 0, 0) };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(status);
         right.Children.Add(button);
         Grid.SetColumn(right, 1);
