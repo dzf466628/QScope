@@ -31,6 +31,26 @@ public static class WebPatcher
         public string TagAttr { get; set; } = "";
         public bool HasIdentitySnapshot { get; set; }
         public List<HtmlLocator.ElementIdentity> IdentityPath { get; set; } = new();
+
+        // ---- React 定位（非空 = 这条改动回写走 JsxPatcher，见 JsxPatcher.Build）----
+        /// <summary>反解后的 JSX 源文件绝对路径（React18 直出或 React19 sourcemap 反解）。</summary>
+        public string? JsxResolvedFile { get; set; }
+        /// <summary>JSX 源码行号（1-based，指向元素起始标签的 '&lt;'）。</summary>
+        public int JsxResolvedLine { get; set; }
+        /// <summary>JSX 源码列号（1-based）。</summary>
+        public int JsxResolvedCol { get; set; }
+        /// <summary>React 组件名（Skipped 提示与预览里显示）。</summary>
+        public string? ComponentName { get; set; }
+        /// <summary>
+        /// 前端框架类型："react"（缺省）/ "vue"（SFC 组件级定位，回写走模板特征匹配分支）。
+        /// </summary>
+        public string JsxKind { get; set; } = "react";
+        /// <summary>
+        /// React 19 的转译模块 URL（保存后向 dev server 重新请求做转译校验——
+        /// 转译失败说明写出了语法错误，告警提示从改动历史回退）。
+        /// React 18 直出路径没有 URL，不做此校验（备份历史兜底）。
+        /// </summary>
+        public string? JsxModuleUrl { get; set; }
     }
 
     public sealed class Edit
@@ -184,6 +204,16 @@ public static class WebPatcher
         var rootFull = Path.GetFullPath(workdir);
         var result = new PatchResult { Root = rootFull };
         var cssPatchMap = new Dictionary<string, FilePatch>(StringComparer.OrdinalIgnoreCase);
+
+        // React 定位的改动分流给 JsxPatcher（产出同一个 FilePatch/Edit 结构，
+        // 差异预览 / 写前校验 / 原子落盘 / 备份历史管线完全复用，零新机制）。
+        // 没有定位的改动（静态 HTML / CSS）走下面的既有路径——React 工程里
+        // index.html 自身的改动也是这条路，两边互不干扰。
+        var allChanges = changes as IList<Change> ?? changes.ToList();
+        var jsxChanges = allChanges.Where(c => !string.IsNullOrEmpty(c.JsxResolvedFile)).ToList();
+        if (jsxChanges.Count > 0) JsxPatcher.Build(jsxChanges, workdir, result);
+        if (jsxChanges.Count == allChanges.Count) return result;
+        changes = allChanges.Where(c => string.IsNullOrEmpty(c.JsxResolvedFile));
 
         CssPatcher.CssRule? FindUniqueCssRule(List<HtmlLocator.Element> docRoots, HtmlLocator.Element el,
             string prop, List<CssPatcher.CssRule> rules)
@@ -889,7 +919,7 @@ public static class WebPatcher
             $"CSS · {Path.GetFileName(fp.File)} · 末尾新增 {sel}:hover"));
     }
 
-    private static Edit MakeEdit(string original, int start, int end, string newText, string note)
+    public static Edit MakeEdit(string original, int start, int end, string newText, string note)  // public：JsxPatcher 的 Vue 分支复用
     {
         var (oldLine, _) = GetLinePreview(original, start, end, isInsert: start == end);
         return new Edit
@@ -930,8 +960,8 @@ public static class WebPatcher
         return newLine;
     }
 
-    /// <summary>把新属性并入已有 CSS 声明串（同名覆盖、保持原顺序、歧义时保留原声明在前）。</summary>
-    private static string MergeStyle(string oldValue, Dictionary<string, string> props)
+    /// <summary>把新属性并入已有 CSS 声明串（同名覆盖、保持原顺序、歧义时保留原声明在前）。public：JsxPatcher 的 Vue 分支复用。</summary>
+    public static string MergeStyle(string oldValue, Dictionary<string, string> props)
     {
         var order = new List<string>();
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -954,9 +984,9 @@ public static class WebPatcher
         return string.Join("; ", order.Select(k => $"{k}: {map[k]}")) + ";";
     }
 
-    private static string EscapeAttr(string s) => EscapeAttr(s, '"');
+    public static string EscapeAttr(string s) => EscapeAttr(s, '"');  // public：JsxPatcher 的 Vue 分支复用
 
-    private static string EscapeAttr(string s, char quote)
+    public static string EscapeAttr(string s, char quote)
     {
         var escaped = s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
         return quote == '\'' ? escaped.Replace("'", "&#39;") : escaped.Replace("\"", "&quot;");

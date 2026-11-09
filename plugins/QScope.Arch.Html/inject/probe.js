@@ -231,6 +231,143 @@
     return out;
   }
 
+  // ---------------- React 源码定位 ----------------
+  // dev 模式下 React 会给每个 JSX 元素记下「它是哪行源码渲染出来的」，树里直接
+  // 给出「组件 · 文件:行」。两条版本路径（实测 Vite 6 + React 19.3，见 spike）：
+  //  - React 18 及以下：fiber._debugSource = { fileName, lineNumber, columnNumber }，
+  //    fileName 就是源文件（babel 注入），宿主直接用，无需反解。
+  //  - React 19+：_debugSource 已移除；改走 fiber._debugStack（owner stack，
+  //    Error 对象）——业务帧带转译模块 URL 与**产物**行列。产物行列相对 babel
+  //    加工后的代码（react-refresh 前导 + JSX 展开），固定偏移修正不成立
+  //    （偏移随 JSX 结构非线性变化），宿主必须用 dev server 的内嵌 sourcemap
+  //    反解回源码行列（SourceMapResolver）。
+  // 只读承诺：这里只读 fiber 的 dev 调试字段，不触发渲染、不改任何 React 状态；
+  // 没有这些字段的元素（非 React 页面 / 生产构建）返回 null，树与静态模式完全一致。
+  var _jsxCache = new WeakMap();   // DOM 元素 → 定位（元素销毁自动释放；react-refresh
+                                   // 重建的元素是新键，天然取到新位置）
+
+  // 从 owner stack 里取第一个「业务帧」：跳过 React 内部帧与 node_modules 帧。
+  // V8 帧格式：`    at 函数名 (http://host/src/App.jsx:19:26)` 或
+  // `    at http://host/src/App.jsx:19:26`（无函数名）。行列指向 jsxDEV() 调用点。
+  function parseOwnerStack(stack) {
+    var lines = String(stack || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      if (ln.indexOf("react-stack-top-frame") >= 0) continue;   // Error 消息行
+      if (ln.indexOf("react_stack_bottom_frame") >= 0) continue;
+      if (ln.indexOf("node_modules") >= 0) continue;
+      var m = ln.match(/\(([^()]+?):(\d+):(\d+)\)\s*$/) ||
+              ln.match(/\bat\s+([^()\s]+):(\d+):(\d+)\s*$/);
+      if (m) return { url: m[1], line: +m[2], col: +m[3] };
+    }
+    return null;
+  }
+
+  function jsxOf(el) {
+    var cached = _jsxCache.get(el);
+    if (cached !== undefined) return cached === null ? null : cached;
+    var out = null;
+    try {
+      var keys = Object.keys(el);
+      var fkey = null;
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].indexOf("__reactFiber$") === 0) { fkey = keys[i]; break; }
+      }
+      if (fkey) {
+        var fiber = el[fkey];
+        if (fiber) {
+          out = {};
+          // 组件名：直接宿主（App / Header / …）。displayName 优先（匿名组件可被赋名）。
+          try {
+            var owner = fiber._debugOwner;
+            var t = owner && owner.type;
+            if (t) out.n = t.displayName || t.name || (typeof t === "string" ? t : "") || "";
+          } catch (_) { }
+          // React 18 及以下：源文件直出
+          try {
+            var src = fiber._debugSource;
+            if (src && src.fileName) {
+              out.f = String(src.fileName);
+              out.l = src.lineNumber || 0;
+              out.c = src.columnNumber || 0;
+            }
+          } catch (_) { }
+          // React 19+：owner stack 业务帧（产物 URL + 产物行列，待宿主反解）
+          if (!out.f) {
+            try {
+              if (fiber._debugStack && fiber._debugStack.stack) {
+                var fr = parseOwnerStack(fiber._debugStack.stack);
+                if (fr) { out.u = fr.url; out.l = fr.line; out.c = fr.col; }
+              }
+            } catch (_) { }
+          }
+          if (!out.n && !out.f && !out.u) out = null;
+        }
+      }
+    } catch (_) { out = null; }
+    _jsxCache.set(el, out === null ? null : out);
+    return out;
+  }
+
+  // ---------------- Vue 定位 ----------------
+  // Vue 3 与 React 不同：元素上没有可反查的 instance 属性（__vueParentComponent 是
+  // DevTools 注入的，Vue 3.5 核心不挂）。可行链路是**正向遍历**（spike 实测）：
+  // mount 容器带 data-v-app 属性且有 __vue_app__（app 实例）→ app._instance.subTree
+  // 沿 vnode 树向下走（携带"渲染它的组件"上下文）→ 建 el→{组件名, SFC 文件} 映射。
+  // 粒度是组件级：__file 是 SFC 绝对路径（Vite dev 下 compiler-sfc 注入），**没有
+  // 元素级行列**——元素在模板内的位置由宿主回写时用特征匹配（标签+class+文本，
+  // 全文件唯一命中才写）补上，v-for 生成的重复元素会因歧义被跳过。
+  // 只读承诺：只读 instance/vnode 的公开字段，不触发渲染、不改任何 Vue 状态。
+  var _vueMap = null;            // Map<el, jx>，首次枚举时一次性构建
+  var _vueMapChecked = false;    // 非 Vue 页面只探测一次
+
+  function buildVueMap() {
+    var map = new Map();
+    // mount 容器：Vue 的 mount() 会给容器加 data-v-app 属性（官方行为）。
+    // Teleport / 多 app 场景容器不在 body 直下——找不到时降级全页扫一次。
+    var containers = document.querySelectorAll("[data-v-app]");
+    if (!containers.length) containers = document.querySelectorAll("body *");
+    for (var ci = 0; ci < containers.length; ci++) {
+      var app = containers[ci].__vue_app__;
+      if (!app || !app._instance || !app._instance.subTree) continue;
+      var rootInst = app._instance;
+      (function visit(vnode, ownerName, ownerFile, depth) {
+        if (!vnode || depth > 40) return;
+        var curName = ownerName, curFile = ownerFile;
+        if (vnode.type && typeof vnode.type === "object") {
+          var comp = vnode.component;
+          if (comp && comp.type) {
+            curName = comp.type.__name || comp.type.name || curName;
+            curFile = comp.type.__file || curFile;
+          }
+        }
+        if (vnode.el && vnode.el.nodeType === 1 && (curName || curFile)) {
+          map.set(vnode.el, { k: "vue", n: curName || "", f: curFile || "" });
+        }
+        if (vnode.component && vnode.component.subTree)
+          visit(vnode.component.subTree, curName, curFile, depth + 1);
+        if (Array.isArray(vnode.children))
+          for (var i = 0; i < vnode.children.length; i++)
+            visit(vnode.children[i], curName, curFile, depth + 1);
+        if (vnode.dynamicChildren)
+          for (var d = 0; d < vnode.dynamicChildren.length; d++)
+            visit(vnode.dynamicChildren[d], curName, curFile, depth + 1);
+      })(rootInst.subTree, rootInst.type.__name || rootInst.type.name || "",
+         rootInst.type.__file || "", 0);
+    }
+    return map;
+  }
+
+  function vueOf(el) {
+    if (_vueMapChecked && !_vueMap) return null;
+    if (!_vueMap) {
+      try { _vueMap = buildVueMap(); } catch (_) { _vueMap = new Map(); }
+      _vueMapChecked = true;
+    }
+    var hit = _vueMap.get(el);
+    return hit || null;
+  }
+
   // ---------------- DOM 枚举 ----------------
 
   function isSvgRoot(el) {
@@ -344,6 +481,9 @@
       // undefined 会被 JSON.stringify 丢掉，正好对应 C# 的可空字段。
       hv: (hoverMap[qpath] && Object.keys(hoverMap[qpath]).length)
               ? hoverMap[qpath] : undefined,
+      // React 源码定位（组件名 / 源文件[React18] / 模块URL+产物行列[React19]）。
+      // 非 React 页面为 undefined，JSON.stringify 直接丢弃，宿主侧可空字段。
+      jx: jsxOf(el) || vueOf(el),
       k: kids,
     };
   }
@@ -594,9 +734,12 @@
     return { ok: true };
   }
 
-  // 面板要显示/修改的属性（白名单，避免把整个标签的属性都倒出来）
-  var ATTR_REPORT = ["placeholder", "alt", "href", "target", "title", "name", "type"];
-  var ATTR_SETTABLE = ["placeholder", "alt", "href", "target", "title", "name"];
+  // 面板要显示/修改的属性（白名单，避免把整个标签的属性都倒出来）。
+  // class 是 React 工程改样式的常用入口（className 回写走 JsxPatcher）；
+  // 注意 React 元素上 setAttribute 的实时效果会被组件重渲染覆盖——
+  // 持久生效要保存回写源码，面板里已说明。
+  var ATTR_REPORT = ["placeholder", "alt", "href", "target", "title", "name", "type", "class"];
+  var ATTR_SETTABLE = ["placeholder", "alt", "href", "target", "title", "name", "class"];
 
   function attrsOf(el) {
     var out = {};

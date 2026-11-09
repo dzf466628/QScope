@@ -36,6 +36,12 @@ public class WebModeController : IWebModeController
     // 浏览器进程故障日志节流器（同类故障按时间窗合并）
     private readonly BrowserFailureThrottle _failThrottle = new();
 
+    /// <summary>
+    /// React 19 产物行列 → JSX 源码行列的反解（按模块 URL 缓存映射表）。
+    /// 换工程/换会话时整体重建（同 URL 的 dev server 可能是另一台/另一个工程）。
+    /// </summary>
+    private SourceMapResolver _reactResolver = new();
+
     private readonly IHostServices _host;
     private readonly Window _owner;
     private readonly System.Windows.Controls.TreeView _tree;
@@ -268,6 +274,30 @@ public class WebModeController : IWebModeController
 
     public async Task OpenProjectAsync(string folder)
     {
+        // React / Vue 工程识别：package.json 带 react/vue 依赖。这类工程用文件协议
+        // 打开只会看到坏页面（JSX/SFC 没转译，浏览器不认识编译前的源码），正确姿势是
+        // 映射会话——dev server 渲染 + 工程目录回写（React 行列反解 / Vue 模板特征匹配）。
+        // dev server 已经在跑（常见端口）就自动接上；没跑给明确指导，不静默降级成坏页面。
+        if (LooksLikeFrontendProject(folder))
+        {
+            // _reactResolver 在 OpenUrlAsync 里重置（唯一入口，不在这里重复做）
+            var devUrl = await SourceMapResolver.ProbeDevServerAsync(5173, 5174, 3000, 3001, 4321, 8080);
+            if (devUrl != null)
+            {
+                Log?.Invoke($"检测到 React / Vue 工程，dev server 在 {devUrl} —— 自动按映射会话打开（改动回写 {folder}）");
+                await OpenUrlAsync(devUrl, folder);
+                return;
+            }
+            _host.Warn("QScope · React / Vue 工程",
+                "这个目录是 React / Vue 工程（package.json 里有 react 或 vue 依赖）。\n\n"
+                + "它的源码必须经 dev server 转译才能运行，用文件协议直接打开是坏页面。\n\n"
+                + "两条路：\n"
+                + "1. 先在终端运行 npm run dev，再重新打开这个工程（会自动接上 dev server）；\n"
+                + "2. 「工程 → 按网址打开」，填 dev server 地址（Vite 默认 http://localhost:5173），"
+                + "并在「本地源码目录」里选这个目录——打开后就能改属性、保存回写源码。");
+            return;
+        }
+
         var entry = WebBridge.FindEntry(folder);
         if (entry == null)
         {
@@ -312,10 +342,40 @@ public class WebModeController : IWebModeController
     /// 为什么要有这条路：Vite / Next 这类工程的源码必须经 dev server 转译才有意义，
     /// 用文件协议打开连样式和脚本都可能加载不出来。它们才是现在的主流工程形态。
     /// </summary>
+    /// <summary>
+    /// 目录是否是 React / Vue 工程：package.json 的 dependencies/devDependencies 里
+    /// 有 react / react-dom / vue / vue3。Angular/Svelte 各有专属键不会误判；
+    /// 解析失败（JSON 坏了/没这个文件）一律按"不是"，走原有静态网页路径。
+    /// </summary>
+    private static bool LooksLikeFrontendProject(string folder)
+    {
+        try
+        {
+            var pkg = Path.Combine(folder, "package.json");
+            if (!File.Exists(pkg)) return false;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(pkg));
+            foreach (var secName in new[] { "dependencies", "devDependencies" })
+            {
+                if (!doc.RootElement.TryGetProperty(secName, out var sec)) continue;
+                if (sec.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                foreach (var dep in sec.EnumerateObject())
+                {
+                    if (dep.Name is "react" or "react-dom" or "vue" or "vue3") return true;
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>按网址打开。<paramref name="localDir"/> 非空 = 映射会话（改动回写该目录）。</summary>
     public async Task<bool> OpenUrlAsync(string url, string? localDir = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
+        _reactResolver = new();   // 换会话：旧 dev server 的 sourcemap 缓存不可信（可能是另一个工程/另一台服务）
         try
         {
             await _bridge.OpenUrlAsync(_browser, url);
@@ -837,7 +897,10 @@ public class WebModeController : IWebModeController
         var idGroup = NewGroup("元素");
         AddRow(idGroup, "标签", n.Tag);
         AddRow(idGroup, "id", string.IsNullOrEmpty(n.IdAttr) ? "（无）" : n.IdAttr);
-        AddRow(idGroup, "class", string.IsNullOrEmpty(n.ClassAttr) ? "（无）" : n.ClassAttr);
+        // class 可编辑（走 ApplyAttr 通道）：静态工程回写 HTML class 属性，
+        // React 工程回写 JSX 的 className（JsxPatcher）。React 元素上实时改
+        // class 会被组件重渲染覆盖，持久生效要保存回写——React 段里有说明。
+        AddRow(idGroup, "class", MakeAttrEditor(n, "class", n.ClassAttr));
         AddRow(idGroup, "CSS 路径", n.Path);
         AddRow(idGroup, "位置尺寸", n.RectText);
         AddRow(idGroup, "显示", n.Visible ? "可见" : "隐藏");
@@ -979,6 +1042,11 @@ public class WebModeController : IWebModeController
             n.Hover != null && n.Hover.TryGetValue("background-color", out var hbg) ? hbg : "",
             "hover:background-color");
 
+        // React 定位信息（有 fiber 的元素才有）：组件名 + 源码位置。
+        // React 18 直出行号直接显示；React 19 是产物行号，反解是网络请求，
+        // 放在面板渲染之后异步补——反解回来时面板可能已重建，用代际号丢弃过期更新。
+        AddReactRows(n);
+
         // 说明
         var note = NewGroup("说明");
         AddRow(note, "修改方式", "所有修改立即在页面生效；源码回写在保存时统一进行。"
@@ -1005,9 +1073,60 @@ public class WebModeController : IWebModeController
         if (hasAdvanced && advanced.Parent == null) _propsPanel.Children.Add(advanced);
     }
 
+    private int _propsSeq;   // 面板渲染代际：React 源码位置异步反解回来时防过期更新
+
+    /// <summary>属性面板里的 React 段：组件名与源码位置（面板渲染时调用，UI 线程）。</summary>
+    private void AddReactRows(WebNode n)
+    {
+        var jx = n.Jsx;
+        if (jx == null) return;
+        if (string.IsNullOrEmpty(jx.ComponentName) && string.IsNullOrEmpty(jx.SourceFile) && string.IsNullOrEmpty(jx.ModuleUrl))
+            return;
+        var gb = NewGroup("React");
+        if (!string.IsNullOrEmpty(jx.ComponentName)) AddRow(gb, "组件", jx.ComponentName);
+        var posText = new TextBlock { Foreground = WhiteBrush, TextWrapping = TextWrapping.Wrap };
+        AddRow(gb, "源码位置", posText);
+        AddRow(gb, "说明", "本元素由 React 组件渲染：实时改动在组件重渲染时可能被还原，"
+            + "保存回写 JSX 源码后才是持久的。");
+        if (!string.IsNullOrEmpty(jx.SourceFile))
+        {
+            // React 18 及以下：fileName 就是源文件，行号即源码行号
+            posText.Text = System.IO.Path.GetFileName(jx.SourceFile) + ":" + jx.Line;
+            posText.ToolTip = jx.SourceFile;
+        }
+        else if (!string.IsNullOrEmpty(jx.ModuleUrl))
+        {
+            posText.Text = "反解中…（向 dev server 拉 sourcemap）";
+            int seq = ++_propsSeq;
+            _ = UpdateReactPosAsync(posText, jx, seq);
+        }
+    }
+
+    private async Task UpdateReactPosAsync(TextBlock tb, WebJsxInfo jx, int seq)
+    {
+        try
+        {
+            var pos = await _reactResolver.ResolveAsync(jx.ModuleUrl!, jx.Line, jx.Col);
+            if (seq != _propsSeq) return;   // 面板已重建：这个 TextBlock 已经不在面板里了
+            if (pos != null)
+            {
+                jx.ResolvedFile = pos.File;
+                jx.ResolvedLine = pos.Line;
+                jx.ResolvedCol = pos.Col;
+                tb.Text = System.IO.Path.GetFileName(pos.File) + ":" + pos.Line;
+                tb.ToolTip = pos.File;
+            }
+            else
+            {
+                tb.Text = "无法反解（dev server sourcemap 拉取失败）——定位信息保存时会按 Skipped 处理";
+            }
+        }
+        catch { /* 网络异常：保持"反解中"提示不变，不阻塞面板 */ }
+    }
+
     /// <summary>属性名 → 是否走属性通道（而不是样式通道）。</summary>
     private static bool IsAttrProp(string prop)
-        => prop is "placeholder" or "alt" or "href" or "target" or "title" or "name";
+        => prop is "placeholder" or "alt" or "href" or "target" or "title" or "name" or "class";
 
     /// <summary>
     /// 按元素类别补属性编辑器。放在主段落之后，避免打断既有顺序；
@@ -1080,6 +1199,7 @@ public class WebModeController : IWebModeController
         if (!ok) return;
         if (record)
         {
+            var jsx = await ResolveJsxForRecordAsync(elPath);
             _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == attr);
             _changes.Add(new WebPatcher.Change
             {
@@ -1093,6 +1213,12 @@ public class WebModeController : IWebModeController
                 HasIdentitySnapshot = true,
                 IdentityPath = identityPath,
                 IsAttribute = true,
+                JsxResolvedFile = jsx?.File,
+                JsxResolvedLine = jsx?.Line ?? 0,
+                JsxResolvedCol = jsx?.Col ?? 0,
+                ComponentName = jsx?.Component,
+                JsxModuleUrl = jsx?.ModuleUrl,
+                JsxKind = jsx?.Kind ?? "react",
             });
         }
         PushUndo(prev, elPath, attr, idAttr, classAttr, tagAttr, identityPath);
@@ -1612,6 +1738,47 @@ public class WebModeController : IWebModeController
         AddRow(gb, label, panel);
     }
 
+    /// <summary>
+    /// 为一条要记录的改动反解前端框架源码定位（React/Vue）。
+    /// React：sourcemap 反解（18 直出 / 19 反解）；Vue：__file 已是绝对路径，
+    /// 工程内存在即用（组件级定位，元素位置由回写器特征匹配）。失败返回 null——
+    /// 改动照常记录，只是回写走静态 HTML/CSS 路径或最终 Skipped。
+    /// </summary>
+    private async Task<(string File, int Line, int Col, string Component, string? ModuleUrl, string Kind)?> ResolveJsxForRecordAsync(string elPath)
+    {
+        var jx = WebTreeMerge.FindById(_rootList, elPath)?.Jsx;
+        if (jx == null) return null;
+        try
+        {
+            // Vue：__file 已是绝对路径（spike 实测）；个别配置给相对路径时拼工程根
+            if (jx.IsVue)
+            {
+                var vueFile = jx.SourceFile;
+                if (!string.IsNullOrEmpty(vueFile) && !Path.IsPathRooted(vueFile))
+                {
+                    var root = _workdir ?? _mappedDir;
+                    if (root != null) vueFile = Path.GetFullPath(Path.Combine(root, vueFile));
+                }
+                if (!string.IsNullOrEmpty(vueFile) && File.Exists(vueFile))
+                    return (vueFile, 0, 0, jx.ComponentName, null, "vue");
+                return null;
+            }
+            // React 18：fileName 就是源文件，无需反解
+            if (!string.IsNullOrEmpty(jx.SourceFile) && File.Exists(jx.SourceFile))
+                return (jx.SourceFile, jx.Line, jx.Col, jx.ComponentName, null, "react");
+            // React 19：产物行列 → sourcemap 反解
+            if (!string.IsNullOrEmpty(jx.ModuleUrl))
+            {
+                var pos = await _reactResolver.ResolveAsync(jx.ModuleUrl, jx.Line, jx.Col);
+                if (pos != null) return (pos.File, pos.Line, pos.Col, jx.ComponentName, jx.ModuleUrl, "react");
+                Log?.Invoke($"⚠ 无法反解 React 源码位置（{jx.ComponentName}，dev server 的 sourcemap 拉取失败）——"
+                    + "这条改动保存时会按普通网页路径处理");
+            }
+        }
+        catch { /* 反解失败按无定位处理，不阻塞实时修改 */ }
+        return null;
+    }
+
     private async Task ApplySet(string elPath, string idAttr, string classAttr, string tagAttr,
         List<HtmlLocator.ElementIdentity> identityPath, string prop, string value)
     {
@@ -1633,6 +1800,7 @@ public class WebModeController : IWebModeController
         // 记录改动（同元素同属性保留最新值），供「保存修改」生成补丁
         if (record)
         {
+            var jsx = await ResolveJsxForRecordAsync(elPath);
             _changes.RemoveAll(c => c.PagePath == page && c.ElementPath == elPath && c.Prop == prop);
             _changes.Add(new WebPatcher.Change
             {
@@ -1645,6 +1813,12 @@ public class WebModeController : IWebModeController
                 TagAttr = tagAttr,
                 HasIdentitySnapshot = true,
                 IdentityPath = identityPath,
+                JsxResolvedFile = jsx?.File,
+                JsxResolvedLine = jsx?.Line ?? 0,
+                JsxResolvedCol = jsx?.Col ?? 0,
+                ComponentName = jsx?.Component,
+                JsxModuleUrl = jsx?.ModuleUrl,
+                JsxKind = jsx?.Kind ?? "react",
             });
         }
         PushUndo(prev, elPath, prop, idAttr, classAttr, tagAttr, identityPath);
@@ -1804,16 +1978,34 @@ public class WebModeController : IWebModeController
         dlg.ShowDialog();
         if (dlg.Applied)
         {
+            // 保存涉及的 React 模块 URL：必须在 _changes 清空**之前**收集
+            var jsxUrls = _changes.Where(c => !string.IsNullOrEmpty(c.JsxModuleUrl))
+                .Select(c => c.JsxModuleUrl!).Distinct().ToList();
             Log?.Invoke("源码回写成功：" + dlg.ResultMessage);
             _changes.Clear();
             // 已写进源码：页面的内联声明现在是"新基线"，再撤销会按旧基线还原成错的，
             // 所以撤销栈一并清空（要改回去就再改一次，别给用户假的"能撤回保存"）。
             ClearUndo();
             ChangesChanged?.Invoke();
+            // JSX 改动的转译校验：dev server 对写坏的源码会转译失败（HTTP 非 200），
+            // 这是 C# 侧没有 JSX 解析器时最可靠的语法闸门。异步做不阻塞 UI，
+            // 失败只告警——源码已落盘，回退走「改动历史」（每次保存前都有备份）。
+            if (jsxUrls.Count > 0) _ = ValidateJsxTranspileAsync(jsxUrls);
         }
         else if (!string.IsNullOrEmpty(dlg.ResultMessage))
         {
             Log?.Invoke("源码回写未完成：" + dlg.ResultMessage);
+        }
+    }
+
+    /// <summary>保存成功后对本次涉及的 JSX 模块做转译校验；转译失败（HTTP 非 200）告警。</summary>
+    private async Task ValidateJsxTranspileAsync(List<string> moduleUrls)
+    {
+        foreach (var url in moduleUrls)
+        {
+            if (await SourceMapResolver.TranspileOkAsync(url)) continue;
+            Log?.Invoke($"⚠ React 转译校验失败（{System.IO.Path.GetFileName(url)}）：dev server 转译报错。"
+                + "刚写入的 JSX 可能存在语法错误——请用首页「最近改动」回退这次保存。");
         }
     }
 

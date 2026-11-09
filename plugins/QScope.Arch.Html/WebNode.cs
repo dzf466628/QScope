@@ -57,6 +57,12 @@ public class WebNode : INotifyPropertyChanged, IWebNode
     /// </summary>
     [JsonPropertyName("hv")] public Dictionary<string, string>? Hover { get; set; }
 
+    /// <summary>
+    /// React/JSX 源码定位（probe.js 的 "jx"）：树与属性面板由此显示「组件 · 文件:行」，
+    /// 回写时 JsxPatcher 靠它把运行时改动映射回 JSX 源码。非 React 页面为 null。
+    /// </summary>
+    [JsonPropertyName("jx")] public WebJsxInfo? Jsx { get; set; }
+
     /// <summary>类别单字符图标（树上扫读用；由 ElementProfile 现算，不落快照）。</summary>
     [JsonIgnore]
     public string CategoryGlyph =>
@@ -182,6 +188,54 @@ public class WebStyleInfo : IWebNodeStyle
     [JsonPropertyName("pr")] public double PaddingRight { get; set; }
     [JsonPropertyName("pb")] public double PaddingBottom { get; set; }
     [JsonPropertyName("pl")] public double PaddingLeft { get; set; }
+}
+
+/// <summary>
+/// React/Vue 定位信息（probe.js 每个元素的 "jx"，非前端框架页面不上报）。
+/// React：18 直出源行列（SourceFile）、19 给模块 URL + 产物行列（SourceMapResolver 反解）。
+/// Vue：只有组件级定位（Kind=vue，SourceFile 为 SFC 绝对路径，**无行列**）——
+/// 元素在模板内的位置由回写器特征匹配补上（见 JsxPatcher 的 Vue 分支）。
+/// </summary>
+public class WebJsxInfo
+{
+    /// <summary>框架类型："react"（缺省，兼容旧数据）/ "vue"。</summary>
+    [JsonPropertyName("k")] public string Kind { get; set; } = "react";
+    /// <summary>直接宿主组件名（App / Header / …），树上与面板显示用。</summary>
+    [JsonPropertyName("n")] public string ComponentName { get; set; } = "";
+    /// <summary>React 18 及以下：源文件绝对路径（babel 注入，无需反解）。
+    /// Vue：SFC 绝对路径（dev 下 __file 即绝对路径），同样无需反解。</summary>
+    [JsonPropertyName("f")] public string? SourceFile { get; set; }
+    /// <summary>React 19+：转译模块 URL（如 http://localhost:5173/src/App.jsx），
+    /// 行列是**产物**行列，宿主拉 dev server 的内嵌 sourcemap 反解。Vue 恒为空。</summary>
+    [JsonPropertyName("u")] public string? ModuleUrl { get; set; }
+    /// <summary>产物/源码行号（1-based；含义随 SourceFile/ModuleUrl 哪个非空而定）。Vue 恒为 0。</summary>
+    [JsonPropertyName("l")] public int Line { get; set; }
+    /// <summary>产物/源码列号（1-based）。Vue 恒为 0。</summary>
+    [JsonPropertyName("c")] public int Col { get; set; }
+
+    // ---- 宿主反解结果（SourceMapResolver 填充；不参与 JSON 序列化）----
+    /// <summary>反解出的源文件绝对路径；反解失败或不需要反解时为 null。</summary>
+    [JsonIgnore] public string? ResolvedFile { get; set; }
+    [JsonIgnore] public int ResolvedLine { get; set; }
+    [JsonIgnore] public int ResolvedCol { get; set; }
+    /// <summary>有可回写的源码定位（React18 直出成功 / React19 反解成功 / Vue SFC 文件在盘上）。</summary>
+    [JsonIgnore] public bool Resolved => ResolvedFile != null;
+
+    public bool IsVue => string.Equals(Kind, "vue", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>面板/树显示用：组件名 + 文件:行（文件只取文件名，完整路径在提示里给）。</summary>
+    [JsonIgnore] public string SourceLabel
+    {
+        get
+        {
+            var file = ResolvedFile ?? SourceFile;
+            var line = ResolvedFile != null ? ResolvedLine : Line;
+            string filePart = file == null ? "" : System.IO.Path.GetFileName(file) + (IsVue ? "" : ":" + line);
+            if (!string.IsNullOrEmpty(ComponentName) && !string.IsNullOrEmpty(filePart))
+                return ComponentName + " · " + filePart;
+            return ComponentName is { Length: > 0 } ? ComponentName : filePart;
+        }
+    }
 }
 
 /// <summary>整页枚举快照（probe.js enum() 的返回）。</summary>
