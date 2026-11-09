@@ -170,13 +170,17 @@ public static class FrameworkWelcomeDialog
         {
             var (title, icon, packIds) = Groups[gi];
             var groupPanel = new StackPanel();
+            var groupAccent = GroupAccent(gi);
             groupPanel.Children.Add(new TextBlock
             {
                 Text = icon + "  " + title,
-                Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 5),
+                Foreground = new SolidColorBrush(Color.FromRgb(
+                    (byte)Math.Min(255, groupAccent.R * 0.55 + 255 * 0.45),
+                    (byte)Math.Min(255, groupAccent.G * 0.55 + 255 * 0.45),
+                    (byte)Math.Min(255, groupAccent.B * 0.55 + 255 * 0.45))),
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, Design.SpaceS),
             });
 
             var ordered = new List<string>();
@@ -220,7 +224,7 @@ public static class FrameworkWelcomeDialog
             var board = new Border
             {
                 Child = scroll,
-                Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
+                Padding = new Thickness(8, Design.SpaceS, 8, Design.SpaceS),
                 CornerRadius = new CornerRadius(Design.RadiusL),
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
