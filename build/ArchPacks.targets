@@ -54,6 +54,14 @@
                       ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\QScope.Arch.Winforms.csproj"
                       ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\QScope.Arch.NET_MAUI.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\QScope.Arch.WinUI.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\QScope.Arch.Tauri.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\QScope.Arch.Electron.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <!-- ============ 开发态：Build 后整理到 $(OutDir) ============ -->
@@ -77,6 +85,14 @@
                        Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
       <WinformsBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\*"
                        Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <NET_MAUIBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WinUIBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <TauriBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <ElectronBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\ref\**" />
     </ItemGroup>
     <Copy SourceFiles="@(HtmlBinFiles)"
           DestinationFiles="@(HtmlBinFiles -> '$(OutDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -93,6 +109,18 @@
     <Copy SourceFiles="@(WinformsBinFiles)"
           DestinationFiles="@(WinformsBinFiles -> '$(OutDir)plugins\qscope.arch.winforms\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NET_MAUIBinFiles)"
+          DestinationFiles="@(NET_MAUIBinFiles -> '$(OutDir)plugins\qscope.arch.maui\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WinUIBinFiles)"
+          DestinationFiles="@(WinUIBinFiles -> '$(OutDir)plugins\qscope.arch.winui\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(TauriBinFiles)"
+          DestinationFiles="@(TauriBinFiles -> '$(OutDir)plugins\qscope.arch.tauri\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ElectronBinFiles)"
+          DestinationFiles="@(ElectronBinFiles -> '$(OutDir)plugins\qscope.arch.electron\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
 
     <!-- 2) 清单与 MCP 声明：从包源码目录拷（嵌入资源不随构建复制） -->
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
@@ -105,6 +133,14 @@
           DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\arch.json"
           DestinationFolder="$(OutDir)plugins\qscope.arch.winforms" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.maui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.winui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.tauri" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.electron" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
           DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
           Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />
@@ -147,6 +183,14 @@
                           Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
       <WinformsBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\*"
                           Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <NET_MAUIBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WinUIBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <TauriBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <ElectronBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\bin\$(Configuration)\net8.0-windows\ref\**" />
     </ItemGroup>
     <Copy SourceFiles="@(HtmlBinFilesPub)"
           DestinationFiles="@(HtmlBinFilesPub -> '$(PublishDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -163,6 +207,18 @@
     <Copy SourceFiles="@(WinformsBinFilesPub)"
           DestinationFiles="@(WinformsBinFilesPub -> '$(PublishDir)plugins\qscope.arch.winforms\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NET_MAUIBinFilesPub)"
+          DestinationFiles="@(NET_MAUIBinFilesPub -> '$(PublishDir)plugins\qscope.arch.maui\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WinUIBinFilesPub)"
+          DestinationFiles="@(WinUIBinFilesPub -> '$(PublishDir)plugins\qscope.arch.winui\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(TauriBinFilesPub)"
+          DestinationFiles="@(TauriBinFilesPub -> '$(PublishDir)plugins\qscope.arch.tauri\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ElectronBinFilesPub)"
+          DestinationFiles="@(ElectronBinFilesPub -> '$(PublishDir)plugins\qscope.arch.electron\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
 
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.html" SkipUnchangedFiles="true" />
@@ -174,6 +230,14 @@
           DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\arch.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.winforms" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.maui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.winui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.tauri" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Electron\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.electron" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
           Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.NET_MAUI</RootNamespace>
+    <AssemblyName>QScope.Arch.NET_MAUI</AssemblyName>
+    <Description>QScope .NET MAUI 功能包：工程识别 / 分型（打开流程由宿主 web 链路或会话承接）</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.NET_MAUI.arch.json" />
+  </ItemGroup>
+
+</Project>

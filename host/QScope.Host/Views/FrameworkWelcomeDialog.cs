@@ -40,11 +40,11 @@ public static class FrameworkWelcomeDialog
         new("qscope.arch.wpf", "WPF", "#512BD4", "C# + XAML 桌面", false),
         new("qscope.arch.android", "Android", "#2E7D32", "真机布局 XML", false),
         // 宿主内置框架：无独立包，识别/打开在 ShellFrameworks；BranchFrameworks 给分支
-        new("qscope.arch.electron", "Electron", "#47848F", "JS/TS + Chromium", true),
-        new("qscope.arch.tauri", "Tauri", "#FFC131", "Rust + 前端", true),
-        new("qscope.arch.winforms", "WinForms", "#0078D4", "C# 经典窗体", true),
-        new("qscope.arch.winui", "WinUI 3", "#5C2D91", "Windows App SDK（UIA 通道开发中）", true),
-        new("qscope.arch.maui", ".NET MAUI", "#512BD4", "微软跨平台（UIA 通道开发中）", true),
+        new("qscope.arch.electron", "Electron", "#47848F", "JS/TS + Chromium", false),
+        new("qscope.arch.tauri", "Tauri", "#FFC131", "Rust + 前端", false),
+        new("qscope.arch.winforms", "WinForms", "#0078D4", "C# 经典窗体", false),
+        new("qscope.arch.winui", "WinUI 3", "#5C2D91", "Windows App SDK（UIA 通道开发中）", false),
+        new("qscope.arch.maui", ".NET MAUI", "#512BD4", "微软跨平台（UIA 通道开发中）", false),
     };
 
     /// <summary>未登记框架的回落色（中性灰紫）。</summary>
