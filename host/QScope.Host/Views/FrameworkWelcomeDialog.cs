@@ -295,7 +295,8 @@ public static class FrameworkWelcomeDialog
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
             FontSize = 10,
             Opacity = 0.75,
-            Margin = new Thickness(Design.SpaceL + 2, 1, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(Design.SpaceL + 2, 1, 2, 0),
         });
 
         // 右侧状态/按钮列
@@ -349,7 +350,7 @@ public static class FrameworkWelcomeDialog
             status.Visibility = Visibility.Visible;
         }
 
-        var grid = new Grid { Margin = new Thickness(10, 3, 10, 3) };
+        var grid = new Grid { Margin = new Thickness(12, 3, 12, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(info, 0);
