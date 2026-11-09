@@ -112,7 +112,7 @@ public class WebBridge
     /// 初始化浏览器并打开工程。首次调用完成 WebView2 初始化；
     /// 再次调用仅更新虚拟域名映射并重新导航（复用同一实例）。
     /// </summary>
-    public async Task OpenProjectAsync(Microsoft.Web.WebView2.Wpf.WebView2 webView, string workdir)
+    public async Task<bool> OpenProjectAsync(Microsoft.Web.WebView2.Wpf.WebView2 webView, string workdir, string? entryHint = null)
     {
         _workdir = workdir ?? throw new ArgumentNullException(nameof(workdir));
         await EnsureInitializedAsync(webView);
@@ -120,16 +120,40 @@ public class WebBridge
         _webView!.CoreWebView2.SetVirtualHostNameToFolderMapping(
             VirtualHost, workdir, CoreWebView2HostResourceAccessKind.Allow);
 
-        var entry = FindEntry(workdir);
+        // entryHint 是框架自己解析出的入口（Electron 的 renderer/index.html、Tauri 的
+        // dist/index.html）。以前这里只查根目录四个候选，把 hint 丢掉，导致这类工程
+        // 打开空白却显示「已打开」。
+        var entry = ResolveEntry(workdir, entryHint);
         if (entry == null)
         {
-            OnLog?.Invoke($"工程内未找到入口文件（{string.Join(" / ", EntryCandidates)}）");
-            return;
+            OnLog?.Invoke($"工程内未找到入口文件（{string.Join(" / ", EntryCandidates)}）"
+                + (string.IsNullOrEmpty(entryHint) ? "" : $"；框架入口 {entryHint} 也不存在"));
+            return false;
         }
         var relative = Path.GetRelativePath(workdir, entry).Replace('\\', '/');
         OnLog?.Invoke($"打开工程：{workdir}");
         OnLog?.Invoke($"入口：{relative}");
         _webView.CoreWebView2.Navigate($"https://{VirtualHost}/{relative}");
+        return true;
+    }
+
+    /// <summary>优先用框架给的入口（必须落在工程目录内），否则退回根目录候选。</summary>
+    private static string? ResolveEntry(string workdir, string? hint)
+    {
+        if (!string.IsNullOrWhiteSpace(hint)
+            && !hint!.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string root = Path.GetFullPath(workdir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                              + Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(Path.Combine(workdir, hint.Replace('/', Path.DirectorySeparatorChar)));
+                if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                    return full;
+            }
+            catch { /* 非法路径：退回候选清单 */ }
+        }
+        return FindEntry(workdir);
     }
 
     /// <summary>

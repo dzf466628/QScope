@@ -546,9 +546,18 @@ internal static class Program
                 try { System.Xml.Linq.XDocument.Parse(wbXaml); }
                 catch (Exception ex) { wbXmlError = ex.Message; }
                 Check("写回：XAML 结构合法", wbXmlError.Length == 0, wbXmlError);
+                // 备份与历史统一落到工程数据目录（宿主历史面板按同一布局回退）：
+                // backup\<时间戳>-<guid>-<文件名>\ 与 history.jsonl
+                string backupRoot = Path.Combine(tempData, "backup");
+                var backups = Directory.Exists(backupRoot)
+                    ? Directory.GetDirectories(backupRoot)
+                    : Array.Empty<string>();
                 Check("写回：备份已生成",
-                    Directory.Exists(Path.Combine(tempData, "backups", "xaml")) &&
-                    Directory.GetFiles(Path.Combine(tempData, "backups", "xaml")).Length > 0);
+                    backups.Length > 0 && Directory.GetFiles(backups[0]).Length > 0,
+                    backupRoot);
+                Check("写回：改动历史已记录",
+                    File.Exists(Path.Combine(tempData, "history.jsonl"))
+                    && File.ReadAllText(Path.Combine(tempData, "history.jsonl")).Contains("wpf-patch"));
             }
         }
         finally

@@ -8,7 +8,7 @@ using System.Text;
 /// .NET 启动钩子（DOTNET_STARTUP_HOOKS 机制）。类型名与命名空间由运行时约定写死：
 /// 必须是全局命名空间下的 <c>StartupHook</c>，且提供 <c>public static void Initialize()</c>。
 ///
-/// 这里只做两件事：确认环境变量、记录钩子已加载（M1 的探针加载在下一步接）。
+/// 这里只做两件事：确认环境变量、记录钩子已加载，然后反射加载进程内探针。
 /// 钩子里的任何异常都必须吞掉——绝不能影响被测程序启动。
 /// </summary>
 public static class StartupHook

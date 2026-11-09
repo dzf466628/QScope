@@ -1,0 +1,14 @@
+<Application
+    x:Class="QScopeWinUiDemo.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        说明：标准模板会在这里合并 XamlControlsResources（WinUI 主题资源）。
+        它要求 VS 的 PRI 合并任务把框架主题资源并进应用 resources.pri，
+        独立 dotnet SDK 机器上没有这个任务。demo 的验证目标是 UIA 面，
+        控件走 Microsoft.UI.Xaml 自带的默认模板即可，故此处不加合并字典。
+    -->
+    <Application.Resources>
+        <ResourceDictionary />
+    </Application.Resources>
+</Application>

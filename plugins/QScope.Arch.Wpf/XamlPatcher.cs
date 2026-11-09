@@ -105,8 +105,18 @@ public static class XamlPatcher
         // 生成的结构补丁必须沿用文件本身的换行（Windows 工程多为 CRLF，混 LF 会污染 diff）
         string nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 
-        int nameIndex = FindNameIndex(text, elementName);
-        if (nameIndex < 0) { skip = $"{elementName}：XAML 里找不到 x:Name（可能在模板/子控件里）"; return null; }
+        // 同名 x:Name 在 XAML 里合法（不同 namescope：页面与 ControlTemplate/DataTemplate
+        // 各有一份）。只按「第一个匹配」改，实测会改到模板里的那个，页面元素纹丝不动。
+        // 与 DesignerPatcher 同口径：唯一命中才写，多命中明确跳过。
+        var names = FindNameMatches(text, elementName);
+        if (names.Count == 0) { skip = $"{elementName}：XAML 里找不到 x:Name（可能在模板/子控件里）"; return null; }
+        if (names.Count > 1)
+        {
+            skip = $"{elementName}：XAML 里有 {names.Count} 处同名 x:Name（可能在 ControlTemplate / DataTemplate 里），"
+                 + "无法确定改哪一个；请先给目标元素换一个唯一名字";
+            return null;
+        }
+        int nameIndex = names[0];
 
         int tagStart = text.LastIndexOf('<', nameIndex);
         int tagEnd = FindTagEnd(text, nameIndex);
@@ -365,13 +375,12 @@ public static class XamlPatcher
         };
     }
 
-    private static int FindNameIndex(string text, string name)
+    private static List<int> FindNameMatches(string text, string name)
     {
+        var hits = new List<int>();
         foreach (Match m in Regex.Matches(text, @"(?:x:Name|Name)\s*=\s*""(?<n>[^""]+)"""))
-        {
-            if (string.Equals(m.Groups["n"].Value, name, StringComparison.Ordinal)) return m.Index;
-        }
-        return -1;
+            if (string.Equals(m.Groups["n"].Value, name, StringComparison.Ordinal)) hits.Add(m.Index);
+        return hits;
     }
 
     /// <summary>从 name 位置向后找标签结束的 '>'（跳过引号内的 '>'）。</summary>
@@ -421,6 +430,13 @@ public static class XamlPatcher
     private static string WithNewline(string s, string nl)
         => s.Replace("\r\n", "\n").Replace("\n", nl);
 
+    /// <summary>
+    /// XML 属性值转义。换行/制表符必须写成字符引用（&#10; / &#9;）：
+    /// XML 规范会把属性值里的裸换行**规范化成空格**，多行 Text 一旦这样写回，
+    /// 换行就永久丢了（实测 "第一行\n第二行" 读回来是 "第一行 第二行"）。
+    /// 字符引用不受这条规范化影响。
+    /// </summary>
     private static string XmlEscape(string s)
-        => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+        => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;")
+            .Replace("\r\n", "&#10;").Replace("\r", "&#13;").Replace("\n", "&#10;").Replace("\t", "&#9;");
 }

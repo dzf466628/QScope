@@ -2743,12 +2743,17 @@ static bool RunArchitecturePortChecks()
     }
 
     var desc = ArchitectureRegistry.Descriptors;
-    Check("注册表：四个功能包都已注册", desc.Count == 4, $"实际 {desc.Count}");
+    Check("注册表：九个功能包都已注册", desc.Count == 9, $"实际 {desc.Count}");
     Check("注册表：id 与清单一致",
         desc.Any(d => d.Manifest.Id == "qscope.arch.pyqt") &&
         desc.Any(d => d.Manifest.Id == "qscope.arch.html") &&
         desc.Any(d => d.Manifest.Id == "qscope.arch.wpf") &&
-        desc.Any(d => d.Manifest.Id == "qscope.arch.android"));
+        desc.Any(d => d.Manifest.Id == "qscope.arch.android") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.winforms") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.electron") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.tauri") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.winui") &&
+        desc.Any(d => d.Manifest.Id == "qscope.arch.maui"));
     Check("注册表：清单接口版本 = 契约版本",
         desc.All(d => d.Manifest.ApiVersion == ArchitectureApi.Version),
         string.Join(",", desc.Select(d => d.Manifest.ApiVersion)));

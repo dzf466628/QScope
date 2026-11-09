@@ -7,9 +7,10 @@
   SET 改 文本/前景/背景/字号/布局边距/间距 -> PATCH_ALL -> APPLY
   然后直接读源码文件验证每一处都写对，并编译校验源码仍可运行。
 """
-import json, os, shutil, subprocess, sys, tempfile, time, atexit
+import json, os, queue, shutil, subprocess, sys, tempfile, threading, time, atexit
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# tests/acceptance/test_full_workflow.py → 仓库根（三层：acceptance → tests → 根）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AGENT = os.path.join(ROOT, "agent")
 
 # 被测程序：布局里放一个多行 HTML 标签 + 普通标签
@@ -81,21 +82,37 @@ def main():
     )
     notes = []
 
+    # 独立线程读 stdout：readline() 没有超时，子进程不输出时会永久挂起
+    lines: "queue.Queue[str | None]" = queue.Queue()
+
+    def _pump():
+        try:
+            for raw in proc.stdout:
+                lines.put(raw)
+        except Exception:
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump, daemon=True).start()
+
     def read_until(pred, timeout):
         end = time.time() + timeout
-        while time.time() < end:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    return None
-                time.sleep(0.05)
-                continue
-            line = line.strip()
+        while True:
+            remain = end - time.time()
+            if remain <= 0:
+                return None
+            try:
+                raw = lines.get(timeout=remain)
+            except queue.Empty:
+                return None
+            if raw is None:
+                return None
+            line = raw.strip()
             if line:
                 notes.append(line)
                 if pred(line):
                     return line
-        return None
 
     def find_logo(data):
         def walk(n):

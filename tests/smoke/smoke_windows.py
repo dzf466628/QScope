@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# tests/smoke/smoke_windows.py → 仓库根（三层：smoke → tests → 根）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AGENT = os.path.join(ROOT, "agent")
 
 DIALOG_NAMES = ("SettingsDialog", "ProjectDialog", "GitDialog")
@@ -210,22 +213,38 @@ def main() -> None:
 
     notifications: list[str] = []
 
+    # 独立线程读 stdout：readline() 没有超时，子进程不输出时会永久挂起
+    lines: "queue.Queue[str | None]" = queue.Queue()
+
+    def _pump():
+        try:
+            for raw in proc.stdout:
+                lines.put(raw)
+        except Exception:
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump, daemon=True).start()
+
     def read_until(predicate, timeout: float):
         end = time.time() + timeout
-        while time.time() < end:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    return None
-                time.sleep(0.05)
-                continue
-            line = line.strip()
+        while True:
+            remain = end - time.time()
+            if remain <= 0:
+                return None
+            try:
+                raw = lines.get(timeout=remain)
+            except queue.Empty:
+                return None
+            if raw is None:
+                return None
+            line = raw.strip()
             if not line:
                 continue
             notifications.append(line)
             if predicate(line):
                 return line
-        return None
 
     def load_tree():
         try:

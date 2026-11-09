@@ -10,14 +10,16 @@ namespace QScope.Arch.Winforms;
 
 /// <summary>
 /// WinForms 探针会话（精简版）：定位/构建 exe → 挂启动钩子启动 → 读取探针落盘的树 JSON。
-/// 与 WPF 会话同一文件协议（前缀 winforms）。第一版不做 Designer.cs 源码回写——
-/// 面板上的实时修改在目标进程内直接生效，回写管道下一版接（XamlPatcher 的 Designer 对应物）。
+/// 与 WPF 会话同一文件协议（前缀 winforms）。Designer.cs 回写走
+/// <see cref="DesignerPatcher"/>：只替换唯一的赋值行，运行时创建的控件诚实跳过。
+/// 备份、改动历史与回退统一由 <see cref="ChangeHistoryWriter"/> 落到工程数据目录。
 /// </summary>
 public sealed class WinFormsProbeSession : IProbeSession, IDisposable
 {
     private Process? _proc;
     private string _sid = "";
     private string _workdir = "";
+    private string? _dataDir;
     private string _treeFile = "";
     private string _cmdFile = "";
     private long _cmdSeq;
@@ -25,7 +27,6 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
     private int? _pid;
     private DateTime? _startTime;
     private CancellationTokenSource? _treePoll;
-    private bool _stopped;
 
     public bool IsRunning => _proc is { HasExited: false };
     public string Session => _sid;
@@ -58,6 +59,7 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
         {
             _sid = "f" + Guid.NewGuid().ToString("N")[..10];
             _workdir = context.WorkDir;
+            _dataDir = context.DataDir;
             _treeFile = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_tree_" + _sid + ".json");
             _cmdFile = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_cmd_" + _sid + ".txt");
 
@@ -93,7 +95,10 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
             psi.EnvironmentVariables["QSCOPE_AGENT"] = "1";
             psi.EnvironmentVariables["QSCOPE_SESSION"] = _sid;
             psi.EnvironmentVariables["QSCOPE_WORKDIR"] = context.WorkDir;
-            psi.EnvironmentVariables["DOTNET_STARTUP_HOOKS"] = hook;
+            // 与 WPF 同口径：追加而非覆盖，别把被测工程自己的启动钩子关掉
+            string existingHooks = Environment.GetEnvironmentVariable("DOTNET_STARTUP_HOOKS") ?? "";
+            psi.EnvironmentVariables["DOTNET_STARTUP_HOOKS"] =
+                string.IsNullOrWhiteSpace(existingHooks) ? hook : hook + ";" + existingHooks;
             psi.EnvironmentVariables["QSCOPE_WINFORMS_PROBE"] = probe;
             if (!string.IsNullOrEmpty(context.DataDir))
                 psi.EnvironmentVariables["QSCOPE_DATA_DIR"] = context.DataDir;
@@ -158,8 +163,7 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
 
     public void Stop()
     {
-        _stopped = true;
-        try { _treePoll?.Cancel(); } catch { }
+        try { _treePoll?.Cancel(); } catch { /* 已释放就不用了 */ }
         try
         {
             if (_proc is { HasExited: false }) _proc.Kill(true);
@@ -405,7 +409,6 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
     // ---------------- Designer.cs 回写管道（对应 WPF 的 XamlPatcher 管道） ----------------
 
     private TreeSnapshot? _lastTree;
-    private readonly string _diffFile = "";
     private readonly List<DesignerPatcher.Op> _ops = new();
 
     /// <summary>读探针 diff → 映射控件 → 生成 Designer.cs 文本补丁 → OnPatch 给宿主预览。</summary>
@@ -433,7 +436,7 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
                 if (string.IsNullOrEmpty(node.ObjectName)) { skipped.Add($"{node.Cls}.{prop}：未命名控件不支持回写"); continue; }
                 UiNode root = node;
                 while (root.Parent != null) root = root.Parent;
-                string designer = FindDesignerFile(_workdir, root.Cls);
+                string? designer = FindDesignerFile(_workdir, root.Cls);
                 if (designer == null) { skipped.Add($"{node.ObjectName}：找不到 {root.Cls}.Designer.cs"); continue; }
                 entries.Add((id, node.ObjectName, prop, val, designer));
             }
@@ -452,14 +455,17 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
                 _ops.Add(op);
             }
 
-            var multi = _ops.Select(o => new MultiFilePatch
-            {
-                File = o.File,
-                Edits = new List<PatchEdit>
+            // 预览按文件合并：同一 Designer.cs 里改多个控件时不能给宿主重复的文件卡片，
+            // 否则差异窗口会把同一个文件列两遍（与实际落盘行为也不一致）。
+            var multi = _ops.GroupBy(o => o.File, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new MultiFilePatch
                 {
-                    new() { Line = o.Line, Old = o.OldSnippet, New = o.NewSnippet },
-                },
-            }).ToList();
+                    File = g.Key,
+                    Edits = g.Select(o => new PatchEdit
+                    {
+                        Line = o.Line, Old = o.OldSnippet, New = o.NewSnippet,
+                    }).ToList(),
+                }).ToList();
 
             if (multi.Count > 0)
             {
@@ -481,21 +487,68 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
     private void ApplyPatches()
     {
         int files = 0;
+        var historyFiles = new List<ChangeFile>();
+        var errors = new List<string>();
         try
         {
-            foreach (var op in _ops)
+            // 必须按文件分组：同一 Designer.cs 里改两个控件时，两个 Op 的偏移都是相对
+            // **原始文件**算的。逐个 Op 读盘再写，第二次的偏移已经被第一次的写入顶偏，
+            // 会把赋值行拼成语法错误（实测 this.btnB."B" = "BB";）。
+            // 同文件的全部编辑合并后按偏移倒序一次性应用，与 WPF 侧同口径。
+            foreach (var group in _ops.GroupBy(o => o.File, StringComparer.OrdinalIgnoreCase))
             {
-                byte[] raw = File.ReadAllBytes(op.File);
-                bool bom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
-                string text = new System.Text.UTF8Encoding(false).GetString(raw, bom ? 3 : 0, raw.Length - (bom ? 3 : 0));
-                Backup(op.File);
-                foreach (var (offset, length, replacement) in op.Edits.OrderByDescending(e => e.Offset))
-                    text = text.Remove(offset, length).Insert(offset, replacement);
-                File.WriteAllText(op.File, text, new System.Text.UTF8Encoding(bom));
+                string path = group.Key;
+                SourceTextFile.Content content;
+                try { content = SourceTextFile.Read(path); }
+                catch (Exception ex) { errors.Add($"{Path.GetFileName(path)}：{ex.Message}"); continue; }
+
+                string original = content.Text;
+                var edits = new List<(int Offset, int Length, string Replacement, string Old, string Note)>();
+                foreach (var op in group)
+                {
+                    foreach (var (offset, length, replacement) in op.Edits)
+                    {
+                        if (offset < 0 || length < 0 || offset + length > original.Length)
+                        {
+                            errors.Add($"{Path.GetFileName(path)}：{op.Note} 偏移越界，已跳过该条");
+                            continue;
+                        }
+                        edits.Add((offset, length, replacement,
+                            original.Substring(offset, length),
+                            string.IsNullOrEmpty(op.Note) ? "Designer 回写" : op.Note));
+                    }
+                }
+                if (edits.Count == 0)
+                {
+                    errors.Add($"{Path.GetFileName(path)}：没有可应用的改动");
+                    continue;
+                }
+
+                string? backup = ChangeHistoryWriter.Backup(_dataDir, path);
+                var changeEdits = new List<ChangeEdit>();
+                foreach (var e in edits.OrderByDescending(x => x.Offset))
+                {
+                    changeEdits.Add(new ChangeEdit
+                    {
+                        Line = 1 + original.AsSpan(0, Math.Min(e.Offset, original.Length)).Count('\n'),
+                        Old = e.Old,
+                        New = e.Replacement,
+                        Note = e.Note,
+                    });
+                }
+                string text = DesignerPatcher.ApplyEdits(original,
+                    edits.Select(e => (e.Offset, e.Length, e.Replacement)));
+
+                SourceTextFile.Write(path, text, content.EncodingName, content.HasBom);
                 files++;
-                Log("written: " + op.File);
+                historyFiles.Add(new ChangeFile { Path = path, BackupDir = backup, Edits = changeEdits });
+                Log("written: " + path);
             }
-            Log($"APPLY_OK：写入 {files} 个文件，{_ops.Count} 处改动");
+
+            int total = historyFiles.Sum(f => f.Edits.Count);
+            ChangeHistoryWriter.Record(_dataDir, "winforms-patch", historyFiles, errors);
+            Log($"APPLY_OK：写入 {files} 个文件，{total} 处改动"
+                + (errors.Count > 0 ? $"；{errors.Count} 项跳过" : ""));
             _ops.Clear();
             SendCommand("CLEAR");
             OnChangedCount?.Invoke(0);
@@ -513,16 +566,5 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
                                      && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"));
         }
         catch { return null; }
-    }
-
-    private void Backup(string path)
-    {
-        try
-        {
-            var dir = Path.Combine(Path.GetTempPath(), "QSCOPE_backups", _sid);
-            Directory.CreateDirectory(dir);
-            File.Copy(path, Path.Combine(dir, Path.GetFileName(path) + "." + DateTime.Now.ToString("yyyyMMdd_HHmmss")), true);
-        }
-        catch { /* 备份失败不阻塞回写 */ }
     }
 }

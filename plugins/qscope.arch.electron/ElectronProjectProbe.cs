@@ -65,6 +65,5 @@ public sealed class ElectronProjectProbe : IProjectProbe
             return new ProjectMatch("electron", entry, name);
         }
         catch { return null; }
-        return null;
     }
 }

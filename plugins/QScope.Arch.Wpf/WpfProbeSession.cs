@@ -117,7 +117,12 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
             psi.EnvironmentVariables["QSCOPE_AGENT"] = "1";
             psi.EnvironmentVariables["QSCOPE_SESSION"] = _sid;
             psi.EnvironmentVariables["QSCOPE_WORKDIR"] = context.WorkDir;
-            psi.EnvironmentVariables["DOTNET_STARTUP_HOOKS"] = hook;
+            // 追加而不是覆盖：DOTNET_STARTUP_HOOKS 是分号分隔的列表，被测工程自己
+            // （或它用的诊断/插桩库）可能已经挂了一个钩子。覆盖会静默改掉它的行为，
+            // 与「零侵入」直接冲突。QScope 的钩子排在前面，自己的初始化先完成。
+            string existingHooks = Environment.GetEnvironmentVariable("DOTNET_STARTUP_HOOKS") ?? "";
+            psi.EnvironmentVariables["DOTNET_STARTUP_HOOKS"] =
+                string.IsNullOrWhiteSpace(existingHooks) ? hook : hook + ";" + existingHooks;
             psi.EnvironmentVariables["QSCOPE_WPF_PROBE"] = probe;
             if (!string.IsNullOrEmpty(context.DataDir))
                 psi.EnvironmentVariables["QSCOPE_DATA_DIR"] = context.DataDir;
@@ -485,28 +490,52 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
     private void ApplyPatches()
     {
         int files = 0;
+        var historyFiles = new List<ChangeFile>();
+        var errors = new List<string>();
         try
         {
             foreach (var group in _ops.GroupBy(o => o.File, StringComparer.OrdinalIgnoreCase))
             {
                 string path = group.Key;
-                byte[] raw = File.ReadAllBytes(path);
-                bool bom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
-                string text = new System.Text.UTF8Encoding(false).GetString(raw, bom ? 3 : 0, raw.Length - (bom ? 3 : 0));
-                Backup(path);
+                SourceTextFile.Content content;
+                try { content = SourceTextFile.Read(path); }
+                catch (Exception ex) { errors.Add($"{Path.GetFileName(path)}：{ex.Message}"); continue; }
+
+                string original = content.Text;
+                string? backup = ChangeHistoryWriter.Backup(_dataDir, path);
+                string text = original;
+                var changeEdits = new List<ChangeEdit>();
                 foreach (var op in group.OrderByDescending(o => o.Offset))
                 {
+                    if (op.Offset < 0 || op.Length < 0 || op.Offset + op.Length > original.Length)
+                    {
+                        errors.Add($"{Path.GetFileName(path)}：{op.Element}.{op.Attribute} 偏移越界，已跳过");
+                        continue;
+                    }
                     if (op.Replacement != null)
                         text = text.Remove(op.Offset, op.Length).Insert(op.Offset, op.Replacement);
                     else if (op.Length > 0)
                         text = text.Remove(op.Offset, op.Length).Insert(op.Offset, op.NewValue);
                     else
                         text = text.Insert(op.Offset, $" {op.Attribute}=\"{op.NewValue}\"");
+
+                    changeEdits.Add(new ChangeEdit
+                    {
+                        Line = op.Line,
+                        Old = op.OldSnippet,
+                        New = op.NewSnippet,
+                        Note = "XAML 回写（" + op.Attribute + "）",
+                    });
                 }
-                File.WriteAllText(path, text, new System.Text.UTF8Encoding(bom));
+
+                SourceTextFile.Write(path, text, content.EncodingName, content.HasBom);
                 files++;
+                historyFiles.Add(new ChangeFile { Path = path, BackupDir = backup, Edits = changeEdits });
             }
-            Log($"APPLY_OK：写入 {files} 个文件，{_ops.Count} 处改动");
+
+            ChangeHistoryWriter.Record(_dataDir, "wpf-patch", historyFiles, errors);
+            Log($"APPLY_OK：写入 {files} 个文件，{historyFiles.Sum(f => f.Edits.Count)} 处改动"
+                + (errors.Count > 0 ? $"；{errors.Count} 项跳过" : ""));
             _ops.Clear();
             WriteCmd("CLEAR");
             OnChangedCount?.Invoke(0);
@@ -515,19 +544,6 @@ public sealed class WpfProbeSession : IProbeSession, IDisposable
         {
             Log("APPLY 失败：" + ex.Message);
         }
-    }
-
-    private void Backup(string path)
-    {
-        try
-        {
-            string dir = Path.Combine(_dataDir ?? Path.Combine(Path.GetTempPath(), "qscope-wpf"),
-                "backups", "xaml");
-            Directory.CreateDirectory(dir);
-            string name = Path.GetFileName(path) + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".bak";
-            File.Copy(path, Path.Combine(dir, name), overwrite: true);
-        }
-        catch { }
     }
 
     private static string? FindXamlFile(string root, string windowClass)

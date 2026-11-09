@@ -274,14 +274,28 @@ public class WebModeController : IWebModeController
 
     public async Task OpenProjectAsync(string folder, string? entryHint = null)
     {
+        // 0) dev server 地址（Electron / Tauri dev 模式）：先接管。
+        //    放在 React/Vue 判定之前——否则会被下面那条规则截走，去探 5173 之类的端口。
+        if (!string.IsNullOrWhiteSpace(entryHint)
+            && entryHint!.Trim().StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            await OpenUrlAsync(entryHint.Trim(), folder);
+            return;
+        }
+
+        // 1) 框架自己解析出的显式入口（Tauri dist/index.html、Electron renderer/index.html）
+        //    优先用文件协议打开。Electron/Tauri + React 是最常见的组合，构建产物本来就是
+        //    可直接运行的静态页面，不该被「React 必须走 dev server」这条规则拦住。
+        bool explicitEntry = TryResolveExplicitEntry(folder, entryHint, out string relativeEntry);
+
         // React / Vue 工程识别：package.json 带 react/vue 依赖。这类工程用文件协议
         // 打开只会看到坏页面（JSX/SFC 没转译，浏览器不认识编译前的源码），正确姿势是
         // 映射会话——dev server 渲染 + 工程目录回写（React 行列反解 / Vue 模板特征匹配）。
         // dev server 已经在跑（常见端口）就自动接上；没跑给明确指导，不静默降级成坏页面。
-        if (LooksLikeFrontendProject(folder))
+        if (!explicitEntry && LooksLikeFrontendProject(folder))
         {
             // _reactResolver 在 OpenUrlAsync 里重置（唯一入口，不在这里重复做）
-            var devUrl = await SourceMapResolver.ProbeDevServerAsync(5173, 5174, 3000, 3001, 4321, 8080);
+            var devUrl = await SourceMapResolver.ProbeDevServerAsync(folder, 5173, 5174, 3000, 3001, 4321, 8080);
             if (devUrl != null)
             {
                 Log?.Invoke($"检测到 React / Vue 工程，dev server 在 {devUrl} —— 自动按映射会话打开（改动回写 {folder}）");
@@ -298,18 +312,11 @@ public class WebModeController : IWebModeController
             return;
         }
 
-        var entry = WebBridge.FindEntry(folder)
-            ?? (entryHint != null && File.Exists(Path.Combine(folder, entryHint))
-                ? Path.Combine(folder, entryHint)
-                : null);
+        var entry = explicitEntry
+            ? Path.Combine(folder, relativeEntry)
+            : WebBridge.FindEntry(folder);
         if (entry == null)
         {
-            // Electron / Tauri 的 dev server 地址（Entry 存的是 http:// 地址而非文件）
-            if (entryHint != null && entryHint.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                await OpenUrlAsync(entryHint, folder);
-                return;
-            }
             _host.Warn("QScope · 网页工程",
                 $"该文件夹内没有找到入口文件：\n{string.Join(" / ", WebBridge.EntryCandidates)}\n\n"
                 + (entryHint != null ? $"（框架入口 {entryHint} 指向的文件不存在，可能还没构建）" : ""));
@@ -318,7 +325,17 @@ public class WebModeController : IWebModeController
 
         try
         {
-            await _bridge.OpenProjectAsync(_browser, folder);
+            bool opened = await _bridge.OpenProjectAsync(_browser, folder, explicitEntry ? relativeEntry : null);
+            if (!opened)
+            {
+                // 桥没导航成功时不能继续把状态写成「已打开」——那会让人以为页面只是白的
+                _host.Warn("QScope · 网页工程",
+                    $"入口文件没能打开：{relativeEntry}\n\n"
+                    + "文件可能已被移动或删除；重新构建后再试一次。");
+                StateOk?.Invoke(false);
+                StateText?.Invoke("打开失败");
+                return;
+            }
             _workdir = folder;
             _mappedDir = null;   // 从映射会话切回目录工程：映射状态一并清掉
             _rootList.Clear();
@@ -357,6 +374,30 @@ public class WebModeController : IWebModeController
     /// 有 react / react-dom / vue / vue3。Angular/Svelte 各有专属键不会误判；
     /// 解析失败（JSON 坏了/没这个文件）一律按"不是"，走原有静态网页路径。
     /// </summary>
+    /// <summary>
+    /// entryHint 是否指向工程内的显式入口（且不是根目录候选）。
+    /// 根目录候选（index.html 等）不算：React/Vue 的源码壳仍是坏的，必须走 dev server。
+    /// </summary>
+    private static bool TryResolveExplicitEntry(string folder, string? hint, out string relative)
+    {
+        relative = "";
+        if (string.IsNullOrWhiteSpace(hint)) return false;
+        try
+        {
+            string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                          + Path.DirectorySeparatorChar;
+            string full = Path.GetFullPath(Path.Combine(folder, hint!.Replace('/', Path.DirectorySeparatorChar)));
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return false;
+            string rel = Path.GetRelativePath(folder, full).Replace('\\', '/');
+            // 根目录候选（index.html 等）不算显式入口：React/Vue 的源码壳仍然是坏的
+            if (WebBridge.EntryCandidates.Any(c => string.Equals(c, rel, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            relative = rel;
+            return true;
+        }
+        catch { return false; }
+    }
+
     private static bool LooksLikeFrontendProject(string folder)
     {
         try
@@ -1417,8 +1458,10 @@ public class WebModeController : IWebModeController
                 Log?.Invoke($"“{raw}”不是有效数值，已还原");
                 return;
             }
-            double num = Math.Clamp(double.Parse(raw), min, max);
-            string shown = num.ToString("0.##");
+            // CSS 数值一律按不变文化解析/输出：逗号小数区域（de-DE 等）下
+            // double.Parse("12.5") 会读成 125，ToString("0.##") 会写出 "12,5"（非法 CSS）。
+            double num = Math.Clamp(double.Parse(raw, System.Globalization.CultureInfo.InvariantCulture), min, max);
+            string shown = num.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
             if (tb.Text != shown) tb.Text = shown;  // 规范化回显（TextChanged 重触发后 original 已更新，无死循环）
             original = shown;
             _ = ApplySet(elPath, idAttr, classAttr, tagAttr, identityPath, prop, shown + unit);

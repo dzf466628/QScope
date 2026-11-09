@@ -38,6 +38,10 @@ obj/
 *.user
 *.suo
 
+# WinUI demo 的 PRI 资源根（构建时生成）
+demos/winui-app/priroot/
+demos/winui-app/priconfig.xml
+
 # IDE / 编辑器
 .idea/
 .vscode/

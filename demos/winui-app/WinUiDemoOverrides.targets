@@ -1,0 +1,16 @@
+<!--
+  WinUI demo 的独立 dotnet SDK 构建补丁。
+
+  背景：WindowsAppSDK 的打包目标（MrtCore.PriGen / Msix.Packaging）依赖
+  Visual Studio 的 UWP 生成工具任务（Microsoft.Build.AppxPackage.dll 等），
+  这些任务只随 VS 的「UWP 生成工具」组件安装；纯 dotnet SDK 机器上会
+  MSB4062。本工程是「免打包、免安装运行时」的 demo，不需要 MSIX 打包，
+  也不生成应用 PRI（XBF 以散文件形式随 exe 输出，ms-appx 直接从磁盘读），
+  所以把这两个输出组目标覆盖成 no-op。
+
+  通过 CustomAfterMicrosoftCommonTargets 在所有公共/包目标之后导入，
+  后定义的同名 Target 生效。
+-->
+<Project>
+  <Target Name="GetMrtPackagingOutputs" Returns="@(PackagingOutputs)" />
+</Project>

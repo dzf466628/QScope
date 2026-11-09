@@ -20,7 +20,6 @@ using System.Windows.Forms;
 public static class Installer
 {
     private static string _sid = "nosession";
-    private static long _ticks;
     private static long _lastCmdSeq;
     private static readonly Dictionary<string, WeakReference<Control>> _nodes = new();
     private static readonly List<Action> _undo = new();
@@ -42,7 +41,7 @@ public static class Installer
             {
                 try
                 {
-                    Form? main = null;
+                    Form main = null;
                     for (int i = 0; i < 100; i++)
                     {
                         main = Application.OpenForms.OfType<Form>().FirstOrDefault();
@@ -99,7 +98,7 @@ public static class Installer
 
     private static int Count(List<Node> nodes) => nodes.Count + nodes.Sum(n => Count(n.Children));
 
-    private static Node? Walk(Control ctl, string id, int depth)
+    private static Node Walk(Control ctl, string id, int depth)
     {
         if (depth > 40 || ctl == null) return null;
         var node = new Node
@@ -151,6 +150,11 @@ public static class Installer
         string file = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_cmd_" + _sid + ".txt");
         new Thread(() =>
         {
+            // 窗口对账：WinForms 没有 WPF 那种窗口级事件可挂，只能在轮询里按
+            // 「窗口句柄 + 标题长度 + 直接子控件数」做指纹。变化就重抓一次，
+            // 保证运行中弹出的对话框「出现即入树」，而不是等用户按 F5。
+            long lastSignature = FormSignature();
+            DateTime lastScan = DateTime.UtcNow;
             while (true)
             {
                 try
@@ -173,11 +177,39 @@ public static class Installer
                             });
                         }
                     }
+
+                    if ((DateTime.UtcNow - lastScan).TotalSeconds >= 2)
+                    {
+                        lastScan = DateTime.UtcNow;
+                        long sig = FormSignature();
+                        if (sig != lastSignature)
+                        {
+                            lastSignature = sig;
+                            main.Invoke(() => { try { DumpTree(); } catch (Exception ex) { Log("reconcile failed: " + ex.Message); } });
+                        }
+                    }
                 }
                 catch { /* 文件占用/窗口销毁：退出或下一轮 */ }
                 Thread.Sleep(150);
             }
         }) { IsBackground = true }.Start();
+    }
+
+    /// <summary>当前窗口集合的轻量指纹（句柄 / 标题长度 / 直接子控件数）。</summary>
+    private static long FormSignature()
+    {
+        long hash = 17;
+        try
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                hash = hash * 31 + f.Handle.ToInt64();
+                hash = hash * 31 + (f.Text?.Length ?? 0);
+                hash = hash * 31 + f.Controls.Count;
+            }
+        }
+        catch { /* 枚举期间有窗口销毁：本轮指纹不准，下轮会补 */ }
+        return hash;
     }
 
     private static void HandleCommand(string cmd)

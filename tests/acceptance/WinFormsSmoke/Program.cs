@@ -11,11 +11,40 @@ void Check(string name, bool ok, string detail = "")
     if (ok) pass++; else fail++;
 }
 
-string workdir = "E:/工程源文件/QScope/demos/winforms-app";
-string agentDir = "E:/工程源文件/QScope/plugins/qscope.arch.winforms/bin/Release/net8.0-windows/agent";
+// 仓库根按 QScope.sln 向上查找（原先是硬编码绝对路径，换机器/换目录必挂）
+static string RepoRoot()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "QScope.sln"))) dir = dir.Parent;
+    return dir?.FullName ?? throw new InvalidOperationException("找不到仓库根（QScope.sln）");
+}
+
+string workdir = Path.Combine(RepoRoot(), "demos", "winforms-app");
+string agentDir = Path.Combine(RepoRoot(), "plugins", "qscope.arch.winforms", "bin", "Release", "net8.0-windows", "agent");
 if (!Directory.Exists(Path.Combine(agentDir, "probe")))
-    agentDir = "E:/工程源文件/QScope/plugins/qscope.arch.winforms/bin/Release/net8.0-windows/agent";
+    agentDir = Path.Combine(RepoRoot(), "plugins", "qscope.arch.winforms", "bin", "Debug", "net8.0-windows", "agent");
 Check("agent 目录存在", Directory.Exists(Path.Combine(agentDir, "probe")), agentDir);
+
+// ---- 纯逻辑回归：同一 Designer 文件里两个控件必须都改对 ----
+// 曾经的问题：逐个 Op 读盘-写盘，第二次的偏移被第一次的写入顶偏，
+// this.b.Text 被拼成 this.b."B"（源码直接编译不过）。
+{
+    string dir = Path.Combine(Path.GetTempPath(), "qscope-winforms-pure", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    string f = Path.Combine(dir, "Form1.Designer.cs");
+    string original = "private void InitializeComponent()\n{\n    this.a.Text = \"A\";\n    this.b.Text = \"BB\";\n}\n";
+    File.WriteAllText(f, original);
+
+    var oa = DesignerPatcher.BuildMerged(f, "a", new Dictionary<string, string> { ["Text"] = "AAAA" }, out _, out _);
+    var ob = DesignerPatcher.BuildMerged(f, "b", new Dictionary<string, string> { ["Text"] = "B" }, out _, out _);
+    string merged = DesignerPatcher.ApplyEdits(original, oa!.Edits.Concat(ob!.Edits));
+    Check("同文件两个控件回写不串位",
+        merged.Contains("this.a.Text = \"AAAA\";") && merged.Contains("this.b.Text = \"B\";"), merged);
+    Check("多行 Text 转义成单行字面量",
+        !DesignerPatcher.CSharpValue("Text", "x\ny").Contains("\n"),
+        DesignerPatcher.CSharpValue("Text", "x\ny"));
+    try { Directory.Delete(dir, true); } catch { }
+}
 
 var session = new WinFormsProbeSession();
 var treeTcs = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,7 +60,7 @@ Check("会话启动（构建 + 注入 + 进程拉起）", ok && startTcs.Task.Wa
 
 TreeSnapshot? first = null;
 try { first = await treeTcs.Task.WaitAsync(TimeSpan.FromSeconds(15)); } catch { }
-Check("收到第一棵树", first is { Windows.Count: > 0 }, first?.Windows.Count.ToString() ?? "null");
+Check("收到第一棵树", first is { Windows.Count: > 0 }, first?.Windows?.Count.ToString() ?? "null");
 
 UiNode? FindByCls(TreeSnapshot? snap, string cls)
 {
@@ -42,13 +71,21 @@ UiNode? FindByCls(TreeSnapshot? snap, string cls)
         foreach (var c in n.Children ?? new()) { var r = Walk(c); if (r != null) return r; }
         return null;
     }
-    foreach (var w in snap.Windows) { var r = Walk(w); if (r != null) return r; }
+    foreach (var w in snap.Windows ?? new()) { var r = Walk(w); if (r != null) return r; }
     return null;
 }
 
 var btnNode = FindByCls(first, "Button");
 Check("树里有 Button", btnNode != null, "count=" + first?.Count);
 Check("Button 文本正确回显", btnNode?.Name == "点我", btnNode?.Name ?? "null");
+if (btnNode == null)
+{
+    // 没拿到树就继续往下会 NullReference，把「启动失败」伪装成崩溃。
+    session.Stop();
+    Console.WriteLine();
+    Console.WriteLine("WINFORMS_SMOKE FAIL（未拿到控件树，见上方构建/注入日志）");
+    return 2;
+}
 
 // SET Text：改按钮文本 → 等新树 → 验证
 var newTreeTcs = new TaskCompletionSource<TreeSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);

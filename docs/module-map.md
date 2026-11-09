@@ -1,7 +1,8 @@
 # QScope 分块说明
 
 > 目的：下一次优化时，先在这里定位"该改哪一块"，而不是从 4000 行的主窗口里翻。
-> 最后更新：2026-11-08（契约 v9，四个功能包：PyQt / HTML / WPF / Android）
+> 最后更新：2026-11-09（契约 v9，九个功能包：PyQt / HTML / WPF / Android / WinForms
+> + Electron / Tauri / WinUI 3 / .NET MAUI）
 
 ## 0. 依赖规则（违反这三条就会退回"包和壳绑死"）
 
@@ -20,7 +21,10 @@
 | PyQt 包 | `plugins/QScope.Arch.PyQt` | 探针进程、收树协议、残留清理 | 树渲染、属性面板、保存流程 |
 | HTML 包 | `plugins/QScope.Arch.Html` | WebView2/CDP、DOM 树、样式回写、补丁与撤销 | 右侧列布局、树控件 |
 | Android 包 | `plugins/QScope.Arch.Android` | adb、uiautomator、布局索引、XML 回写、构建安装、两个对话框 | 主窗口树/属性/截图标注的呈现 |
-| WPF 包 | `plugins/QScope.Arch.Wpf` | 启动钩子（`netstandard2.0`）、进程内探针（`net6.0-windows`）、XAML 回写、构建与启动 | 树渲染、属性面板、保存流程 |
+| WPF 包 | `plugins/QScope.Arch.Wpf` | 启动钩子（`netstandard2.0`）、进程内探针（`net6.0-windows`）、XAML 回写、构建与启动、改动历史 | 树渲染、属性面板、保存流程 |
+| WinForms 包 | `plugins/QScope.Arch.Winforms` | 启动钩子、进程内 Control 树、实时改、Designer.cs 回写、改动历史 | 树渲染、属性面板、保存流程 |
+| Electron / Tauri 包 | `plugins/qscope.arch.electron` / `.tauri` | 工程识别 + 入口解析（渲染层复用 HTML 包） | 浏览器与回写（在 HTML 包） |
+| WinUI 3 / MAUI 包 | `plugins/qscope.arch.winui` / `.maui` | 工程识别 + 进程外 UIA 探测（`QScope.Arch.Uia`：读树、改文本/勾选/滑块；无源码回写） | 属性面板样式段（颜色/圆角 UIA 读不到，面板隐藏） |
 | 构建 | `build/` | 包整理（`ArchPacks.targets`）、打包（`pack-arch.ps1`）、安装器脚本 | 运行时代码 |
 | 测试 | `tests/` | 四套烟测 + Python 回归 + 夹具 | 生产逻辑 |
 

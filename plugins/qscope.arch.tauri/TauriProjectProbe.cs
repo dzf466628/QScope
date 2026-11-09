@@ -38,6 +38,5 @@ public sealed class TauriProjectProbe : IProjectProbe
             return new ProjectMatch("tauri", entry, name);
         }
         catch { return null; }
-        return null;
     }
 }

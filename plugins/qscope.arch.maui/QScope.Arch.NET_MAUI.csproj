@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <ProjectReference Include="..\QScope.Arch.Uia\QScope.Arch.Uia.csproj" />
     <Using Include="QScope.Sdk" />
   </ItemGroup>
 

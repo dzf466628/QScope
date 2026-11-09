@@ -15,14 +15,17 @@
 """
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
 import atexit
+import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# tests/acceptance/e2e_injection.py → 仓库根（三层：acceptance → tests → 根）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AGENT = os.path.join(ROOT, "agent")
 
 DEMO_APP = '''# -*- coding: utf-8 -*-
@@ -112,21 +115,38 @@ def main() -> None:
 
     notifications: list[str] = []
 
+    # 独立线程读 stdout：readline() 本身没有超时，子进程一声不吭时
+    # 会把「等 15 秒后失败」变成「永远挂住」（这就是本脚本此前的真实表现）。
+    lines: "queue.Queue[str | None]" = queue.Queue()
+
+    def _pump():
+        try:
+            for raw in proc.stdout:
+                lines.put(raw)
+        except Exception:
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump, daemon=True).start()
+
     def read_until(predicate, timeout: float):
         end = time.time() + timeout
-        while time.time() < end:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    return None
-                time.sleep(0.05)
-                continue
-            line = line.strip()
+        while True:
+            remain = end - time.time()
+            if remain <= 0:
+                return None
+            try:
+                raw = lines.get(timeout=remain)
+            except queue.Empty:
+                return None
+            if raw is None:          # 子进程输出结束：明确失败
+                return None
+            line = raw.strip()
             if line:
                 notifications.append(line)
                 if predicate(line):
                     return line
-        return None
 
     try:
         # 1) 就绪

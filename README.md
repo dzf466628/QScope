@@ -209,11 +209,11 @@ Win10/11 多数已内置。
 <details>
 <summary><b>支持哪些技术栈？</b></summary>
 
-PyQt6 / PySide6 桌面程序（注入式探测）、静态网页工程（WebView2 探测）、
+PyQt6 桌面程序（注入式探测；PySide6 / PyQt5 暂不支持，探针只 import PyQt6）、静态网页工程（WebView2 探测）、
 **React / Vue（2 / 3）前端工程**（dev server 模式，定位回写全套），以及
 **Electron / Tauri**（渲染层即网页，内嵌 WebView2 直接接管，复用网页链路）、
 **WinForms**（启动钩子注入 Control 树，实时改 Text/BackColor）、
-**WinUI 3 / .NET MAUI**（识别完成，UIA 探测通道开发中）。每类框架在
+**WinUI 3 / .NET MAUI**（进程外 UIA 探测：读树、实时改文本/勾选/滑块；源码回写需 XAML 映射层，暂不支持）。每类框架在
 `demos/` 下有对应的最小测试工程。
 
 </details>
@@ -515,7 +515,8 @@ Electron / Tauri / WinForms / WinUI 3 / MAUI 五个框架的识别、打开与�
 | `demos/electron-app` | package.json + main.js loadFile 入口解析 → 内嵌 WebView2 接管渲染层 |
 | `demos/tauri-app` | src-tauri/tauri.conf.json 的 frontendDist 解析 → dist/index.html 接管 |
 | `demos/winforms-app` | 启动钩子注入 → Control 树枚举 → 面板改 Text/BackColor 实时生效 |
-| `demos/winui-app` / `demos/maui-app` | csproj 识别 fixture（UIA 通道开发中） |
+| `demos/winui-app` | 可运行的 WinUI 3 示例程序（UIA 通道验证目标；独立 dotnet SDK 可构建，见 csproj 注释） |
+| `demos/maui-app` | csproj 识别 fixture（MAUI 需 workload 才能构建示例，Windows 上与 WinUI 共用 UIA 通道） |
 
 诚实边界：Electron 的主进程 / preload / nodeIntegration 逻辑不执行（QScope 渲染的是
 静态层，依赖 IPC 的页面会缺功能）。WinForms 支持完整：实时修改生效 + Designer.cs 源码回写
@@ -698,6 +699,8 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。其余 `catch` 都�
 | `Services/PythonLocator.cs` | **解释器定位与自检**：venv → 注册表 → 常见目录 → py 启动器 → PATH；`ProbePyQtAsync` 提前 import 一次 PyQt6（结果按 exe 路径 + 修改时间缓存）。 |
 | `Ui/PropInput.cs` | 字体目录、输入框属性键、对齐归一、数值步进：两种模式的属性面板共用。 |
 | `Ui/DebouncedCommit.cs` | 「停顿即提交」绑定（300ms 防抖 + 回车 + 失焦兜底）。 |
+| `Services/SourceTextFile.cs` | **源码编码识别与按原编码写回**：UTF-8(BOM) / UTF-16 / GB18030，认不出来就拒绝写。WPF 的 XAML 与 WinForms 的 Designer.cs 共用。 |
+| `Services/ChangeHistoryWriter.cs` | **功能包侧备份 + 改动历史**：写 `history.jsonl` 与 `backup\<时间戳>-<guid>-<文件>`，格式与宿主 `ChangeHistory` 一致，历史面板可直接回退。 |
 | `Profiling/ElementProfile.cs` / `UiNodeFacts.cs` | 元素分类与"节点 → 分类输入"的翻译，PyQt 与网页共用同一套词汇。 |
 
 ### 根目录
@@ -827,7 +830,7 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。其余 `catch` 都�
 
 ## 已验证结果
 
-- **28 个 Python 回归脚本**（`tests/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
+- **27 个 Python 回归脚本**（`tests/unit/test_*.py`，由 `run_all.py` 汇总）全部通过；注入 e2e、多窗口回归与 WPF 主壳构建同样通过。
   测试脚本当前以独立进程运行，`pytest` 尚未接管这些顶层脚本。
   > `run_all.py` 现在**同时看退出码和输出里的 `FAIL`**：此前有 4 个脚本只打印
   > `FAIL` 而没有 `raise SystemExit`，断言红了退出码仍是 0，汇总报「全过」。
@@ -896,7 +899,7 @@ MCP 快照导出 / 命令轮询失败、源码回写失败。其余 `catch` 都�
 - 布局定义跨文件场景的回写增强。
 - 同一行多条语句的控件分别改动时，当前按「冲突」整体拒绝保存（可优化为按列合并）。
 - 目标机缺 WebView2 / .NET 时的自检前置提示（当前是打开工程时才报错）。
-- pytest 测试入口（当前 28 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
+- pytest 测试入口（当前 27 个回归脚本为独立进程运行；源码编码识别已支持 UTF-8 含 BOM / GBK / GB18030 自动检测并按原编码写回）。
 
 ---
 

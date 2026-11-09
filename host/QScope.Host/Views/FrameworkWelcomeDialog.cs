@@ -31,11 +31,11 @@ public static class FrameworkWelcomeDialog
         new("qscope.arch.html", "Web", "#C2410C", "HTML / React / Vue / Nuxt / Vue 2"),
         new("qscope.arch.electron", "Electron", "#47848F", "JS/TS + Chromium 套壳"),
         new("qscope.arch.tauri", "Tauri", "#FFC131", "Rust + 前端套壳"),
-        new("qscope.arch.pyqt", "PyQt", "#3776AB", "PyQt6 / PySide6"),
+        new("qscope.arch.pyqt", "PyQt", "#3776AB", "PyQt6（PySide6 暂不支持）"),
         new("qscope.arch.wpf", "WPF", "#512BD4", "C# / XAML"),
         new("qscope.arch.winforms", "WinForms", "#0078D4", "C# 经典窗体"),
-        new("qscope.arch.winui", "WinUI 3", "#5C2D91", "Windows App SDK"),
-        new("qscope.arch.maui", ".NET MAUI", "#512BD4", "微软跨平台"),
+        new("qscope.arch.winui", "WinUI 3", "#5C2D91", "进程外 UIA 探测（读树+改值）"),
+        new("qscope.arch.maui", ".NET MAUI", "#512BD4", "Windows 上同 WinUI 的 UIA 通道"),
         new("qscope.arch.android", "Android", "#2E7D32", "adb 真机"),
     };
 

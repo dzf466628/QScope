@@ -1,4 +1,4 @@
-﻿namespace QScopeWinFormsDemo;
+namespace QScopeWinFormsDemo;
 
 partial class Form1
 {

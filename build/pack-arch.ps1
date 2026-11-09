@@ -19,7 +19,7 @@
   powershell -ExecutionPolicy Bypass -File build\pack-arch.ps1 -Arch html
 #>
 param(
-    [ValidateSet("html", "pyqt", "android", "wpf")]
+    [ValidateSet("html", "pyqt", "android", "wpf", "winforms", "electron", "tauri", "winui", "maui")]
     [string]$Arch = "html",
     [string]$Configuration = "Release",
     [string]$OutDir = "dist"
@@ -34,6 +34,11 @@ $map = @{
     pyqt = "plugins\QScope.Arch.PyQt\QScope.Arch.PyQt.csproj"
     android = "plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
     wpf = "plugins\QScope.Arch.Wpf\QScope.Arch.Wpf.csproj"
+    winforms = "plugins\QScope.Arch.Winforms\QScope.Arch.Winforms.csproj"
+    electron = "plugins\qscope.arch.electron\QScope.Arch.Electron.csproj"
+    tauri = "plugins\qscope.arch.tauri\QScope.Arch.Tauri.csproj"
+    winui = "plugins\qscope.arch.winui\QScope.Arch.WinUI3.csproj"
+    maui = "plugins\qscope.arch.maui\QScope.Arch.NET_MAUI.csproj"
 }
 $proj = Join-Path $root $map[$Arch]
 if (-not (Test-Path $proj)) { throw "找不到工程：$proj" }
@@ -81,6 +86,21 @@ if ($manifest.id -eq "qscope.arch.wpf") {
     $probe = Join-Path $root "plugins\QScope.Arch.Wpf\Probe\bin\$Configuration\net6.0-windows\QScope.Arch.Wpf.Probe.dll"
     if (-not (Test-Path $probe)) { throw "WPF 探针未构建：$probe" }
     Copy-Item $probe (Join-Path $probeDir "QScope.Arch.Wpf.Probe.dll") -Force
+}
+
+# 2.5) WinForms 包同样自带启动钩子与进程内探针
+if ($manifest.id -eq "qscope.arch.winforms") {
+    $hookDir = Join-Path $stage "agent\hooks"
+    New-Item -ItemType Directory -Path $hookDir -Force | Out-Null
+    $hook = Join-Path $root "plugins\QScope.Arch.Winforms\Hook\bin\$Configuration\netstandard2.0\QScope.Arch.Winforms.Hook.dll"
+    if (-not (Test-Path $hook)) { throw "WinForms 钩子未构建：$hook" }
+    Copy-Item $hook (Join-Path $hookDir "QScope.Arch.Winforms.Hook.dll") -Force
+
+    $probeDir = Join-Path $stage "agent\probe"
+    New-Item -ItemType Directory -Path $probeDir -Force | Out-Null
+    $probe = Join-Path $root "plugins\QScope.Arch.Winforms\Probe\bin\$Configuration\net6.0-windows\QScope.Arch.Winforms.Probe.dll"
+    if (-not (Test-Path $probe)) { throw "WinForms 探针未构建：$probe" }
+    Copy-Item $probe (Join-Path $probeDir "QScope.Arch.Winforms.Probe.dll") -Force
 }
 
 # 2.5) PyQt 包自带 Python 探针（宿主发布目录不再携带 qscope_probe / sitecustomize）

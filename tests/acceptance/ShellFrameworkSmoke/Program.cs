@@ -9,7 +9,16 @@ void Check(string name, bool ok, string detail = "")
     if (ok) pass++; else fail++;
 }
 
-var root = "E:/工程源文件/QScope/demos";
+// 仓库根按 QScope.sln 向上查找：硬编码 E:/工程源文件/... 换台机器必挂，
+// 而且这个项目不在 sln 里，CI 也发现不了。
+static string RepoRoot()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "QScope.sln"))) dir = dir.Parent;
+    return dir?.FullName ?? throw new InvalidOperationException("找不到仓库根（QScope.sln）");
+}
+
+var root = Path.Combine(RepoRoot(), "demos");
 
 // 1. Electron：package.json 识别 + main.js loadFile 入口解析
 var e = ShellFrameworks.Detect(Path.Combine(root, "electron-app"));
@@ -34,7 +43,7 @@ var f = ShellFrameworks.Detect(Path.Combine(root, "winforms-app"));
 Check("WinForms 兜底识别 kind=winforms", f?.Kind == "winforms", f?.Kind ?? "null");
 
 // 6. 非 shell 工程（静态网页 demo——PyQt fixtures 无 csproj/package.json）→ null
-var n = ShellFrameworks.Detect("E:/工程源文件/QScope/tests/fixtures");
+var n = ShellFrameworks.Detect(Path.Combine(RepoRoot(), "tests", "fixtures"));
 Check("非 shell 工程 → null", n == null, n?.Kind ?? "null");
 
 Console.WriteLine();

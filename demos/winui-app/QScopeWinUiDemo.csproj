@@ -1,11 +1,65 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>QScopeWinUiDemo</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win10-x64</RuntimeIdentifiers>
+    <RuntimeIdentifier>win10-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
-    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- 免安装运行：WinAppSDK 运行时随发布目录走，不依赖系统预装 -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Windows App SDK 1.4 的 RID 仍是 win10-*；.NET 8 默认用便携 RID 图，需要打开旧图 -->
+    <UseRidGraph>true</UseRidGraph>
+    <!-- 独立 dotnet SDK 没有 VS 的打包任务；关掉 PRI 展开，避免 MSB4062 -->
+    <AppxGeneratePriEnabled>false</AppxGeneratePriEnabled>
+    <IncludeCopyLocalFilesOutputGroup>false</IncludeCopyLocalFilesOutputGroup>
+    <CustomAfterMicrosoftCommonTargets>$(CustomAfterMicrosoftCommonTargets);WinUiDemoOverrides.targets</CustomAfterMicrosoftCommonTargets>
   </PropertyGroup>
+
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.240923002" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.4.240512000" />
   </ItemGroup>
+
+  <!--
+    精简构建下没有 XAML 编译器（PRI/XBF 管线被裁掉），InitializeComponent 走
+    g.i.cs 的「运行时解析松散 XAML」路径，所以必须把 .xaml 源文件随 exe 输出。
+  -->
+  <ItemGroup>
+    <None Update="MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="App.xaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- 独立 SDK 机器上的 makepri 位置；装有 VS 的机器可 -p:MakePriPath=... 覆盖 -->
+    <MakePriPath Condition="'$(MakePriPath)' == ''">C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\makepri.exe</MakePriPath>
+  </PropertyGroup>
+
+  <!--
+    发布后生成应用 resources.pri：WinUI 运行时需要它解析 App.xaml / MainWindow.xaml
+    的资源（XamlControlsResources 的主题查找）。priconfig.xml 随仓库提交。
+  -->
+  <Target Name="GenerateAppPri" AfterTargets="Publish"
+          Condition="Exists('$(MakePriPath)') and '$(WindowsAppSDKSelfContained)' == 'true'">
+    <PropertyGroup>
+      <_AppPriOutput>$([System.IO.Path]::GetFullPath('$(PublishDir)'))resources.pri</_AppPriOutput>
+    </PropertyGroup>
+    <!-- /pr 指向干净的 priroot：扫工程根会把 bin 里运行时自带的 generic.xbf 也
+         索引进来，和框架资源冲突（PRI277）。应用自身没有需要进 PRI 的资源，
+         XAML 走散文件 + 框架 PRI，这里只需要一份合法的应用 PRI。 -->
+    <MakeDir Directories="$(MSBuildProjectDirectory)\priroot" />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)\priroot\.priroot" Lines="uiappri" Overwrite="true" />
+    <!-- XAML 以松文件形式随 exe 输出、由 InitializeComponent 经 ms-appx 加载；
+         把它们也索引进应用 PRI，保证 LoadComponent 两条路都通 -->
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\MainWindow.xaml;$(MSBuildProjectDirectory)\App.xaml"
+          DestinationFolder="$(MSBuildProjectDirectory)\priroot" />
+    <Exec Command="&quot;$(MakePriPath)&quot; new /pr &quot;$(MSBuildProjectDirectory)\priroot&quot; /cf &quot;$(MSBuildProjectDirectory)\priconfig.xml&quot; /in QScopeWinUiDemo /of &quot;$(_AppPriOutput)&quot; /o" />
+  </Target>
+
 </Project>

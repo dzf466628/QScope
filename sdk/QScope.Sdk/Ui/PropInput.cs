@@ -99,7 +99,8 @@ public static class NumericStep
     /// original 污染成 NaN（之后按微调全在 NaN 上算）。所以这里显式排除。
     /// </summary>
     public static bool IsNumber(string? text)
-        => double.TryParse(text?.Trim(), out var v) && !double.IsNaN(v) && !double.IsInfinity(v);
+        => double.TryParse(text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+           && !double.IsNaN(v) && !double.IsInfinity(v);
 
     /// <summary>
     /// 当前文本走一步 delta，结果夹取到 [min,max]；结果为整数时去掉小数位。
@@ -108,7 +109,7 @@ public static class NumericStep
     public static string Next(string? current, double delta, double min, double max)
     {
         double cur;
-        if (!IsNumber(current) || !double.TryParse(current?.Trim(), out cur)) cur = 0;
+        if (!IsNumber(current) || !double.TryParse(current?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out cur)) cur = 0;
         double next = Math.Clamp(cur + delta, min, max);
         return next == (int)next
             ? ((int)next).ToString(CultureInfo.InvariantCulture)

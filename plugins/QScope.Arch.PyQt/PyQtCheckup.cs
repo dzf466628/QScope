@@ -15,6 +15,9 @@ public sealed class PyQtCheckup : ICheckupProvider
 {
     private static readonly string[] SkipDirs = { "__pycache__", ".git", "venv", ".venv", "node_modules", "build", "dist" };
 
+    /// <summary>体检扫到的 Qt 绑定（PyQt6 / PySide6 / PyQt5）。探针目前只支持 PyQt6。</summary>
+    private string? _binding;
+
     public void ScanStatic(string projectRoot, CheckupIntro intro)
     {
         intro.TypeName = "PyQt 工程";
@@ -44,6 +47,7 @@ public sealed class PyQtCheckup : ICheckupProvider
         intro.FileCount = files;
         intro.CodeLines = lines;
         intro.FrameworkVersion = binding ?? "";
+        _binding = binding;
         intro.Summary = binding == null
             ? "Python 桌面程序（没扫到 Qt 绑定的 import，可能是动态引入）"
             : $"Python + {binding} 桌面程序";
@@ -100,7 +104,19 @@ public sealed class PyQtCheckup : ICheckupProvider
         return sections;
     }
 
-    public List<string> Warnings(IReadOnlyList<UiNode>? tree, string projectRoot) => new();
+    public List<string> Warnings(IReadOnlyList<UiNode>? tree, string projectRoot)
+    {
+        // 探针（agent/qscope_probe）只 import PyQt6。PySide6 / PyQt5 工程会被认领、
+        // 能体检，但启动注入时探针会打印 "PyQt6 not available" 然后什么都不做。
+        // 这条必须显式说出来，不能让用户以为是工程坏了。
+        if (_binding is "PySide6" or "PyQt5")
+            return new List<string>
+            {
+                $"这个工程用的是 {_binding}，QScope 探针目前只支持 PyQt6，启动注入不会生效。"
+                + "可改用 PyQt6，或等后续版本支持。",
+            };
+        return new List<string>();
+    }
 
 
 }

@@ -121,13 +121,23 @@ public static class DesignerPatcher
     public static string CSharpValue(string designerProp, string value)
         => designerProp switch
         {
-            "Text" => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"",
+            // 换行/制表符必须转义：多行 Text 直接塞进字符串字面量会变成跨行代码，
+            // 编译不过（且写入前没有 C# 语法闸门，属于会把工程写坏的一类）。
+            "Text" => "\"" + EscapeString(value) + "\"",
             "BackColor" or "ForeColor" => ColorLiteral(value),
             "Enabled" or "Visible" => value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : "false",
             _ => value,
         };
 
-    /// <summary>#RRGGBB → System.Drawing.Color.FromArgb(r, g, b)；已认识的名字原样保留。</summary>
+    private static string EscapeString(string value)
+        => value.Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\r", "\\r")
+                .Replace("\n", "\\n")
+                .Replace("\t", "\\t")
+                .Replace("\0", "\\0");
+
+    /// <summary>#RRGGBB → System.Drawing.Color.FromArgb(r, g, b)；命名色保留 Designer 风格。</summary>
     public static string ColorLiteral(string value)
     {
         var v = value.Trim();
@@ -142,7 +152,33 @@ public static class DesignerPatcher
             }
             catch { }
         }
-        return "System.Drawing.Color." + v;   // 命名色（Red 等）保持 Designer 风格
+        // 只放行纯字母的已知命名色；其它值一律走 FromName("...")，
+        // 避免把任意字符串当代码拼进 Designer（例如 `Red; throw ...`）。
+        if (v.Length > 0 && v.All(char.IsLetter))
+            return "System.Drawing.Color." + v;
+        return "System.Drawing.Color.FromName(\"" + EscapeString(v) + "\")";
+    }
+
+    /// <summary>
+    /// 把同一文件的全部编辑一次性应用。
+    ///
+    /// 调用方必须先把**同一文件**的所有 Op 合并进来：每个 Op 的 Offset 都是相对原始
+    /// 文本算的，逐个 Op 读盘-写盘会让后面的偏移被前面的写入顶偏（曾把
+    /// <c>this.btnB.Text</c> 改成 <c>this.btnB."B"</c>）。这里按偏移倒序应用，
+    /// 后面的替换不会影响前面的坐标。
+    /// </summary>
+    public static string ApplyEdits(string text,
+        IEnumerable<(int Offset, int Length, string Replacement)> edits)
+    {
+        var seen = new HashSet<(int, int)>();
+        foreach (var e in edits.OrderByDescending(x => x.Offset))
+        {
+            if (e.Offset < 0 || e.Length < 0 || e.Offset + e.Length > text.Length)
+                throw new ArgumentOutOfRangeException(nameof(edits), "编辑偏移越界");
+            if (!seen.Add((e.Offset, e.Length))) continue;   // 同区间重复编辑只留一条
+            text = text.Remove(e.Offset, e.Length).Insert(e.Offset, e.Replacement);
+        }
+        return text;
     }
 
     private static int LineOf(string text, int offset)

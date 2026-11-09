@@ -523,8 +523,24 @@ public partial class MainWindow : Window, IHostServices
                 "请确认选择了正确的工程文件夹。");
             return;
         }
+        // dev 模式（Electron loadURL / Tauri devUrl）：入口不是文件而是地址。
+        // 必须写进工程记录——以前只打了一行日志，OpenProjectRecord 拿到空 Entry，
+        // 打开时当然找不到入口（页面空白但状态显示「已打开」）。
+        // 已有构建入口时优先用文件：本地能打开的东西，比依赖 dev server 还在跑更可靠。
+        if (!string.IsNullOrEmpty(devUrl))
+        {
+            bool hasBuiltEntry = !string.IsNullOrEmpty(entry) && File.Exists(Path.Combine(folder, entry));
+            if (!hasBuiltEntry)
+            {
+                entry = devUrl;
+                AppendLog($"检测到 dev server 地址 {devUrl}，打开工程后按映射会话接管");
+            }
+            else
+            {
+                AppendLog($"检测到 dev server 地址 {devUrl}；已有构建入口 {entry}，优先用本地文件");
+            }
+        }
         AddAndOpenProject(folder, kind, entry);
-        if (devUrl != null) AppendLog($"检测到 dev server 地址 {devUrl}，打开工程后按映射会话接管");
     }
 
     // ---------------- 工程库（首页） ----------------

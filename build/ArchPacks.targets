@@ -56,7 +56,7 @@
                       ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Maui\QScope.Arch.NET_MAUI.csproj"
                       ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.WinUI\QScope.Arch.WinUI.csproj"
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\qscope.arch.winui\QScope.Arch.WinUI3.csproj"
                       ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Tauri\QScope.Arch.Tauri.csproj"
                       ReferenceOutputAssembly="false" Private="false" />

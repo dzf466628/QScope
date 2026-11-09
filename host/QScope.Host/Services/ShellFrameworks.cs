@@ -62,9 +62,16 @@ public static class ShellFrameworks
                     @"loadFile\s*\(\s*[""']([^""']*\.html)[""']");
                 if (m.Success)
                 {
-                    var rel = m.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar).TrimStart('.', '/', '\\');
-                    var full = Path.GetFullPath(Path.Combine(folder, rel));
-                    if (File.Exists(full)) entry = Path.GetRelativePath(folder, full);
+                    // 不能 TrimStart('.', '/')：那会把 loadFile('../outside.html')
+                    // 变成「工程内的 outside.html」，路径语义整个错掉。
+                    var rawRel = m.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar);
+                    var full = Path.GetFullPath(Path.Combine(folder, rawRel));
+                    var rootDir = Path.GetFullPath(folder)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
+                    // 文件不存在也记下入口：还没构建时能给出准确提示，而不是含糊的「没有入口」
+                    if (full.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase))
+                        entry = Path.GetRelativePath(folder, full).Replace('\\', '/');
                 }
                 if (entry == null)
                 {
@@ -107,11 +114,22 @@ public static class ShellFrameworks
             string? entry = null;
             if (!string.IsNullOrEmpty(distDir))
             {
-                // frontendDist/distDir 相对 tauri.conf.json 所在目录（src-tauri），不是工程根
-                var confDir = Path.GetDirectoryName(conf)!;
-                var full = Path.GetFullPath(Path.Combine(confDir, distDir!.Replace('/', Path.DirectorySeparatorChar)));
-                var idx = Path.Combine(full, "index.html");
-                if (File.Exists(idx)) entry = Path.GetRelativePath(folder, idx).Replace('\\', '/');
+                if (distDir!.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    devUrl ??= distDir;
+                }
+                else
+                {
+                    // frontendDist/distDir 相对 tauri.conf.json 所在目录（src-tauri），不是工程根。
+                    // 目录还没构建也把入口路径记下来——打开时会明确提示「可能还没构建」。
+                    var confDir = Path.GetDirectoryName(conf)!;
+                    var full = Path.GetFullPath(Path.Combine(confDir, distDir.Replace('/', Path.DirectorySeparatorChar)));
+                    var rootDir = Path.GetFullPath(folder)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
+                    if (full.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase))
+                        entry = Path.GetRelativePath(folder, Path.Combine(full, "index.html")).Replace('\\', '/');
+                }
             }
             // dist 目录没 index.html（还没构建）也认领——devUrl 或指引优先
             return new Match("tauri", entry, devUrl);

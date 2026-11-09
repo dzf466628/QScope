@@ -21,6 +21,8 @@ set "WPF_SMOKE_EXE=tests\smoke\WpfSmoke\bin\Debug\net8.0-windows\WpfSmoke.exe"
 set "WPF_SMOKE_PROJ=tests\smoke\WpfSmoke\WpfSmoke.csproj"
 set "WPF_HOST_SMOKE_EXE=tests\smoke\WpfHostSmoke\bin\Debug\net8.0-windows\WpfHostSmoke.exe"
 set "WPF_HOST_SMOKE_PROJ=tests\smoke\WpfHostSmoke\WpfHostSmoke.csproj"
+set "UIA_SMOKE_EXE=tests\smoke\UiaSmoke\bin\Debug\net8.0-windows\UiaSmoke.exe"
+set "UIA_SMOKE_PROJ=tests\smoke\UiaSmoke\UiaSmoke.csproj"
 set "ROOT=%~dp0"
 
 rem ---- Quick commands ----
@@ -55,6 +57,8 @@ if /i "%~1"=="ui-smoke" goto :test_uismoke
 if /i "%~1"=="--ui-smoke" goto :test_uismoke
 if /i "%~1"=="wpf-smoke" goto :test_wpfsmoke
 if /i "%~1"=="--wpf-smoke" goto :test_wpfsmoke
+if /i "%~1"=="uia-smoke" goto :test_uiasmoke
+if /i "%~1"=="--uia-smoke" goto :test_uiasmoke
 if /i "%~1"=="accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="--accept-pyqt" goto :accept_pyqt
 if /i "%~1"=="accept-web" goto :accept_web
@@ -274,6 +278,35 @@ if "%RC%"=="0" (
     echo [QScope] WebSmoke passed.
 ) else (
     echo [QScope] WebSmoke finished with failures. Code=%RC%
+)
+pause
+exit /b %RC%
+
+rem UIA smoke: one entry -- the process-out-of-proc UIA channel (WinUI 3 demo).
+rem It publishes demos/winui-app first, then drives it over UI Automation.
+:test_uiasmoke
+call :find_dotnet
+if not defined DOTNET (
+    echo [QScope] .NET SDK was not found.
+    echo [QScope] Install .NET 8 SDK or set DOTNET_ROOT.
+    pause
+    exit /b 1
+)
+echo [QScope] Building UiaSmoke...
+"%DOTNET%" build "%UIA_SMOKE_PROJ%" -c Debug --nologo -v minimal
+if errorlevel 1 (
+    echo [QScope] UiaSmoke build failed.
+    pause
+    exit /b 1
+)
+echo [QScope] Running UiaSmoke (publishes the WinUI 3 demo first)...
+"%UIA_SMOKE_EXE%"
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo [QScope] UiaSmoke passed.
+) else (
+    echo [QScope] UiaSmoke finished with failures. Code=%RC%
 )
 pause
 exit /b %RC%
@@ -562,6 +595,7 @@ echo   start.bat web-smoke   Build and run the web mode smoke test
 echo   start.bat vp-smoke    Build and run the viewport scaling smoke test
 echo   start.bat ui-smoke    Build and run the off-screen UI smoke test
 echo   start.bat wpf-smoke   Build and run both WPF smokes (probe + host path)
+echo   start.bat uia-smoke   Build and run the UIA channel smoke (WinUI 3 demo)
 echo   start.bat accept-pyqt DIR  Full-chain acceptance on a real PyQt project
 echo   start.bat accept-web  DIR  Full-chain acceptance on a real web project
 echo   start.bat publish [DIR]   Build a distributable folder (host + agent probe)

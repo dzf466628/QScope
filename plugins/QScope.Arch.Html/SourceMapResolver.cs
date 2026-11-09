@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace QScope.Arch.Html;
@@ -195,19 +196,55 @@ public sealed class SourceMapResolver : IDisposable
     /// 超时收紧到 600ms，六个端口全部拒绝也只花约 4 秒（连接拒绝是即时的）。
     /// </summary>
     /// <returns>命中的 baseUrl（http://localhost:{port}），没有则 null。</returns>
-    public static async Task<string?> ProbeDevServerAsync(params int[] ports)
+    /// <summary>
+    /// 探测本工程的 dev server。
+    ///
+    /// 不能只看「端口返回 2xx」：5173/3000 这类端口经常同时跑着别的工程，
+    /// 那样会把别人的页面当成当前工程渲染，再按当前工程的路径回写源码——
+    /// 属于会改错文件的事故。这里要求 `/package.json` 的 name 与本地一致；
+    /// 取不到就放弃自动接管（让用户走「按网址打开」手动确认），宁缺勿错。
+    /// </summary>
+    public static async Task<string?> ProbeDevServerAsync(string projectFolder, params int[] ports)
     {
-        foreach (var port in ports)
+        string? localName = ReadPackageName(projectFolder);
+        if (string.IsNullOrWhiteSpace(localName)) return null;
+
+        foreach (int port in ports)
         {
-            try
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
-                var resp = await Http.GetAsync($"http://localhost:{port}/", cts.Token).ConfigureAwait(true);
-                if (resp.IsSuccessStatusCode) return $"http://localhost:{port}";
-            }
-            catch { /* 该端口没服务，试下一个 */ }
+            if (await IsSameProjectAsync(port, localName!))
+                return $"http://localhost:{port}";
         }
         return null;
+    }
+
+    private static string? ReadPackageName(string folder)
+    {
+        try
+        {
+            string pkg = Path.Combine(folder, "package.json");
+            if (!File.Exists(pkg)) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(pkg));
+            return doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+                ? n.GetString()
+                : null;
+        }
+        catch { return null; }
+    }
+
+    private static async Task<bool> IsSameProjectAsync(int port, string localName)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
+            using var resp = await Http.GetAsync($"http://localhost:{port}/package.json", cts.Token).ConfigureAwait(true);
+            if (!resp.IsSuccessStatusCode) return false;
+            string json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(true);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String)
+                return false;
+            return string.Equals(n.GetString(), localName, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 
     private async Task<CachedMap?> GetMapAsync(string moduleUrl)

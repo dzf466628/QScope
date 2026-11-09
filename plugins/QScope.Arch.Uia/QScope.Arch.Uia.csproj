@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- UIAutomationClient 随 WindowsDesktop 共享框架提供；打开 WPF 引用即可拿到 -->
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.Uia</RootNamespace>
+    <AssemblyName>QScope.Arch.Uia</AssemblyName>
+    <Description>QScope UIA 探测通道：WinUI 3 / .NET MAUI 共用的进程外 UI Automation 会话</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+  </ItemGroup>
+
+</Project>
