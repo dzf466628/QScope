@@ -53,6 +53,7 @@ public static class JsxPatcher
     public static void BuildReact(IEnumerable<WebPatcher.Change> changes, string workdir, WebPatcher.PatchResult result)
     {
         var rootFull = Path.GetFullPath(workdir);
+        var cssFallback = new List<WebPatcher.Change>();   // style/hover 内联写不了 → CSS 文件通道
 
         // 按 JSX 文件分组；同文件再按「标签锚点」分组（同元素的多条改动合并处理）
         var byFile = new Dictionary<string, List<WebPatcher.Change>>(StringComparer.OrdinalIgnoreCase);
@@ -107,7 +108,16 @@ public static class JsxPatcher
                         if (c.Prop == "text") TryEditText(text, tag.Value, c, filePatch);
                         else if (c.Prop is "class" or "className") TryEditClassName(text, tag.Value, c, filePatch);
                         else if (!c.IsAttribute && c.Prop != "text") TryEditStyle(text, tag.Value, c, filePatch);
+                        else if (c.IsAttribute && c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
+                            cssFallback.Add(c);   // :hover 表达不了内联 → CSS 文件
                         else Skip(result, c, $"属性 {c.Prop} 在 JSX 模式下暂不支持回写");
+                    }
+                    catch (SkipException ex)
+                    {
+                        // 样式改动没有内联可写（无 style 对象等）→ 转 CSS 文件通道；
+                        // 不是样式属性的其他原因照常 Skipped
+                        if (IsStyleFallbackCandidate(c)) cssFallback.Add(c);
+                        else Skip(result, c, ex.Message);
                     }
                     catch (Exception ex)
                     {
@@ -118,7 +128,14 @@ public static class JsxPatcher
 
             if (filePatch.Edits.Count > 0 && NoOverlap(filePatch, result)) result.Files.Add(filePatch);
         }
+
+        if (cssFallback.Count > 0) TryReactCssFallback(cssFallback, workdir, result);
     }
+
+    /// <summary>样式/hover 类改动（可转 CSS 通道），与 class 编辑等普通失败区分开。</summary>
+    private static bool IsStyleFallbackCandidate(WebPatcher.Change c)
+        => !c.IsAttribute && (c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase)
+            || (c.Prop != "text" && c.Prop is not ("class" or "className")));
 
     // ---------------- 定位 ----------------
 
@@ -511,6 +528,7 @@ public static class JsxPatcher
     private static void BuildVue(List<WebPatcher.Change> changes, string workdir, WebPatcher.PatchResult result)
     {
         var rootFull = Path.GetFullPath(workdir);
+        var cssFallback = new List<(WebPatcher.Change c, HtmlLocator.Element el)>();   // style/hover → SFC style 块
         var byFile = new Dictionary<string, List<WebPatcher.Change>>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in changes)
         {
@@ -566,8 +584,16 @@ public static class JsxPatcher
                     else if (c.Prop is "class" or "className") VueEditAttr(text, tplText, tpl.Value.start, el, c, filePatch);
                     else if (!c.IsAttribute && !c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
                         VueEditStyle(text, tplText, tpl.Value.start, el, c, filePatch);
+                    else if (c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
+                        cssFallback.Add((c, el));   // :hover → SFC style 块
                     else
-                        result.Skipped.Add(SkipLabel(c) + $"：{c.Prop} 在 Vue 模板模式下暂不支持回写（:hover 需要 id 选择器写进 CSS 文件）");
+                        result.Skipped.Add(SkipLabel(c) + $"：属性 {c.Prop} 在 Vue 模板模式下暂不支持回写");
+                }
+                catch (SkipException ex)
+                {
+                    // 样式改动没有内联可写（无静态 style 属性 / :style 绑定）→ 转 SFC style 块
+                    if (IsStyleFallbackCandidate(c)) cssFallback.Add((c, el));
+                    else result.Skipped.Add(SkipLabel(c) + ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -577,6 +603,8 @@ public static class JsxPatcher
 
             if (filePatch.Edits.Count > 0 && NoOverlap(filePatch, result)) result.Files.Add(filePatch);
         }
+
+        if (cssFallback.Count > 0) TryVueSfcFallback(cssFallback, result);
     }
 
     /// <summary>
@@ -738,6 +766,10 @@ public static class JsxPatcher
     private static void VueEditStyle(string text, string tplText, int tplStart,
         HtmlLocator.Element el, WebPatcher.Change c, WebPatcher.FilePatch fp)
     {
+        // :style 绑定（对象/数组语法）的元素不能插静态 style 属性——绑定渲染时会覆盖
+        // 静态 style，用户改了看不到效果 → 抛给 CSS 回退通道（写 style 块）
+        if (HtmlLocator.FindAttrValueRange(tplText, el, ":style") != null)
+            throw new SkipException("元素用了 :style 绑定（内联会被绑定覆盖），已跳过");
         var sr = HtmlLocator.FindStyleValueRange(tplText, el);
         var props = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [c.Prop] = c.Value };
         if (sr is { } range && range.end > range.start)
@@ -760,6 +792,353 @@ public static class JsxPatcher
             AddEdit(fp, text, insertAt, insertAt,
                 $" style=\"{WebPatcher.EscapeAttr(styleText)}\"",
                 $"样式（新增 style 属性：{c.Prop}）→ {c.Value}");
+        }
+    }
+
+    // ================= CSS 回退通道（React → CSS 文件；Vue → SFC style 块） =================
+    //
+    // style / :hover 改动在源码里没有内联可写（无 style 对象、无静态 style 属性、
+    // :style 绑定、:hover 本身表达不了内联）时，尝试写进 CSS。
+    // 安全边界（与静态 HTML 模式同口径）：
+    //   · 合并仅限「该选择器的规则唯一」——同名规则出现在多个块/多个文件即歧义 Skipped；
+    //   · 追加用完整 class 组合选择器（.card.red 的波及面小于单个 .card）；
+    //   · Tailwind utility class 不写 CSS（utility 本身就是样式，写进文件是无意义的重复）；
+    //   · 没有静态 class/className 的元素一律 Skipped（无处安放选择器）。
+
+    private static string BuildRuleText(string sel, Dictionary<string, string> props)
+        => $"\n{sel} {{\n" + string.Join("\n", props.Select(kv => $"  {kv.Key}: {kv.Value};")) + "\n}\n";
+
+    /// <summary>React：style/hover 改动写进组件同目录的 CSS 文件。</summary>
+    private static void TryReactCssFallback(List<WebPatcher.Change> changes, string workdir, WebPatcher.PatchResult result)
+    {
+        var rootFull = Path.GetFullPath(workdir);
+
+        // 1) 逐条筛选可用项：有静态 className、非 utility；选择器 = .class[:hover]
+        var usable = new List<(WebPatcher.Change c, string sel)>();
+        foreach (var c in changes)
+        {
+            string cls = c.ClassAttr ?? "";
+            if (string.IsNullOrWhiteSpace(cls))
+            {
+                Skip(result, c, "元素没有静态 className，CSS 文件里没有可用的选择器，已跳过");
+                continue;
+            }
+            if (WebPatcher.LooksLikeUtilityClasses(cls))
+            {
+                Skip(result, c, "Tailwind utility class 不写 CSS 文件（utility 本身就是样式），已跳过");
+                continue;
+            }
+            var classes = cls.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var sel = "." + string.Join(".", classes);
+            if (c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
+                sel += ":hover";
+            usable.Add((c, sel));
+        }
+        if (usable.Count == 0) return;
+
+        // 2) 按 JSX 源文件分组 → 在其同目录找 CSS 文件候选
+        foreach (var g in usable.GroupBy(u => u.c.JsxResolvedFile ?? "", StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(g.Key)) continue;
+            var dir = Path.GetDirectoryName(g.Key);
+            if (dir == null || !IsSafeUnderRoot(rootFull, g.Key))
+            {
+                Skip(result, g.Select(u => u.c), "源码位置不在工程目录内，拒绝 CSS 回写");
+                continue;
+            }
+            string sameName = Path.GetFileNameWithoutExtension(g.Key) + ".css";
+            var candidates = new[] { sameName, "index.css", "styles.css", "style.css", "main.css" }
+                .Select(n => Path.Combine(dir, n))
+                .Where(f => File.Exists(f))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (candidates.Count == 0)
+            {
+                Skip(result, g.Select(u => u.c), "组件目录里没有 CSS 文件（index/styles/style/main.css 或同名 css），无处可写");
+                continue;
+            }
+
+            // 3) 解析候选：每个选择器找含其规则的文件/规则（唯一才合并）
+            var parsed = new List<(string file, string css, List<CssPatcher.CssRule> rules)>();
+            foreach (var f in candidates)
+            {
+                try
+                {
+                    var (cssText, enc, bom) = WebPatcher.ReadText(f);
+                    parsed.Add((f, cssText, CssPatcher.Parse(cssText, f)));
+                }
+                catch { /* 坏文件跳过 */ }
+            }
+
+            // 按 (目标文件, 选择器) 聚合 props——同选择器多条改动合成一次编辑
+            var byTarget = new Dictionary<(string sel, string file), Dictionary<string, string>>();
+            var selFileCount = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var (c, sel) in g)
+            {
+                var owners = parsed.Where(p => p.rules.Any(r =>
+                    string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal))).ToList();
+                if (owners.Count > 1)
+                {
+                    Skip(result, c, $"{sel} 规则同时出现在 {owners.Count} 个 CSS 文件里，无法确定目标，已跳过");
+                    continue;
+                }
+                string target;
+                if (owners.Count == 1)
+                {
+                    // 唯一文件里有规则——但文件内同名规则必须也唯一
+                    var inFile = owners[0].rules.Where(r =>
+                        string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal)).ToList();
+                    if (inFile.Count > 1)
+                    {
+                        Skip(result, c, $"{sel} 在 {Path.GetFileName(owners[0].file)} 里有 {inFile.Count} 条规则，合并歧义，已跳过");
+                        continue;
+                    }
+                    target = owners[0].file;
+                }
+                else
+                {
+                    target = candidates[0];   // 无既有规则 → 追加到第一候选（同名 css 优先）
+                }
+                var key = (sel, target);
+                if (!byTarget.TryGetValue(key, out var props)) byTarget[key] = props = new(StringComparer.OrdinalIgnoreCase);
+                var prop = c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase)
+                    ? c.Prop["hover:".Length..] : c.Prop;
+                props[prop] = c.Value;
+            }
+
+            // 4) 逐目标生成/追加 FilePatch
+            foreach (var kv in byTarget)
+            {
+                var (sel, target) = kv.Key;
+                var props = kv.Value;
+                if (props.Count == 0) continue;
+                var owner = parsed.FirstOrDefault(p => p.file == target);
+                var fp = owner.file != null && owner.css != null
+                    ? new WebPatcher.FilePatch { File = target, Original = owner.css }
+                    : null;
+                if (fp == null)
+                {
+                    try
+                    {
+                        var (cssText, enc, bom) = WebPatcher.ReadText(target);
+                        fp = new WebPatcher.FilePatch { File = target, Encoding = enc, HasBom = bom, Original = cssText };
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Skipped.Add($"CSS · {Path.GetFileName(target)} · 读取失败：{ex.Message}");
+                        continue;
+                    }
+                }
+                var rule = owner.rules != null
+                    ? owner.rules.FirstOrDefault(r => string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal))
+                    : null;
+                if (rule != null)
+                {
+                    WebPatcher.AddCssEdits(fp, rule, props);   // 合并进已有规则
+                }
+                else if (sel.EndsWith(":hover", StringComparison.Ordinal))
+                {
+                    WebPatcher.AppendHoverRuleAtEnd(fp, sel[..^":hover".Length], props);   // 基础规则末尾追加 hover
+                }
+                else
+                {
+                    fp.Edits.Add(WebPatcher.MakeEdit(fp.Original, fp.Original.Length, fp.Original.Length,
+                        BuildRuleText(sel, props), $"CSS · {Path.GetFileName(target)} · 末尾新增 {sel}"));
+                }
+                if (fp.Edits.Count > 0 && NoOverlap(fp, result)) result.Files.Add(fp);
+            }
+        }
+    }
+
+    /// <summary>SFC 顶层块的全文区间集合（template / style 通用）。</summary>
+    private static List<(int start, int length)> FindTopLevelBlocks(string text, string tag)
+    {
+        var blocks = new List<(int start, int length)>();
+        int searchFrom = 0;
+        while (true)
+        {
+            int open = text.IndexOf("<" + tag, searchFrom, StringComparison.Ordinal);
+            if (open < 0) break;
+            if (open + 1 + tag.Length < text.Length
+                && text[open + 1 + tag.Length] != '>' && !char.IsWhiteSpace(text[open + 1 + tag.Length]))
+            {
+                searchFrom = open + 1;
+                continue;
+            }
+            int i = open, depth = 0;
+            char? quote = null;
+            int close = -1;
+            while (i < text.Length)
+            {
+                char ch = text[i];
+                if (quote != null)
+                {
+                    if (ch == '\\') { i += 2; continue; }
+                    if (ch == quote) quote = null;
+                    i++;
+                    continue;
+                }
+                if (ch is '"' or '\'') { quote = ch; i++; continue; }
+                if (ch == '<')
+                {
+                    if (text.AsSpan(i).StartsWith("</" + tag, StringComparison.Ordinal))
+                    {
+                        depth--;
+                        i += 2 + tag.Length;
+                        if (depth == 0)
+                        {
+                            while (i < text.Length && text[i] != '>') i++;
+                            if (i < text.Length) i++;
+                            close = i;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (text.AsSpan(i).StartsWith("<" + tag, StringComparison.Ordinal)
+                        && (i + 1 + tag.Length >= text.Length || text[i + 1 + tag.Length] == '>' || char.IsWhiteSpace(text[i + 1 + tag.Length])))
+                    {
+                        depth++;
+                        i += 1 + tag.Length;
+                        continue;
+                    }
+                }
+                i++;
+            }
+            if (close < 0) break;   // 闭合缺失（文件截断）
+            blocks.Add((open, close - open));
+            searchFrom = close;
+        }
+        return blocks;
+    }
+
+    /// <summary>Vue：style/hover 改动写进 SFC 的 &lt;style&gt; 块（无块则在文件末尾新建）。</summary>
+    private static void TryVueSfcFallback(List<(WebPatcher.Change c, HtmlLocator.Element el)> changes, WebPatcher.PatchResult result)
+    {
+        foreach (var g in changes.GroupBy(u => u.c.JsxResolvedFile ?? "", StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(g.Key)) continue;
+            var sfcFile = g.Key;
+
+            // 1) 筛可用项（静态 class + 非 utility → 选择器）
+            var usable = new List<(WebPatcher.Change c, string sel)>();
+            foreach (var (c, el) in g)
+            {
+                string cls = el.ClassAttr ?? "";
+                if (string.IsNullOrWhiteSpace(cls))
+                {
+                    Skip(result, c, "元素没有静态 class，style 块里没有可用的选择器，已跳过");
+                    continue;
+                }
+                if (WebPatcher.LooksLikeUtilityClasses(cls))
+                {
+                    Skip(result, c, "Tailwind utility class 不写 style 块（utility 本身就是样式），已跳过");
+                    continue;
+                }
+                var classes = cls.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var sel = "." + string.Join(".", classes);
+                if (c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase))
+                    sel += ":hover";
+                usable.Add((c, sel));
+            }
+            if (usable.Count == 0) return;
+
+            string text, enc; bool bom;
+            try { (text, enc, bom) = WebPatcher.ReadText(sfcFile); }
+            catch (Exception ex)
+            {
+                Skip(result, usable.Select(u => u.c), $"SFC 文件读取失败：{ex.Message}");
+                return;
+            }
+
+            // 2) 找 style 块并解析（块内坐标；编辑时映射回全文）
+            var blocks = FindTopLevelBlocks(text, "style");
+            var parsed = new List<(int start, int length, string css, List<CssPatcher.CssRule> rules)>();
+            foreach (var b in blocks)
+            {
+                int cssStart = text.IndexOf('>', b.start) + 1;                  // 开标签 '>' 之后
+                int cssEnd = text.LastIndexOf("</style", b.start + b.length, b.length) >= 0
+                    ? text.LastIndexOf("</style", b.start + b.length, b.length) : b.start + b.length;
+                if (cssEnd <= cssStart) continue;
+                int len = cssEnd - cssStart;
+                var css = text.Substring(cssStart, len);
+                parsed.Add((cssStart, len, css, CssPatcher.Parse(css, sfcFile)));
+            }
+
+            // 3) 按 (选择器) 聚合 props；规则唯一才合并，追加到最后一个 style 块
+            var bySel = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            var skipAmbiguous = false;
+            foreach (var (c, sel) in usable)
+            {
+                var owners = parsed.Where(p => p.rules.Any(r =>
+                    string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal))).ToList();
+                if (owners.Count > 1)
+                {
+                    Skip(result, c, $"{sel} 规则同时出现在 {owners.Count} 个 style 块里，无法确定目标，已跳过");
+                    skipAmbiguous = true;
+                    continue;
+                }
+                if (owners.Count == 1 && owners[0].rules.Count(r =>
+                        string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal)) > 1)
+                {
+                    Skip(result, c, $"{sel} 在同一 style 块里有 {owners[0].rules.Count(r => string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal))} 条规则，合并歧义，已跳过");
+                    continue;
+                }
+                if (!bySel.TryGetValue(sel, out var props)) bySel[sel] = props = new(StringComparer.OrdinalIgnoreCase);
+                props[c.Prop.StartsWith("hover:", StringComparison.OrdinalIgnoreCase)
+                    ? c.Prop["hover:".Length..] : c.Prop] = c.Value;
+            }
+            var blockList = parsed.Count > 0 ? parsed : null;
+            if (bySel.Count == 0)
+            {
+                if (skipAmbiguous) { /* 歧义已逐条记入 Skipped */ }
+                return;
+            }
+
+            var fp2 = new WebPatcher.FilePatch { File = sfcFile, Encoding = enc, HasBom = bom, Original = text };
+            foreach (var kv in bySel)
+            {
+                string sel = kv.Key;
+                var props = kv.Value;
+                var owner = blockList?.Where(p => p.rules.Any(r =>
+                    string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal))).ToList();
+                if (owner != null && owner.Count == 1)
+                {
+                    var blk = owner[0];
+                    var rule = blk.rules.First(r => string.Equals(r.SelectorText.Trim(), sel, StringComparison.Ordinal));
+                    // 规则坐标从块内映射到全文（Decls 的值区间一并偏移），AddCssEdits 直接用全文坐标
+                    var shifted = new CssPatcher.CssRule
+                    {
+                        File = rule.File, SelectorText = rule.SelectorText,
+                        BlockStart = rule.BlockStart + blk.start, BlockEnd = rule.BlockEnd + blk.start,
+                    };
+                    foreach (var d in rule.Decls)
+                        shifted.Decls.Add(new CssPatcher.CssDeclaration
+                        {
+                            Prop = d.Prop, Value = d.Value,
+                            ValueStart = d.ValueStart + blk.start, ValueEnd = d.ValueEnd + blk.start,
+                        });
+                    WebPatcher.AddCssEdits(fp2, shifted, props);
+                }
+                else
+                {
+                    // 无既有规则 → 追加到最后一个 style 块的 CSS 区末尾；没有块 → 文件末尾新建
+                    if (blockList is { Count: > 0 })
+                    {
+                        var last = blockList[^1];
+                        int insertAt = last.start + last.length;
+                        fp2.Edits.Add(WebPatcher.MakeEdit(text, insertAt, insertAt,
+                            BuildRuleText(sel, props), $"CSS · {Path.GetFileName(sfcFile)} · style 块新增 {sel}"));
+                    }
+                    else
+                    {
+                        int insertAt = text.Length;
+                        string styleBlock = $"\n<style>{BuildRuleText(sel, props)}</style>\n";
+                        fp2.Edits.Add(WebPatcher.MakeEdit(text, insertAt, insertAt,
+                            styleBlock, $"CSS · {Path.GetFileName(sfcFile)} · 新建 style 块 {sel}"));
+                    }
+                }
+            }
+            if (fp2.Edits.Count > 0 && NoOverlap(fp2, result)) result.Files.Add(fp2);
         }
     }
 }

@@ -670,7 +670,7 @@ public static class WebPatcher
     }
 
     /// <summary>把一批属性写进一条 CSS 规则：已声明的替换值，未声明的追加到声明块尾部。</summary>
-    private static void AddCssEdits(FilePatch fp, CssPatcher.CssRule rule, Dictionary<string, string> props)
+    public static void AddCssEdits(FilePatch fp, CssPatcher.CssRule rule, Dictionary<string, string> props)  // public：JsxPatcher CSS 回退通道复用
     {
         string css = fp.Original;
         var remaining = new Dictionary<string, string>(props, StringComparer.OrdinalIgnoreCase);
@@ -911,7 +911,7 @@ public static class WebPatcher
     }
 
     /// <summary>页面没有任何相关规则时，追加到样式表末尾。</summary>
-    private static void AppendHoverRuleAtEnd(FilePatch fp, string sel, Dictionary<string, string> decls)
+    public static void AppendHoverRuleAtEnd(FilePatch fp, string sel, Dictionary<string, string> decls)  // public：JsxPatcher CSS 回退通道复用
     {
         string css = fp.Original;
         fp.Edits.Add(MakeEdit(css, css.Length, css.Length,

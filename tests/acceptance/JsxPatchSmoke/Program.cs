@@ -23,7 +23,7 @@ void Check(string name, bool ok, string detail = "")
 // line/col 与文件里 <h1（等锚点标签）的实际位置对应（1-based）。
 (WebPatcher.PatchResult result, string file) Patch(
     string jsx, int line, int col, string tagAttr, string prop, string value,
-    string? component = "App", string? workdir = null, string? jsxFile = null)
+    string? component = "App", string? workdir = null, string? jsxFile = null, string classAttr = "")
 {
     var root = workdir ?? Path.Combine(Path.GetTempPath(), "qscope-jsxsmoke", Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(root);
@@ -36,7 +36,7 @@ void Check(string name, bool ok, string detail = "")
         new()
         {
             PagePath = "index.html", ElementPath = "body > div", Prop = prop, Value = value,
-            TagAttr = tagAttr, JsxResolvedFile = file, JsxResolvedLine = line,
+            TagAttr = tagAttr, ClassAttr = classAttr, JsxResolvedFile = file, JsxResolvedLine = line,
             JsxResolvedCol = col, ComponentName = component, JsxModuleUrl = null,
         },
     }, root, result);
@@ -122,9 +122,20 @@ Console.WriteLine("==== JsxPatcher：style 对象 ====");
     Check("style 新键已插入", applied.Contains("borderRadius: '8px'"));
 }
 {
+    // P2 起：无 style 对象的样式改动走 CSS 回退通道（className → 同目录 CSS 文件）。
+    // 该用例元素没有 className → CSS 回退也无从定位 → 仍然 Skipped（消息变了）。
     const string jsx = "export default function App() {\n  return <div className=\"card\">无 style 对象</div>\n}\n";
     var (r, _) = Patch(jsx, 2, 10, "DIV", "color", "#ff0000");
-    Check("无 style 对象被 Skipped", r.TotalEdits == 0 && HasSkip(r, "style"), string.Join("|", r.Skipped));
+    Check("无 style 对象且无 CSS 通道可用时被 Skipped", r.TotalEdits == 0 && HasSkip(r, "className"), string.Join("|", r.Skipped));
+    // 同元素带 className + 同目录 CSS 文件 → 追加 .card 规则（CSS 回退主路径）
+    var rootCss = Path.Combine(Path.GetTempPath(), "qscope-jsxsmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(rootCss, "src"));
+    await File.WriteAllTextAsync(Path.Combine(rootCss, "src", "App.css"), "", new UTF8Encoding(false));
+    var (r2b, _) = Patch(jsx, 2, 10, "DIV", "color", "#ff0000", workdir: rootCss,
+        jsxFile: Path.Combine(rootCss, "src", "App.jsx"), classAttr: "card");
+    var (ok2b, _) = WebPatcher.Apply(r2b);
+    var cssB = File.ReadAllText(Path.Combine(rootCss, "src", "App.css"));
+    Check("无 style 对象走 CSS 回退（.card 追加）", ok2b && cssB.Contains(".card {") && cssB.Contains("color: #ff0000;"), cssB);
 }
 
 Console.WriteLine("==== JsxPatcher：防线 ====");
@@ -263,6 +274,126 @@ Console.WriteLine("==== JsxPatcher：Vue SFC（组件级定位 + 模板特征匹
     }, root3, r6);
     // script 里还有一个同身份"元素"的话就会歧义；模板区间限定后应唯一命中
     Check("Vue script 块不干扰匹配（唯一命中）", r6.TotalEdits == 1, string.Join("|", r6.Skipped));
+}
+
+Console.WriteLine("==== JsxPatcher：CSS 回退通道（React CSS 文件 / Vue SFC style 块） ====");
+{
+    const string jsx = "export default function App() {\n" +
+        "  return (\n" +
+        "    <h1 className=\"card\">标题</h1>\n" +
+        "  );\n" +
+        "}\n";
+
+    // 1. 无 style 对象 + className + 同目录 App.css → 追加 .card 规则
+    var root1 = Path.Combine(Path.GetTempPath(), "qscope-csssmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(root1, "src"));
+    await File.WriteAllTextAsync(Path.Combine(root1, "src", "App.css"), "body { margin: 0; }\n", new UTF8Encoding(false));
+    var (r1, r1file) = Patch(jsx, 3, 5, "H1", "background-color", "#112244",
+        workdir: root1, jsxFile: Path.Combine(root1, "src", "App.jsx"), classAttr: "card");
+    var cssPatch = r1.Files.FirstOrDefault(f => f.File.EndsWith("App.css", StringComparison.OrdinalIgnoreCase));
+    Check("React CSS 回退产出 App.css 编辑", cssPatch != null,
+        "skips=" + string.Join("|", r1.Skipped) + " files=" + string.Join(",", r1.Files.Select(f => Path.GetFileName(f.File))));
+    if (cssPatch != null)
+    {
+        var (ok1, _) = WebPatcher.Apply(r1);
+        var cssAfter = File.ReadAllText(Path.Combine(root1, "src", "App.css"));
+        Check("React CSS 回退落盘且含新规则", ok1 && cssAfter.Contains(".card {") && cssAfter.Contains("background-color: #112244;"), cssAfter);
+    }
+
+    // 2. 合并：App.css 已有 .card 规则 → 改 color 合并进该规则（不追加新规则）
+    var root2 = Path.Combine(Path.GetTempPath(), "qscope-csssmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(root2, "src"));
+    await File.WriteAllTextAsync(Path.Combine(root2, "src", "App.css"), ".card {\n  color: red;\n}\n", new UTF8Encoding(false));
+    var (r2, _) = Patch(jsx, 3, 5, "H1", "color", "#00AA66",
+        workdir: root2, jsxFile: Path.Combine(root2, "src", "App.jsx"), classAttr: "card");
+    var (ok2, _) = WebPatcher.Apply(r2);
+    var css2 = File.ReadAllText(Path.Combine(root2, "src", "App.css"));
+    Check("React CSS 合并进已有规则", ok2 && css2.Contains("color: #00AA66;") && !css2.Contains("color: red;"), css2);
+    Check("React CSS 合并未追加第二条 .card 规则", css2.Split(".card", StringSplitOptions.None).Length - 1 == 1, css2);
+
+    // 3. hover → .card:hover 规则追加
+    var root3 = Path.Combine(Path.GetTempPath(), "qscope-csssmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(root3, "src"));
+    await File.WriteAllTextAsync(Path.Combine(root3, "src", "App.css"), "", new UTF8Encoding(false));
+    var (r3, _) = Patch(jsx, 3, 5, "H1", "hover:background-color", "#223344",
+        workdir: root3, jsxFile: Path.Combine(root3, "src", "App.jsx"), classAttr: "card");
+    var (ok3, _) = WebPatcher.Apply(r3);
+    var css3 = File.ReadAllText(Path.Combine(root3, "src", "App.css"));
+    Check("React hover 写成 .card:hover 规则", ok3 && css3.Contains(".card:hover"), css3);
+
+    // 4. 无 className → Skipped
+    var (r4, _) = Patch(jsx, 3, 5, "H1", "background-color", "#443322", workdir: root3,
+        jsxFile: Path.Combine(root3, "src", "App.jsx"), classAttr: "");
+    Check("React 无 className 被跳过", r4.Files.Count == 0 && HasSkip(r4, "className"), string.Join("|", r4.Skipped));
+
+    // 5. utility class → Skipped（两个以上间距类才判 utility）
+    var (r5, _) = Patch(jsx, 3, 5, "H1", "background-color", "#443322", workdir: root3,
+        jsxFile: Path.Combine(root3, "src", "App.jsx"), classAttr: "flex items-center p-4 m-2");
+    Check("React utility class 被跳过", HasSkip(r5, "utility"), string.Join("|", r5.Skipped));
+
+    // 6. Vue：:style 绑定元素 + style 块已有 .box 规则 → 走 CSS 回退合并（内联会被绑定覆盖）
+    const string sfc = "<template>\n" +
+        "  <div class=\"box\" :style=\"dynamic\">内容</div>\n" +
+        "</template>\n" +
+        "\n" +
+        "<script setup>\n" +
+        "</script>\n" +
+        "\n" +
+        "<style>\n" +
+        ".box {\n" +
+        "  color: black;\n" +
+        "}\n" +
+        "</style>\n";
+    var root4 = Path.Combine(Path.GetTempPath(), "qscope-vuesmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root4);
+    var sfcFile = Path.Combine(root4, "src", "Box.vue");
+    Directory.CreateDirectory(Path.GetDirectoryName(sfcFile)!);
+    await File.WriteAllTextAsync(sfcFile, sfc, new UTF8Encoding(false));
+    var r6 = new WebPatcher.PatchResult { Root = Path.GetFullPath(root4) };
+    JsxPatcher.Build(new List<WebPatcher.Change>
+    {
+        new() { PagePath = "i", ElementPath = "e", Prop = "background-color", Value = "#1A2B3C", TagAttr = "DIV",
+                ClassAttr = "box", JsxResolvedFile = sfcFile, JsxKind = "vue", ComponentName = "Box" },
+    }, root4, r6);
+    var (ok6, _) = WebPatcher.Apply(r6);
+    var sfcAfter = File.ReadAllText(sfcFile);
+    Check("Vue SFC style 块合并（:style 绑定走 CSS 回退）", ok6 && sfcAfter.Contains("background-color: #1A2B3C;") && sfcAfter.Contains("color: black;"), sfcAfter);
+
+    // 7. Vue：:style 绑定 + 无 style 块 → 文件末尾新建
+    const string sfcNoStyle = "<template>\n" +
+        "  <div class=\"plain\" :style=\"dynamic\">文本</div>\n" +
+        "</template>\n";
+    var root5 = Path.Combine(Path.GetTempPath(), "qscope-vuesmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root5);
+    var sfcFile2 = Path.Combine(root5, "src", "Plain.vue");
+    Directory.CreateDirectory(Path.GetDirectoryName(sfcFile2)!);
+    await File.WriteAllTextAsync(sfcFile2, sfcNoStyle, new UTF8Encoding(false));
+    var r7 = new WebPatcher.PatchResult { Root = Path.GetFullPath(root5) };
+    JsxPatcher.Build(new List<WebPatcher.Change>
+    {
+        new() { PagePath = "i", ElementPath = "e", Prop = "border-radius", Value = "6px", TagAttr = "DIV",
+                ClassAttr = "plain", JsxResolvedFile = sfcFile2, JsxKind = "vue", ComponentName = "Plain" },
+    }, root5, r7);
+    var (ok7, _) = WebPatcher.Apply(r7);
+    var sfc2After = File.ReadAllText(sfcFile2);
+    Check("Vue 无 style 块时文件末尾新建", ok7 && sfc2After.Contains("<style>") && sfc2After.Contains(".plain {") && sfc2After.Contains("border-radius: 6px;"), sfc2After);
+
+    // 8. Vue：:style 绑定（无静态 class）→ Skipped
+    const string sfcBind = "<template>\n" +
+        "  <div :style=\"dynamic\">文本</div>\n" +
+        "</template>\n";
+    var root6 = Path.Combine(Path.GetTempPath(), "qscope-vuesmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root6);
+    var sfcFile3 = Path.Combine(root6, "src", "Bind.vue");
+    Directory.CreateDirectory(Path.GetDirectoryName(sfcFile3)!);
+    await File.WriteAllTextAsync(sfcFile3, sfcBind, new UTF8Encoding(false));
+    var r8 = new WebPatcher.PatchResult { Root = Path.GetFullPath(root6) };
+    JsxPatcher.Build(new List<WebPatcher.Change>
+    {
+        new() { PagePath = "i", ElementPath = "e", Prop = "color", Value = "red", TagAttr = "DIV",
+                ClassAttr = "", JsxResolvedFile = sfcFile3, JsxKind = "vue", ComponentName = "Bind" },
+    }, root6, r8);
+    Check("Vue 无静态 class 被跳过", r8.Files.Count == 0 && HasSkip(r8, "class"), string.Join("|", r8.Skipped));
 }
 
 Console.WriteLine();
