@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>QScope Electron Demo</title>
+  <link rel="stylesheet" href="index.css" />
+</head>
+<body>
+  <main class="wrap">
+    <h1 id="demo-title">QScope · Electron Demo</h1>
+    <div id="demo-card" class="card">
+      <p>这是一个最小的 Electron 工程，用来验证 QScope 的 Electron 支持：</p>
+      <ul>
+        <li>package.json 识别（electron 依赖 + main 入口）</li>
+        <li>main.js 的 loadFile() 入口解析</li>
+        <li>内嵌 WebView2 接管渲染层，属性面板改文本/样式可保存回写</li>
+      </ul>
+    </div>
+    <button id="demo-btn" type="button">点我</button>
+  </main>
+</body>
+</html>

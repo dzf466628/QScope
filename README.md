@@ -209,13 +209,12 @@ Win10/11 多数已内置。
 <details>
 <summary><b>支持哪些技术栈？</b></summary>
 
-PyQt6 / PySide6 桌面程序（注入式探测）、静态网页工程（WebView2 探测），以及
-**React / Vue（2 / 3）前端工程**（dev server 模式）：启动 dev server 后打开工程目录，界面元素
-直接定位到源码组件文件，改文本 / className / style 属性可保存回写（React 回 JSX、
-Vue 回 SFC 模板）。React 走 sourcemap 反解精确到源码行列；Vue 是组件级定位 +
-模板内特征匹配（v-for 重复元素等歧义场景明确跳过）。样式改动在内联不可写时
-（无 style 对象 / :style 绑定 / :hover）自动写进 CSS 文件（React）或 SFC 的 style 块（Vue）。
-动态内容（表达式文本、动态 className）明确提示不硬写。
+PyQt6 / PySide6 桌面程序（注入式探测）、静态网页工程（WebView2 探测）、
+**React / Vue（2 / 3）前端工程**（dev server 模式，定位回写全套），以及
+**Electron / Tauri**（渲染层即网页，内嵌 WebView2 直接接管，复用网页链路）、
+**WinForms**（启动钩子注入 Control 树，实时改 Text/BackColor）、
+**WinUI 3 / .NET MAUI**（识别完成，UIA 探测通道开发中）。每类框架在
+`demos/` 下有对应的最小测试工程。
 
 </details>
 
@@ -506,6 +505,20 @@ PyQt 侧一次下发（一条 `SETMANY`）只重抓一次树，粘十几项不�
    **Shadow DOM 与同源 iframe 里的内容能进树、能实时改，但不回写源码**（shadow 是脚本渲染的、
    源码里没有对应节点；iframe 内容在另一个文档里）。closed shadow（JS 拿不到 root）、跨源 iframe、
    iframe 套 iframe 的二级嵌套不枚举——这是能力边界，不是 bug。
+
+### 内置框架与 demo 工程
+
+Electron / Tauri / WinForms / WinUI 3 / MAUI 五个框架的识别、打开与测试 demo 在 `demos/`：
+
+| demo | 验证内容 |
+|---|---|
+| `demos/electron-app` | package.json + main.js loadFile 入口解析 → 内嵌 WebView2 接管渲染层 |
+| `demos/tauri-app` | src-tauri/tauri.conf.json 的 frontendDist 解析 → dist/index.html 接管 |
+| `demos/winforms-app` | 启动钩子注入 → Control 树枚举 → 面板改 Text/BackColor 实时生效 |
+| `demos/winui-app` / `demos/maui-app` | csproj 识别 fixture（UIA 通道开发中） |
+
+诚实边界：Electron 的主进程 / preload / nodeIntegration 逻辑不执行（QScope 渲染的是
+静态层，依赖 IPC 的页面会缺功能）；WinForms 实时修改生效、Designer.cs 源码回写在下一版。
 
 ### 网页模式下 React / Vue 工程怎么用
 

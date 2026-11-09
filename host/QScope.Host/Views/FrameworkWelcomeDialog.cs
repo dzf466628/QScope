@@ -29,16 +29,22 @@ namespace QScope.Host.Views;
 public static class FrameworkWelcomeDialog
 {
     /// <summary>内置框架的展示信息：顺序、品牌色（与包清单 badgeColor 一致）、一句话描述。</summary>
-    private sealed record Known(string Id, string Name, string Accent, string Desc);
+    private sealed record Known(string Id, string Name, string Accent, string Desc, bool Builtin);
 
     private static readonly Known[] KnownFrameworks =
     {
         // Web 卡不放 desc：分支框架列表（HTML/React/Vue）就是它的技术栈说明，
         // 再编一句描述反而与其他卡的 desc 不对等。
-        new("qscope.arch.html", "Web", "#C2410C", ""),
-        new("qscope.arch.pyqt", "PyQt", "#3776AB", ""),
-        new("qscope.arch.wpf", "WPF", "#512BD4", "C# + XAML 桌面"),
-        new("qscope.arch.android", "Android", "#2E7D32", "真机布局 XML"),
+        new("qscope.arch.html", "Web", "#C2410C", "", false),
+        new("qscope.arch.pyqt", "PyQt", "#3776AB", "", false),
+        new("qscope.arch.wpf", "WPF", "#512BD4", "C# + XAML 桌面", false),
+        new("qscope.arch.android", "Android", "#2E7D32", "真机布局 XML", false),
+        // 宿主内置框架：无独立包，识别/打开在 ShellFrameworks；BranchFrameworks 给分支
+        new("qscope.arch.electron", "Electron", "#47848F", "JS/TS + Chromium", true),
+        new("qscope.arch.tauri", "Tauri", "#FFC131", "Rust + 前端", true),
+        new("qscope.arch.winforms", "WinForms", "#0078D4", "C# 经典窗体", true),
+        new("qscope.arch.winui", "WinUI 3", "#5C2D91", "Windows App SDK（UIA 通道开发中）", true),
+        new("qscope.arch.maui", ".NET MAUI", "#512BD4", "微软跨平台（UIA 通道开发中）", true),
     };
 
     /// <summary>未登记框架的回落色（中性灰紫）。</summary>
@@ -280,8 +286,8 @@ public static class FrameworkWelcomeDialog
 
         var ids = new List<string>();
         foreach (var k in KnownFrameworks)
-            if (installed.ContainsKey(k.Id) || remoteById.ContainsKey(k.Id))
-                ids.Add(k.Id);
+            if (k.Builtin || installed.ContainsKey(k.Id) || remoteById.ContainsKey(k.Id))
+                ids.Add(k.Id);   // 内置框架常驻展示；包框架按安装/可下载出现
         foreach (var id in installed.Keys.Concat(remoteById.Keys))
             if (!ids.Contains(id, StringComparer.OrdinalIgnoreCase))
                 ids.Add(id);
@@ -300,20 +306,22 @@ public static class FrameworkWelcomeDialog
             bool isInstalled = installed.TryGetValue(id, out var manifest);
             remoteById.TryGetValue(id, out var pack);
 
+            var knownBuiltin = known?.Builtin ?? false;
             cardsPanel.Children.Add(Card(
                 name,
-                isInstalled ? manifest!.Version : pack?.Version ?? "—",
+                isInstalled ? manifest!.Version : (pack?.Version ?? (knownBuiltin ? "内置" : "—")),
                 accent,
                 desc,
                 isInstalled,
                 isInstalled ? null : pack,
+                knownBuiltin && !isInstalled,
                 BranchFrameworks.TryGetValue(id, out var branches) ? branches : Array.Empty<string>()));
         }
     }
 
     /// <summary>一张框架卡：品牌色圆点 + 名称/版本/描述（白字），主框架下竖排分支框架名，底部状态或下载按钮。</summary>
     private static Border Card(string name, string version, string accentHex, string desc,
-        bool installed, RemotePack? pack, string[] branches)
+        bool installed, RemotePack? pack, bool builtin, string[] branches)
     {
         var accent = (Color)ColorConverter.ConvertFromString(accentHex);
         var accentBright = Color.FromRgb(
@@ -378,6 +386,11 @@ public static class FrameworkWelcomeDialog
         if (installed)
         {
             status.Text = "✓ 已安装";
+            status.Visibility = Visibility.Visible;
+        }
+        else if (builtin)
+        {
+            status.Text = "✓ 内置";
             status.Visibility = Visibility.Visible;
         }
         else if (pack != null)

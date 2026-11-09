@@ -1,0 +1,4 @@
+body { margin: 0; font-family: "Segoe UI", sans-serif; background: #f6f7fb; }
+.wrap { padding: 40px; }
+#demo-title { color: #2b6cb0; }
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; }

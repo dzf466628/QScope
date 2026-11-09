@@ -1,0 +1,12 @@
+{
+  "name": "qscope-electron-demo",
+  "version": "1.0.0",
+  "description": "QScope Electron 支持测试 demo：识别 / 入口解析 / 网页链路接管 / 回写",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}

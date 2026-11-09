@@ -55,7 +55,7 @@ internal sealed class OfflineWebModeController : IWebModeController
     public bool ConfirmDetach() => true;
     public void Detach() { }
     public void DiscardChanges() { }
-    public Task OpenProjectAsync(string folder) => Task.CompletedTask;
+    public Task OpenProjectAsync(string folder, string? entryHint = null) => Task.CompletedTask;
     public Task<bool> OpenUrlAsync(string url, string? localDir = null) => Task.FromResult(false);
     public int CountNodes() => 0;
     public bool TrySelect(object? item) => false;

@@ -1,0 +1,403 @@
+// Copyright (C) 2026 dudu <https://duadu.cc>
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using QScope.Sdk;
+
+namespace QScope.Arch.Winforms;
+
+/// <summary>
+/// WinForms 探针会话（精简版）：定位/构建 exe → 挂启动钩子启动 → 读取探针落盘的树 JSON。
+/// 与 WPF 会话同一文件协议（前缀 winforms）。第一版不做 Designer.cs 源码回写——
+/// 面板上的实时修改在目标进程内直接生效，回写管道下一版接（XamlPatcher 的 Designer 对应物）。
+/// </summary>
+public sealed class WinFormsProbeSession : IProbeSession, IDisposable
+{
+    private Process? _proc;
+    private string _sid = "";
+    private string _workdir = "";
+    private string _treeFile = "";
+    private string _cmdFile = "";
+    private long _cmdSeq;
+    private long _treeStamp;
+    private int? _pid;
+    private DateTime? _startTime;
+    private CancellationTokenSource? _treePoll;
+    private bool _stopped;
+
+    public bool IsRunning => _proc is { HasExited: false };
+    public string Session => _sid;
+    public int? LaunchedPid => _pid;
+    public DateTime? LaunchedStartTime => _startTime;
+
+#pragma warning disable CS0067
+    public event Action<string>? OnLog;
+    public event Action<TreeSnapshot>? OnTree;
+    public event Action<UiNode>? OnClick;
+    public event Action<SourcePatch>? OnPatch;
+    public event Action<bool>? OnStateChanged;
+    public event Action<string>? OnPreview;
+    public event Action<int>? OnChangedCount;
+    public event Action<string>? CommandSent;
+#pragma warning restore CS0067
+
+    public bool Start(string agentDir, string pythonExe, string workdir, string entry,
+                      string? dataDir = null, int? lastPid = null, DateTime? lastStartTime = null)
+        => Start(new ProbeLaunchContext
+        {
+            WorkDir = workdir, Entry = entry, AgentDir = agentDir,
+            RuntimePath = pythonExe, DataDir = dataDir,
+            LastPid = lastPid, LastStartTime = lastStartTime,
+        });
+
+    public bool Start(ProbeLaunchContext context)
+    {
+        try
+        {
+            _sid = "f" + Guid.NewGuid().ToString("N")[..10];
+            _workdir = context.WorkDir;
+            _treeFile = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_tree_" + _sid + ".json");
+            _cmdFile = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_cmd_" + _sid + ".txt");
+
+            string? project = ResolveProject(context.WorkDir);
+            if (project == null) { Log("找不到 WinForms 工程文件（.csproj，UseWindowsForms）"); return false; }
+
+            string? exe = FindExe(project) ?? BuildProject(project);
+            if (exe == null) { Log("构建后仍找不到可执行文件，请手动构建一次"); return false; }
+
+            string? agent = FindAgentDir(context.AgentDir);
+            string hook = Path.Combine(agent ?? "", "hooks", "QScope.Arch.Winforms.Hook.dll");
+            string probe = Path.Combine(agent ?? "", "probe", "QScope.Arch.Winforms.Probe.dll");
+            if (agent == null || !File.Exists(hook) || !File.Exists(probe))
+            {
+                Log($"包内探针缺失：{hook} / {probe}（查找目录：包目录\\agent、宿主目录\\agent）");
+                return false;
+            }
+
+            _cmdSeq = 0;
+            File.WriteAllText(_cmdFile, "", new System.Text.UTF8Encoding(false));
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = context.WorkDir,
+                UseShellExecute = false,
+                CreateNoWindow = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            psi.EnvironmentVariables["QSCOPE_AGENT"] = "1";
+            psi.EnvironmentVariables["QSCOPE_SESSION"] = _sid;
+            psi.EnvironmentVariables["QSCOPE_WORKDIR"] = context.WorkDir;
+            psi.EnvironmentVariables["DOTNET_STARTUP_HOOKS"] = hook;
+            psi.EnvironmentVariables["QSCOPE_WINFORMS_PROBE"] = probe;
+            if (!string.IsNullOrEmpty(context.DataDir))
+                psi.EnvironmentVariables["QSCOPE_DATA_DIR"] = context.DataDir;
+
+            TryKillLast(context.LastPid, context.LastStartTime);
+
+            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            proc.OutputDataReceived += (_, e) => { if (e.Data != null) Log("[stdout] " + e.Data); };
+            proc.ErrorDataReceived += (_, e) => { if (e.Data != null) Log("[stderr] " + e.Data); };
+            proc.Exited += (_, _) => { OnStateChanged?.Invoke(false); };
+            _proc = proc;
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            _pid = proc.Id;
+            _startTime = DateTime.Now;
+            OnStateChanged?.Invoke(true);
+            Log("started pid=" + _pid + " exe=" + exe);
+
+            // 树文件轮询：探针 UI 线程落盘，宿主读到新快照就发 OnTree
+            _treePoll = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                while (!_treePoll!.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (File.Exists(_treeFile))
+                        {
+                            var stamp = File.GetLastWriteTimeUtc(_treeFile).Ticks;
+                            if (stamp != _treeStamp)
+                            {
+                                _treeStamp = stamp;
+                                var snap = ParseTree(_treeFile);
+                                if (snap != null) OnTree?.Invoke(snap);
+                            }
+                        }
+                        if (_proc is { HasExited: true }) { OnStateChanged?.Invoke(false); return; }
+                    }
+                    catch { /* 文件占用下一轮再读 */ }
+                    await Task.Delay(200);
+                }
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("start failed: " + ex);
+            return false;
+        }
+    }
+
+    private void RememberIds(List<UiNode>? nodes)
+    {
+        if (nodes == null) return;
+        foreach (var n in nodes)
+        {
+            // 宿主发 SET 时会剥掉首字符前缀，这里保留原始 id 即可（探针侧 id 无前缀）
+            RememberIds(n.Children);
+        }
+    }
+
+    public void Stop()
+    {
+        _stopped = true;
+        try { _treePoll?.Cancel(); } catch { }
+        try
+        {
+            if (_proc is { HasExited: false }) _proc.Kill(true);
+        }
+        catch { }
+        _proc = null;
+        OnStateChanged?.Invoke(false);
+    }
+
+    public async Task StopAsync() { Stop(); await Task.CompletedTask; }
+
+    public void SendCommand(string cmd)
+    {
+        try
+        {
+            lock (_cmdFile)
+            {
+                _cmdSeq++;
+                File.AppendAllText(_cmdFile, _cmdSeq + "|" + cmd + Environment.NewLine, new System.Text.UTF8Encoding(false));
+            }
+            CommandSent?.Invoke(cmd);
+        }
+        catch (Exception ex) { Log("send failed: " + ex.Message); }
+    }
+
+    public Task<bool> CaptureThumbnailAsync(string outPath, int timeoutMs = 8000)
+        => Task.FromResult(false);   // 第一版不做缩略图
+
+    public Task<string?> WaitForLogAsync(string prefix, int timeoutMs = 5000)
+        => Task.FromResult<string?>(null);   // 第一版不做日志等待
+
+    public void Dispose() { Stop(); GC.SuppressFinalize(this); }
+
+    // ---------------- 工程定位 / exe 定位与构建 ----------------
+
+    private static string? ResolveProject(string workdir)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(workdir, "*.csproj", SearchOption.AllDirectories)
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                            && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+                .OrderBy(f => f.Length)
+                .FirstOrDefault(f =>
+                {
+                    try { return File.ReadAllText(f).Contains("UseWindowsForms", StringComparison.OrdinalIgnoreCase); }
+                    catch { return false; }
+                });
+        }
+        catch { return null; }
+    }
+
+    private static string? FindExe(string project)
+    {
+        try
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(project)!, "bin");
+            if (!Directory.Exists(dir)) return null;
+            string name = ReadAssemblyName(project) ?? Path.GetFileNameWithoutExtension(project);
+            var candidates = Directory.GetFiles(dir, name + ".exe", SearchOption.AllDirectories);
+            if (candidates.Length == 0) return null;
+            return candidates
+                .OrderByDescending(p => p.Contains(Path.DirectorySeparatorChar + "Debug" + Path.DirectorySeparatorChar))
+                .ThenByDescending(File.GetLastWriteTimeUtc)
+                .First();
+        }
+        catch { return null; }
+    }
+
+    private static string? ReadAssemblyName(string project)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(
+                File.ReadAllText(project), "<AssemblyName>\\s*([^<\\s]+)\\s*</AssemblyName>",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+        catch { return null; }
+    }
+
+    private string? BuildProject(string project)
+    {
+        try
+        {
+            Log("未找到已构建的 exe，先执行 dotnet build…");
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = Path.GetDirectoryName(project)!,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("build");
+            psi.ArgumentList.Add(project);
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("Debug");
+            using var p = Process.Start(psi);
+            if (p == null) return null;
+            string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            p.WaitForExit(180_000);
+            Log("dotnet build 退出码 " + p.ExitCode);
+            if (p.ExitCode != 0) Log(output.Length > 1200 ? output[^1200..] : output);
+            return FindExe(project);
+        }
+        catch (Exception ex)
+        {
+            Log("dotnet build 失败：" + ex.Message);
+            return null;
+        }
+    }
+
+    private static string? FindAgentDir(string? hint = null)
+    {
+        // 与 WPF 会话同款：程序集旁（宿主 plugins\qscope.arch.winforms\agent）、输出根 agent、
+        // 再加显式 hint（宿主/测试按工程传）。校验标准是钩子+探针 dll 都在。
+        var candidates = new List<string>();
+        if (!string.IsNullOrEmpty(hint)) candidates.Add(hint);
+        string? asmDir = Path.GetDirectoryName(typeof(WinFormsProbeSession).Assembly.Location);
+        if (!string.IsNullOrEmpty(asmDir)) candidates.Add(Path.Combine(asmDir, "agent"));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "agent"));
+        foreach (string dir in candidates)
+        {
+            if (File.Exists(Path.Combine(dir, "hooks", "QScope.Arch.Winforms.Hook.dll"))
+                && File.Exists(Path.Combine(dir, "probe", "QScope.Arch.Winforms.Probe.dll")))
+                return dir;
+        }
+        return null;
+    }
+
+    private static void TryKillLast(int? pid, DateTime? startTime)
+    {
+        try
+        {
+            if (pid is not { } p) return;
+            var proc = Process.GetProcessById(p);
+            if (startTime == null || proc.StartTime == startTime) proc.Kill(true);
+        }
+        catch { /* 进程不存在/权限不足：无所谓 */ }
+    }
+
+    private void Log(string msg)
+    {
+        OnLog?.Invoke("[WinForms] " + msg);
+        try
+        {
+            if (_sid.Length == 0) return;
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_host_" + _sid + ".txt"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
+        }
+        catch { }
+    }
+    // ---------------- 树解析（与 WPF 会话同一协议：roots 数组 → UiNode 树） ----------------
+
+    private TreeSnapshot? ParseTree(string path)
+    {
+        try
+        {
+            string json = File.ReadAllText(path);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var snap = new TreeSnapshot
+            {
+                Version = 1,
+                Pid = root.TryGetProperty("pid", out var pidEl) ? pidEl.GetInt32() : 0,
+                Workdir = _workdir,
+                CapturedAt = DateTime.Now.ToString("O"),
+                Windows = new List<UiNode>(),
+            };
+            if (root.TryGetProperty("roots", out var roots) && roots.ValueKind == JsonValueKind.Array)
+            {
+                int wi = 0;
+                foreach (var w in roots.EnumerateArray())
+                {
+                    var node = MapNode(w);
+                    if (node == null) continue;
+                    node.IsWindow = true;
+                    node.WindowKind = wi == 0 ? "main" : "dialog";
+                    snap.Windows.Add(node);
+                    wi++;
+                }
+            }
+            snap.Count = snap.Windows.Sum(CountOf);
+            return snap;
+        }
+        catch (Exception ex)
+        {
+            Log("树解析失败：" + ex.Message);
+            return null;
+        }
+    }
+
+    private static int CountOf(UiNode n) => 1 + (n.Children?.Sum(CountOf) ?? 0);
+
+    private static UiNode? MapNode(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        var node = new UiNode
+        {
+            Id = Str(e, "Id"),
+            Cls = Str(e, "Cls"),
+            ObjectName = Str(e, "ObjectName"),
+            // UiNode.Name 是显示文本（PyQt 语义）：优先 Text，退回自动化名
+            Name = Str(e, "Text") is { Length: > 0 } text ? text : Str(e, "Name"),
+            Role = Str(e, "Role"),
+            Fg = Str(e, "Fg"),
+            Bg = Str(e, "Bg"),
+            BgEditable = !e.TryGetProperty("BgEditable", out var bge) || bge.ValueKind != JsonValueKind.False,
+            Checked = e.TryGetProperty("Checked", out var ck) && ck.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? ck.GetBoolean() : null,
+            X = Int(e, "X"), Y = Int(e, "Y"), W = Int(e, "W"), H = Int(e, "H"),
+            ScreenX = Int(e, "ScreenX"), ScreenY = Int(e, "ScreenY"),
+            Visible = Bool(e, "Visible"),
+            Enabled = Bool(e, "Enabled", true),
+            WindowTitle = Str(e, "WindowTitle"),
+            Children = new List<UiNode>(),
+        };
+        if (e.TryGetProperty("Children", out var kids) && kids.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var k in kids.EnumerateArray())
+            {
+                var child = MapNode(k);
+                if (child == null) continue;
+                child.Parent = node;
+                node.Children.Add(child);
+            }
+        }
+        return node;
+    }
+
+    private static string Str(JsonElement e, string name)
+        => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    private static int Int(JsonElement e, string name)
+        => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+
+    private static bool Bool(JsonElement e, string name, bool def = false)
+        => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True ? true
+         : v.ValueKind == JsonValueKind.False ? false : def;
+}

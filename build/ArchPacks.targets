@@ -52,6 +52,8 @@
                       ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\QScope.Arch.Android.csproj"
                       ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\QScope.Arch.Winforms.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <!-- ============ 开发态：Build 后整理到 $(OutDir) ============ -->
@@ -73,6 +75,8 @@
                    Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\ref\**" />
       <AndroidBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\*"
                        Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WinformsBinFiles Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\*"
+                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\ref\**" />
     </ItemGroup>
     <Copy SourceFiles="@(HtmlBinFiles)"
           DestinationFiles="@(HtmlBinFiles -> '$(OutDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -86,6 +90,9 @@
     <Copy SourceFiles="@(AndroidBinFiles)"
           DestinationFiles="@(AndroidBinFiles -> '$(OutDir)plugins\qscope.arch.android\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WinformsBinFiles)"
+          DestinationFiles="@(WinformsBinFiles -> '$(OutDir)plugins\qscope.arch.winforms\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
 
     <!-- 2) 清单与 MCP 声明：从包源码目录拷（嵌入资源不随构建复制） -->
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
@@ -96,6 +103,8 @@
           DestinationFolder="$(OutDir)plugins\qscope.arch.wpf" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\arch.json"
           DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\arch.json"
+          DestinationFolder="$(OutDir)plugins\qscope.arch.winforms" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
           DestinationFolder="$(OutDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
           Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />
@@ -136,6 +145,8 @@
                       Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Wpf\bin\$(Configuration)\net8.0-windows\ref\**" />
       <AndroidBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\*"
                           Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\bin\$(Configuration)\net8.0-windows\ref\**" />
+      <WinformsBinFilesPub Include="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\*"
+                          Exclude="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\**\QScope.Sdk.*;$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\bin\$(Configuration)\net8.0-windows\ref\**" />
     </ItemGroup>
     <Copy SourceFiles="@(HtmlBinFilesPub)"
           DestinationFiles="@(HtmlBinFilesPub -> '$(PublishDir)plugins\qscope.arch.html\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -149,6 +160,9 @@
     <Copy SourceFiles="@(AndroidBinFilesPub)"
           DestinationFiles="@(AndroidBinFilesPub -> '$(PublishDir)plugins\qscope.arch.android\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(WinformsBinFilesPub)"
+          DestinationFiles="@(WinformsBinFilesPub -> '$(PublishDir)plugins\qscope.arch.winforms\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
 
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Html\arch.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.html" SkipUnchangedFiles="true" />
@@ -158,6 +172,8 @@
           DestinationFolder="$(PublishDir)plugins\qscope.arch.wpf" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\arch.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Winforms\arch.json"
+          DestinationFolder="$(PublishDir)plugins\qscope.arch.winforms" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json"
           DestinationFolder="$(PublishDir)plugins\qscope.arch.android" SkipUnchangedFiles="true"
           Condition="Exists('$(ArchPacksRepoRoot)plugins\QScope.Arch.Android\mcp.json')" />

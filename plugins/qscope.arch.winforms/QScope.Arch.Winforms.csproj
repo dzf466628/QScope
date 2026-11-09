@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 会话层只做进程/文件/JSON，不碰 WinForms 控件 -->
+    <UseWindowsForms>false</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>QScope.Arch.Winforms</RootNamespace>
+    <AssemblyName>QScope.Arch.Winforms</AssemblyName>
+    <Description>QScope WinForms 功能包：启动钩子注入 / 进程内探针会话 / Control 树与实时修改</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdk\QScope.Sdk\QScope.Sdk.csproj" />
+    <Using Include="QScope.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Hook\**;Probe\**" />
+    <EmbeddedResource Remove="Hook\**;Probe\**" />
+    <None Remove="Hook\**;Probe\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="arch.json" LogicalName="QScope.Arch.Winforms.arch.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Hook\QScope.Arch.Winforms.Hook.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="Probe\QScope.Arch.Winforms.Probe.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="CopyWinFormsAgent" AfterTargets="Build">
+    <ItemGroup>
+      <HookFiles Include="Hook\bin\$(Configuration)\netstandard2.0\QScope.Arch.Winforms.Hook.dll" />
+      <ProbeFiles Include="Probe\bin\$(Configuration)\net6.0-windows\QScope.Arch.Winforms.Probe.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HookFiles)" DestinationFolder="$(OutDir)agent\hooks" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ProbeFiles)" DestinationFolder="$(OutDir)agent\probe" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

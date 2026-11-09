@@ -502,6 +502,19 @@ public partial class MainWindow : Window, IHostServices
     private void DetectAndOpenProject(string folder)
     {
         var kind = DetectKind(folder, out var entry);
+        string? devUrl = null;
+        if (kind == null)
+        {
+            // 宿主内置框架（Electron / Tauri / WinUI 3 / MAUI / WinForms 包缺失兜底）：
+            // 架构包都不认领时再问一轮。Kind 进工程库，打开流程按 Kind 分派。
+            var shell = Services.ShellFrameworks.Detect(folder);
+            if (shell != null)
+            {
+                kind = shell.Kind;
+                entry = shell.Entry;
+                devUrl = shell.DevUrl;
+            }
+        }
         if (kind == null)
         {
             Views.ThemedDialog.Info(this, "QScope",
@@ -511,6 +524,7 @@ public partial class MainWindow : Window, IHostServices
             return;
         }
         AddAndOpenProject(folder, kind, entry);
+        if (devUrl != null) AppendLog($"检测到 dev server 地址 {devUrl}，打开工程后按映射会话接管");
     }
 
     // ---------------- 工程库（首页） ----------------
@@ -811,7 +825,9 @@ public partial class MainWindow : Window, IHostServices
 
         // force：回首页时已经把浏览器摘出可视树、清空了工作区，
         // 即使 _mode 没变也必须重跑一次挂载与模板切换。
-        if (rec.Kind == "web")
+        // Electron / Tauri：渲染层就是网页，走 web 流程——Entry 是解析出的入口 html，
+        // DevUrl 记录在 ProjectRecord.Entry（dev server 时覆盖为地址）。
+        if (rec.Kind is "web" or "electron" or "tauri")
         {
             SetMode("web", force: true);
             AppendLog($"打开网页工程：{rec.Path}");
@@ -851,7 +867,10 @@ public partial class MainWindow : Window, IHostServices
         try
         {
             if (!IsCurrentProject(generation, project)) return;
-            await _web.OpenProjectAsync(project.Path);
+            // Electron / Tauri 的 Entry 是解析出的入口 html（或 dev server 地址），
+            // 透传给控制器——工程根里没有常规 index.html 时用它接管。
+            await _web.OpenProjectAsync(project.Path,
+                project.Kind is "electron" or "tauri" ? project.Entry : null);
             if (IsCurrentProject(generation, project))
             {
                 _webSettledOperation = Math.Max(_webSettledOperation, operation);

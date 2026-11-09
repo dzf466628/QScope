@@ -79,7 +79,7 @@ public interface IWebModeController
     bool ConfirmDetach();
     void Detach();
     void DiscardChanges();
-    Task OpenProjectAsync(string folder);
+    Task OpenProjectAsync(string folder, string? entryHint = null);
     Task<bool> OpenUrlAsync(string url, string? localDir = null);
     int CountNodes();
     bool TrySelect(object? item);

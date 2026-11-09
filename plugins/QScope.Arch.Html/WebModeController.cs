@@ -272,7 +272,7 @@ public class WebModeController : IWebModeController
 
     // ---------------- 工程打开（由 MainWindow 分型后调用） ----------------
 
-    public async Task OpenProjectAsync(string folder)
+    public async Task OpenProjectAsync(string folder, string? entryHint = null)
     {
         // React / Vue 工程识别：package.json 带 react/vue 依赖。这类工程用文件协议
         // 打开只会看到坏页面（JSX/SFC 没转译，浏览器不认识编译前的源码），正确姿势是
@@ -298,11 +298,21 @@ public class WebModeController : IWebModeController
             return;
         }
 
-        var entry = WebBridge.FindEntry(folder);
+        var entry = WebBridge.FindEntry(folder)
+            ?? (entryHint != null && File.Exists(Path.Combine(folder, entryHint))
+                ? Path.Combine(folder, entryHint)
+                : null);
         if (entry == null)
         {
+            // Electron / Tauri 的 dev server 地址（Entry 存的是 http:// 地址而非文件）
+            if (entryHint != null && entryHint.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenUrlAsync(entryHint, folder);
+                return;
+            }
             _host.Warn("QScope · 网页工程",
-                $"该文件夹内没有找到入口文件：\n{string.Join(" / ", WebBridge.EntryCandidates)}");
+                $"该文件夹内没有找到入口文件：\n{string.Join(" / ", WebBridge.EntryCandidates)}\n\n"
+                + (entryHint != null ? $"（框架入口 {entryHint} 指向的文件不存在，可能还没构建）" : ""));
             return;
         }
 
