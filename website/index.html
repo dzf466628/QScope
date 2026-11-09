@@ -534,6 +534,58 @@ footer{padding:64px 0 40px;border-top:1px solid var(--line);background:#070A10}
             <li>需要电脑有 adb（装过 Android Studio 就有）</li>
           </ul>
         </article>
+
+        <article class="view-card reveal d1">
+          <div class="mode-head">
+            <span class="mode-icon">◪</span>
+            <div><h3>WinForms 程序</h3><small>用 C# 写的经典 Windows 窗体</small></div>
+          </div>
+          <p>老牌 .NET 窗体程序。QScope 把它启动后，控件树摆出来，属性面板上改文字、颜色，改完立刻生效。</p>
+          <ul class="view-list">
+            <li>按钮、标签、输入框、面板都能点</li>
+            <li>实时修改直接生效，源码回写支持 Designer.cs</li>
+            <li>属性没在 Designer 里声明的控件会诚实提示跳过</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal d2">
+          <div class="mode-head">
+            <span class="mode-icon alt">◫</span>
+            <div><h3>Electron 应用</h3><small>JS/TS + Chromium 套壳程序</small></div>
+          </div>
+          <p>VS Code、Discord 同款框架。QScope 识别工程入口，把渲染页面接进内置浏览器，网页那套能力全部可用。</p>
+          <ul class="view-list">
+            <li>解析 main.js 的 loadFile 入口</li>
+            <li>文本、样式、className 都能存回文件</li>
+            <li>主进程 / IPC 逻辑不执行，纯渲染层预览与回写</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal">
+          <div class="mode-head">
+            <span class="mode-icon">◪</span>
+            <div><h3>Tauri 应用</h3><small>Rust + 前端的新一代套壳</small></div>
+          </div>
+          <p>体积极小的网页壳框架。QScope 读 tauri.conf.json 找到前端页面，直接接进内置浏览器。</p>
+          <ul class="view-list">
+            <li>frontendDist / devUrl 两种形态都认</li>
+            <li>前端源码定位与回写（React / Vue 同款）</li>
+            <li>真实 Rust 进程接管在计划中</li>
+          </ul>
+        </article>
+
+        <article class="view-card reveal d1">
+          <div class="mode-head">
+            <span class="mode-icon alt">◩</span>
+            <div><h3>WinUI 3 / .NET MAUI</h3><small>微软新一代原生 UI · 跨平台</small></div>
+          </div>
+          <p>新一代 Windows 原生（Windows App SDK）与跨平台方案。工程识别已支持，探测通道开发中。</p>
+          <ul class="view-list">
+            <li>工程识别已上线（csproj 自动分型）</li>
+            <li>UIA 探测通道开发中（定位 + 文本级）</li>
+            <li>样式属性 UIA 不暴露，改样式的能力有限</li>
+          </ul>
+        </article>
       </div>
     </div>
   </section>
@@ -571,7 +623,7 @@ footer{padding:64px 0 40px;border-top:1px solid var(--line);background:#070A10}
           <span>Windows 10 / 11 · 64 位</span>
           <span>自带运行环境 · 装完即用</span>
         </div>
-        <div class="dl-note" id="dlNote">安装包实时读取更新目录，自动选最高版本。第一次打开会让你选程序的文件夹，并弹出「支持的框架」——PyQt、网页、WPF、Android 四种，要改哪种点一下就能装上。</div>
+        <div class="dl-note" id="dlNote">安装包实时读取更新目录，自动选最高版本。第一次打开会让你选程序的文件夹，并弹出「支持的框架」——PyQt、网页、WPF、Android、WinForms、Electron、Tauri 等，要改哪种点一下就能装上。</div>
       </div>
     </div>
   </section>
