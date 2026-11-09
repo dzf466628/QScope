@@ -499,12 +499,12 @@ footer{padding:64px 0 40px;border-top:1px solid var(--line);background:#070A10}
         <article class="view-card reveal d1">
           <div class="mode-head">
             <span class="mode-icon alt">◨</span>
-            <div><h3>网页 / 网页版工具</h3><small>用 HTML / CSS 写的页面</small></div>
+            <div><h3>网页 / 网页版工具</h3><small>HTML / CSS，以及 React / Vue 工程</small></div>
           </div>
           <p>QScope 里开一个浏览器，把页面显示出来。点中页面上的任何一块，改颜色、改间距、改文字，一样即时生效。</p>
           <ul class="view-list">
             <li>静态页面能直接存回文件</li>
-            <li>需要启动命令才能跑的工程，能改能看但不存回</li>
+            <li>React / Vue 工程（Vite / dev server）能定位回源码组件，改文本、样式、className 都能存回</li>
             <li>不会动你平时用的那个浏览器</li>
           </ul>
         </article>
@@ -654,7 +654,7 @@ document.getElementById('qqLink').addEventListener('click',ev=>{
 (function(){
   const DIR='https://dudua.synology.me:8443/download/QScope/';
   const INDEX=DIR+'.index.php';
-  const FALLBACK='QScope_Setup_1.3.4.exe';
+  const FALLBACK='QScope_Setup_1.4.1.exe';
   const btn=document.getElementById('dlExe'),ver=document.getElementById('curVersion');
   const parseV=s=>String(s).split('.').reduce((a,x)=>{const d=x.replace(/\D/g,'');if(d)a.push(+d);return a;},[]);
   const cmp=(a,b)=>{for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return d;}return 0;};

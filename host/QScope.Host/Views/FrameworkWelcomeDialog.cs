@@ -33,8 +33,10 @@ public static class FrameworkWelcomeDialog
 
     private static readonly Known[] KnownFrameworks =
     {
-        new("qscope.arch.html", "Web", "#C2410C", "HTML / CSS 页面"),
-        new("qscope.arch.pyqt", "PyQt", "#3776AB", "Python + Qt 窗口"),
+        // Web 卡不放 desc：分支框架列表（HTML/React/Vue）就是它的技术栈说明，
+        // 再编一句描述反而与其他卡的 desc 不对等。
+        new("qscope.arch.html", "Web", "#C2410C", ""),
+        new("qscope.arch.pyqt", "PyQt", "#3776AB", ""),
         new("qscope.arch.wpf", "WPF", "#512BD4", "C# + XAML 桌面"),
         new("qscope.arch.android", "Android", "#2E7D32", "真机布局 XML"),
     };
@@ -246,6 +248,20 @@ public static class FrameworkWelcomeDialog
     }
 
     /// <summary>
+    /// 主框架卡下的分支/变体（竖排一行一个，含支持的版本号）。
+    /// 版本范围与实现对应：React 18（_debugSource）/ 19（owner stack 反解）；
+    /// Nuxt 3 底层即 Vite + Vue 3（同一 __vue_app__ 定位链路）；WPF 探针是
+    /// net6.0-windows（目标须 .NET 6+）；安卓模式走 adb（真机与模拟器同通道）。
+    /// </summary>
+    private static readonly Dictionary<string, string[]> BranchFrameworks = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["qscope.arch.html"] = new[] { "HTML 5", "React 18 / 19", "Vue 3", "Nuxt 3" },
+        ["qscope.arch.pyqt"] = new[] { "PyQt6", "PySide6" },
+        ["qscope.arch.wpf"] = new[] { ".NET 6+" },
+        ["qscope.arch.android"] = new[] { "adb 真机" },
+    };
+
+    /// <summary>
     /// 自动检测：本地已安装 ∪ 远端可下载 → 动态生成卡片。
     /// 顺序：内置框架按登记顺序在前，其他按发现顺序排后面。
     /// </summary>
@@ -290,13 +306,14 @@ public static class FrameworkWelcomeDialog
                 accent,
                 desc,
                 isInstalled,
-                isInstalled ? null : pack));
+                isInstalled ? null : pack,
+                BranchFrameworks.TryGetValue(id, out var branches) ? branches : Array.Empty<string>()));
         }
     }
 
-    /// <summary>一张框架卡：品牌色圆点 + 名称/版本/描述（白字），底部状态或下载按钮。</summary>
+    /// <summary>一张框架卡：品牌色圆点 + 名称/版本/描述（白字），主框架下竖排分支框架名，底部状态或下载按钮。</summary>
     private static Border Card(string name, string version, string accentHex, string desc,
-        bool installed, RemotePack? pack)
+        bool installed, RemotePack? pack, string[] branches)
     {
         var accent = (Color)ColorConverter.ConvertFromString(accentHex);
         var accentBright = Color.FromRgb(
@@ -384,15 +401,33 @@ public static class FrameworkWelcomeDialog
             FontSize = Design.FontCaption,
             Margin = new Thickness(0, 2, 0, 0),
         });
-        top.Children.Add(new TextBlock
+        // desc 可空：Web 卡的说明由分支框架列表承担（空串时跳过，不留空行）
+        if (desc.Length > 0)
         {
-            Text = desc,
-            Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
-            FontSize = Design.FontCaption,
-            Opacity = 0.75,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, Design.SpaceS, 0, 0),
-        });
+            top.Children.Add(new TextBlock
+            {
+                Text = desc,
+                Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
+                FontSize = Design.FontCaption,
+                Opacity = 0.75,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, Design.SpaceS, 0, 0),
+            });
+        }
+
+        // 分支框架/变体：主框架之下竖排一行一个，样式与 desc 一致（灰色小字）；
+        // 第一行与上面的版本号拉开距离（10px），行间 4px
+        for (int bi = 0; bi < branches.Length; bi++)
+        {
+            top.Children.Add(new TextBlock
+            {
+                Text = branches[bi],
+                Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
+                FontSize = Design.FontCaption,
+                Opacity = 0.75,
+                Margin = new Thickness(1, bi == 0 ? 10 : 4, 0, 0),
+            });
+        }
 
         // 顶部信息贴顶、状态/按钮贴底——卡片中间留白，视觉更稳
         var bottom = new StackPanel();

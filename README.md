@@ -6,7 +6,7 @@
 
 **看得见、改得动、能回写源码**
 
-[![version](https://img.shields.io/badge/version-v1.3.12-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
+[![version](https://img.shields.io/badge/version-v1.4.1-EE335E?style=flat-square)](https://github.com/dzf466628/QScope/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0-73df9a?style=flat-square)](LICENSE)
 [![dotnet](https://img.shields.io/badge/.NET-8.0_WPF-512BD4?style=flat-square)]()
 [![python](https://img.shields.io/badge/python-3.10%2B-ffc76b?style=flat-square)](https://www.python.org/)
@@ -209,8 +209,12 @@ Win10/11 多数已内置。
 <details>
 <summary><b>支持哪些技术栈？</b></summary>
 
-PyQt6 / PySide6 桌面程序（注入式探测），以及静态网页工程（WebView2 探测）。
-React/Vue 等框架工程的源码是模板/JSX，页面里可以实时改，但源码定位不到会明确提示、不硬写。
+PyQt6 / PySide6 桌面程序（注入式探测）、静态网页工程（WebView2 探测），以及
+**React / Vue 3 前端工程**（dev server 模式）：启动 dev server 后打开工程目录，界面元素
+直接定位到源码组件文件，改文本 / className / style 属性可保存回写（React 回 JSX、
+Vue 回 SFC 模板）。React 走 sourcemap 反解精确到源码行列；Vue 是组件级定位 +
+模板内特征匹配（v-for 重复元素等歧义场景明确跳过）。动态内容（表达式文本、
+动态 className、无 style 对象的样式）明确提示不硬写。
 
 </details>
 
@@ -453,11 +457,12 @@ PyQt 侧一次下发（一条 `SETMANY`）只重抓一次树，粘十几项不�
 含 `index.html` 等网页入口则自动切换为网页模式：**还是那棵树、那个属性面板、那排按钮**，
 只是数据源换成 DOM，且**内嵌自有浏览器自动显示在窗口最右侧**。一次只能打开一个工程。
 
-也可以用「工程 → 按网址打开（dev server 只读）…」直接填一个 `http://localhost:5173` 之类
-的地址：树、属性面板、实时改、拾取全都照常，但**不记录也不回写源码**（页面是服务端渲染的，
-对应不到磁盘上哪个文件）。这条路是给 Vite / Next 这类"源码必须经 dev server 转译"的工程留的——
-它们的源码用文件协议打开连样式和脚本都加载不出来。这种会话不进工程库（端口常常是临时的），
-工具栏的保存按钮会显示「只读会话」。
+也可以用「工程 → 按网址打开…」直接填一个 `http://localhost:5173` 之类的地址：
+树、属性面板、实时改、拾取全都照常。这条路是给 Vite / Next 这类"源码必须经 dev server 转译"
+的工程留的——它们的源码用文件协议打开连样式和脚本都加载不出来。
+填地址时**同时选上工程目录**就升级为「映射会话」：改动按 URL 路径对应到本地文件，
+静态文件回写 HTML/CSS，React 工程回写 JSX（见下一节）；留空则保持只读。
+按网址打开的会话不进工程库（端口常常是临时的）。
 
 1. 入口自动探测 index / default / home / main.html；上次打开的工程目录会作为对话框初始位置。
 2. 最右内嵌浏览器（WebView2 自有实例，独立数据目录，与用户 Edge 完全隔离）；
@@ -495,10 +500,45 @@ PyQt 侧一次下发（一条 `SETMANY`）只重抓一次树，粘十几项不�
      规则块被切开就拒绝写入——CSS 没有 `ast.parse`，这道闸门是它的等价物。
      解析侧同样跳过注释/字符串里的 `}`，所以 `/* 旧值: } */`、`content: "}"` 不会把规则截断。
 8. 边界：脚本动态生成的元素可在页面里实时改，但源码定位不到会明确提示；React/Vue 等框架工程
-   源码是模板/JSX，同样只提示不硬写；页面刷新会把页面恢复为源码状态，未保存改动可选择保留或丢弃。
+   页面里可实时改，源码定位不到会明确提示；页面刷新会把页面恢复为源码状态，未保存改动可选择保留或丢弃。
+   **React 工程例外**：dev server 模式下元素可直接定位回 JSX 源码行（见下一节）。
    **Shadow DOM 与同源 iframe 里的内容能进树、能实时改，但不回写源码**（shadow 是脚本渲染的、
    源码里没有对应节点；iframe 内容在另一个文档里）。closed shadow（JS 拿不到 root）、跨源 iframe、
    iframe 套 iframe 的二级嵌套不枚举——这是能力边界，不是 bug。
+
+### 网页模式下 React / Vue 工程怎么用
+
+React/Vite 与 Vue 3 工程的源码必须经 dev server 转译才能运行——用文件协议直接打开是坏页面。
+正确姿势是**映射会话**（dev server 渲染 + 工程目录回写），两种进入方式：
+
+1. **自动**：点【选择工程】选前端工程目录（`package.json` 里带 react 或 vue 依赖），
+   QScope 自动探测本机 dev server（常见端口 5173/5174/3000/3001/4321/8080）——
+   在跑就直接按映射会话打开；没在跑会弹窗提示先 `npm run dev`。
+2. **手动**：自己起 dev server，然后「工程 → 按网址打开…」填地址（如 `http://localhost:5173`）
+   并在「本地源码目录」里选工程根目录。
+
+打开之后：
+
+- **树和面板显示组件与源文件**：React 元素带「组件名 · 文件:行」（如 `App · App.jsx:28`），
+  实现原理是 dev 模式下 React 自带的 owner stack + dev server 的 sourcemap 反解，
+  **用户零配置**（React 18 及以下走 `_debugSource`，同样零配置）；
+  Vue 元素带「组件名 · 组件文件」——Vue 没有官方的元素级源码注入，定位粒度是组件级，
+  元素在模板内的位置由回写时的特征匹配补上。
+- **改了能回写源码**：文本、className/class、style 属性三类支持保存回写——React 写回
+  JSX 源码（锚点行列精确），Vue 写回 SFC 的 `<template>`（模板内按标签+class+祖先链
+  匹配，全文件唯一命中才写）。`{count}` / `{{ x }}` 表达式文本、动态 className、
+  无 style 对象 / `:style` 绑定的样式改动会明确跳过并说明原因——绝不硬写。
+- **v-for 与歧义**：Vue 模板里同一身份出现多次（v-for 生成的重复元素）定位歧义，明确
+  Skipped——宁可让用户手动改，不猜。
+- **写前防线**：锚点/身份比对（结构漂移拒绝）→ 写前校验源码未被外部改动 →
+  差异预览确认 → 落盘（React 侧另有 dev server 转译校验，写坏语法会告警，从改动历史回退）；
+  每次保存前自动备份，改动历史可一键回退。
+- **实时预览的边界**：框架拥有 DOM，组件重渲染时面板上的实时改动可能被还原——
+  持久生效要保存回写（面板里也有说明）。
+- **Tailwind 场景**：utility class 就是样式本身，改 class 字符串 = 改样式，回写走同一条通道。
+
+边界：构建产物（dist 目录）没有 sourcemap 与 dev 字段，维持只读；动态内容明确 Skipped 不硬写。
+
 
 ---
 
