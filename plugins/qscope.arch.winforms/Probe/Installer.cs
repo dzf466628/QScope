@@ -25,6 +25,7 @@ public static class Installer
     private static readonly Dictionary<string, WeakReference<Control>> _nodes = new();
     private static readonly List<Action> _undo = new();
     private static readonly Dictionary<string, string> _orig = new();
+    private static readonly Dictionary<string, DiffEntry> _diff = new();
 
     public static void Install()
     {
@@ -183,6 +184,15 @@ public static class Installer
     {
         if (cmd.Equals("TREE", StringComparison.OrdinalIgnoreCase)) { DumpTree(); return; }
         if (cmd.Equals("UNDO", StringComparison.OrdinalIgnoreCase)) { Undo(); DumpTree(); return; }
+        if (cmd.Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
+        {
+            _undo.Clear();
+            _orig.Clear();
+            _diff.Clear();
+            try { File.Delete(DiffPath()); } catch { }
+            DumpTree();
+            return;
+        }
         if (cmd.StartsWith("SET|", StringComparison.Ordinal))
         {
             var parts = cmd.Split('|', 4);
@@ -235,6 +245,14 @@ public static class Installer
             default:
                 return "unsupported prop: " + prop;
         }
+        _diff[id + "|" + prop] = new DiffEntry
+        {
+            Id = id,
+            Prop = prop,
+            Old = _orig.TryGetValue(key, out var oldVal) ? oldVal : "",
+            New = value,
+        };
+        WriteDiff();
         _undo.Add(() =>
         {
             if (!_orig.TryGetValue(key, out var old)) return;
@@ -281,6 +299,27 @@ public static class Installer
         }
         catch { }
         return false;
+    }
+
+    private static string DiffPath()
+        => Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_diff_" + _sid + ".json");
+
+    private static void WriteDiff()
+    {
+        try
+        {
+            File.WriteAllText(DiffPath(), JsonSerializer.Serialize(_diff.Values,
+                new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) { Log("diff write failed: " + ex.Message); }
+    }
+
+    public sealed class DiffEntry
+    {
+        public string Id { get; set; } = "";
+        public string Prop { get; set; } = "";
+        public string Old { get; set; } = "";
+        public string New { get; set; } = "";
     }
 
     public sealed class Node

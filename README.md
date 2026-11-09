@@ -518,7 +518,8 @@ Electron / Tauri / WinForms / WinUI 3 / MAUI 五个框架的识别、打开与�
 | `demos/winui-app` / `demos/maui-app` | csproj 识别 fixture（UIA 通道开发中） |
 
 诚实边界：Electron 的主进程 / preload / nodeIntegration 逻辑不执行（QScope 渲染的是
-静态层，依赖 IPC 的页面会缺功能）；WinForms 实时修改生效、Designer.cs 源码回写在下一版。
+静态层，依赖 IPC 的页面会缺功能）。WinForms 支持完整：实时修改生效 + Designer.cs 源码回写
+（赋值行唯一命中才替换，运行时创建的控件诚实跳过）。
 
 ### 网页模式下 React / Vue 工程怎么用
 

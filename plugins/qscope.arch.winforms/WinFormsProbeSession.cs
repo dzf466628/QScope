@@ -128,7 +128,7 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
                             {
                                 _treeStamp = stamp;
                                 var snap = ParseTree(_treeFile);
-                                if (snap != null) OnTree?.Invoke(snap);
+                                if (snap != null) { _lastTree = snap; OnTree?.Invoke(snap); }
                             }
                         }
                         if (_proc is { HasExited: true }) { OnStateChanged?.Invoke(false); return; }
@@ -175,6 +175,8 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
     {
         try
         {
+            if (cmd.Trim().Equals("PATCH_ALL", StringComparison.OrdinalIgnoreCase)) { BuildPatches(); return; }
+            if (cmd.Trim().Equals("APPLY", StringComparison.OrdinalIgnoreCase)) { ApplyPatches(); return; }
             lock (_cmdFile)
             {
                 _cmdSeq++;
@@ -400,4 +402,127 @@ public sealed class WinFormsProbeSession : IProbeSession, IDisposable
     private static bool Bool(JsonElement e, string name, bool def = false)
         => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True ? true
          : v.ValueKind == JsonValueKind.False ? false : def;
+    // ---------------- Designer.cs 回写管道（对应 WPF 的 XamlPatcher 管道） ----------------
+
+    private TreeSnapshot? _lastTree;
+    private readonly string _diffFile = "";
+    private readonly List<DesignerPatcher.Op> _ops = new();
+
+    /// <summary>读探针 diff → 映射控件 → 生成 Designer.cs 文本补丁 → OnPatch 给宿主预览。</summary>
+    private void BuildPatches()
+    {
+        _ops.Clear();
+        var skipped = new List<string>();
+        try
+        {
+            var diffPath = Path.Combine(Path.GetTempPath(), "QSCOPE_winforms_diff_" + _sid + ".json");
+            if (!File.Exists(diffPath)) { Log("PATCH_ALL: 0 处改动"); return; }
+
+            var nodes = new Dictionary<string, UiNode>(StringComparer.Ordinal);
+            void Collect(UiNode n) { nodes[n.Id] = n; foreach (var c in n.Children ?? new()) Collect(c); }
+            foreach (var w in _lastTree?.Windows ?? new()) Collect(w);
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(diffPath));
+            var entries = new List<(string Id, string ObjName, string Prop, string New, string RootCls)>();
+            foreach (var e in doc.RootElement.EnumerateArray())
+            {
+                string id = e.TryGetProperty("Id", out var idEl) ? idEl.GetString() ?? "" : "";
+                string prop = e.TryGetProperty("Prop", out var pEl) ? pEl.GetString() ?? "" : "";
+                string val = e.TryGetProperty("New", out var nEl) ? nEl.GetString() ?? "" : "";
+                if (!nodes.TryGetValue(id, out var node)) { skipped.Add($"{id}.{prop}：节点已消失"); continue; }
+                if (string.IsNullOrEmpty(node.ObjectName)) { skipped.Add($"{node.Cls}.{prop}：未命名控件不支持回写"); continue; }
+                UiNode root = node;
+                while (root.Parent != null) root = root.Parent;
+                string designer = FindDesignerFile(_workdir, root.Cls);
+                if (designer == null) { skipped.Add($"{node.ObjectName}：找不到 {root.Cls}.Designer.cs"); continue; }
+                entries.Add((id, node.ObjectName, prop, val, designer));
+            }
+
+            // 每个控件一个合并补丁
+            foreach (var group in entries.GroupBy(x => (x.ObjName, x.RootCls)))
+            {
+                var first = group.First();
+                var changes = group.GroupBy(x => x.Prop, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Last().New, StringComparer.OrdinalIgnoreCase);
+                var op = DesignerPatcher.BuildMerged(first.RootCls != null
+                    ? FindDesignerFile(_workdir, first.RootCls) ?? ""
+                    : "", first.ObjName, changes, out var why, out var ignored);
+                skipped.AddRange(ignored);
+                if (op == null) { if (why.Length > 0) skipped.Add(why); continue; }
+                _ops.Add(op);
+            }
+
+            var multi = _ops.Select(o => new MultiFilePatch
+            {
+                File = o.File,
+                Edits = new List<PatchEdit>
+                {
+                    new() { Line = o.Line, Old = o.OldSnippet, New = o.NewSnippet },
+                },
+            }).ToList();
+
+            if (multi.Count > 0)
+            {
+                OnPatch?.Invoke(new SourcePatch
+                {
+                    Id = "winforms",
+                    File = multi[0].File,
+                    Widget = "WinForms",
+                    MultiFiles = multi,
+                    Skipped = skipped,
+                });
+            }
+            Log($"PATCH_ALL: {_ops.Count} 处改动，{multi.Count} 个文件，跳过 {skipped.Count}");
+        }
+        catch (Exception ex) { Log("PATCH_ALL 失败：" + ex.Message); }
+    }
+
+    /// <summary>备份并落盘补丁，然后 CLEAR 清探针 diff（未保存归零）。</summary>
+    private void ApplyPatches()
+    {
+        int files = 0;
+        try
+        {
+            foreach (var op in _ops)
+            {
+                byte[] raw = File.ReadAllBytes(op.File);
+                bool bom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+                string text = new System.Text.UTF8Encoding(false).GetString(raw, bom ? 3 : 0, raw.Length - (bom ? 3 : 0));
+                Backup(op.File);
+                foreach (var (offset, length, replacement) in op.Edits.OrderByDescending(e => e.Offset))
+                    text = text.Remove(offset, length).Insert(offset, replacement);
+                File.WriteAllText(op.File, text, new System.Text.UTF8Encoding(bom));
+                files++;
+                Log("written: " + op.File);
+            }
+            Log($"APPLY_OK：写入 {files} 个文件，{_ops.Count} 处改动");
+            _ops.Clear();
+            SendCommand("CLEAR");
+            OnChangedCount?.Invoke(0);
+        }
+        catch (Exception ex) { Log("APPLY 失败：" + ex.Message); }
+    }
+
+    private static string? FindDesignerFile(string workdir, string rootCls)
+    {
+        if (string.IsNullOrEmpty(rootCls)) return null;
+        try
+        {
+            return Directory.EnumerateFiles(workdir, rootCls + ".Designer.cs", SearchOption.AllDirectories)
+                .FirstOrDefault(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"));
+        }
+        catch { return null; }
+    }
+
+    private void Backup(string path)
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "QSCOPE_backups", _sid);
+            Directory.CreateDirectory(dir);
+            File.Copy(path, Path.Combine(dir, Path.GetFileName(path) + "." + DateTime.Now.ToString("yyyyMMdd_HHmmss")), true);
+        }
+        catch { /* 备份失败不阻塞回写 */ }
+    }
 }

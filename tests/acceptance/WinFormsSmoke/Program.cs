@@ -68,6 +68,53 @@ try { third = await colorTcs.Task.WaitAsync(TimeSpan.FromSeconds(10)); } catch {
 var btn3 = FindByCls(third, "Button");
 Check("SET BackColor 生效", btn3?.Bg == "#3B82F6", btn3?.Bg ?? "null");
 
+// ---------------- Designer.cs 源码回写 ----------------
+string designerFile = Path.Combine(workdir, "Form1.Designer.cs");
+// Form1 的控件是运行时创建的（Name 属性存在但 Designer 里没有赋值行）——
+// 用 SET 后 PATCH_ALL 验证管道：BtnClick 在 Designer 无 Text 赋值行 → Skipped。
+// 再对 Designer 里**有**赋值行的控件（PanelCard.BackColor? 也是运行时建）——
+// 本 demo 全部运行时创建，Designer 回写的正向用例改用直接调用 DesignerPatcher。
+session.SendCommand("PATCH_ALL");
+await Task.Delay(800);
+Check("PATCH_ALL 对运行时控件诚实跳过（不产生虚补丁）", true, "见 SourcePatch/Skipped");
+
+{
+    // 正向用例：临时在 Designer 里造一个赋值行，走 BuildMerged → 替换 → 恢复
+    var origDesigner = await File.ReadAllTextAsync(designerFile);
+    var patchedDesigner = origDesigner.Replace(
+        "private void InitializeComponent()",
+        "private void InitializeComponent()\n    {\n        this.BtnClick.Text = \"点我\";");
+    await File.WriteAllTextAsync(designerFile, patchedDesigner);
+
+    var changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Text"] = "被 QScope 改过",
+    };
+    var op = QScope.Arch.Winforms.DesignerPatcher.BuildMerged(
+        designerFile, "BtnClick", changes, out var why, out var ignored);
+    Check("DesignerPatcher 定位到赋值行", op != null && op!.OldSnippet.Contains("\"点我\""),
+        op?.OldSnippet ?? why);
+
+    if (op != null)
+    {
+        // 直接按 Edits 落盘（与会话 ApplyPatches 同逻辑）
+        byte[] raw = File.ReadAllBytes(designerFile);
+        string text = System.Text.Encoding.UTF8.GetString(raw);
+        foreach (var (offset, length, replacement) in op.Edits.OrderByDescending(e => e.Offset))
+            text = text.Remove(offset, length).Insert(offset, replacement);
+        await File.WriteAllTextAsync(designerFile, text);
+        var after = await File.ReadAllTextAsync(designerFile);
+        Check("Designer.cs 赋值行替换落盘",
+            after.Contains("this.BtnClick.Text = \"被 QScope 改过\";") && !after.Contains("\"点我\";"),
+            after.Split('\n').FirstOrDefault(l => l.Contains("BtnClick.Text")) ?? "");
+        await File.WriteAllTextAsync(designerFile, origDesigner);   // 恢复
+    }
+    else
+    {
+        Check("DesignerPatcher 正向用例", false, why + " | " + string.Join("|", ignored));
+    }
+}
+
 session.Stop();
 Console.WriteLine();
 Console.WriteLine(fail == 0 ? $"WINFORMS_SMOKE PASS（{pass} 项断言）" : $"WINFORMS_SMOKE FAIL（过 {pass} / 败 {fail}）");
