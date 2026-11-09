@@ -255,7 +255,7 @@ public static class FrameworkWelcomeDialog
     /// </summary>
     private static readonly Dictionary<string, string[]> BranchFrameworks = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["qscope.arch.html"] = new[] { "HTML 5", "React 18 / 19", "Vue 3", "Nuxt 3" },
+        ["qscope.arch.html"] = new[] { "HTML 5", "React 18 / 19", "Vue 3", "Nuxt 3", "Vue 2" },
         ["qscope.arch.pyqt"] = new[] { "PyQt6", "PySide6" },
         ["qscope.arch.wpf"] = new[] { ".NET 6+" },
         ["qscope.arch.android"] = new[] { "adb 真机" },

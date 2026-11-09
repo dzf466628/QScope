@@ -359,13 +359,49 @@
   }
 
   function vueOf(el) {
-    if (_vueMapChecked && !_vueMap) return null;
+    if (_vueMapChecked && !_vueMap) return vue2Of(el);
     if (!_vueMap) {
       try { _vueMap = buildVueMap(); } catch (_) { _vueMap = new Map(); }
       _vueMapChecked = true;
     }
     var hit = _vueMap.get(el);
-    return hit || null;
+    return hit || vue2Of(el);
+  }
+
+  // ---------------- Vue 2 定位 ----------------
+  // Vue 2 与 Vue 3 机制完全不同：dev 构建（vue-cli / webpack）给**每个组件根元素**
+  // 挂 __vue__（组件实例），非组件根的普通元素没有——向上爬 DOM 找最近的组件根，
+  // 用它的 $options.__file / .name 作为组件级定位。__file 是 webpack vue-loader
+  // 注入的**相对路径**（如 src/App.vue），宿主侧已按工程根拼绝对路径。
+  // 输出结构与 Vue 3 完全一致（k:"vue"），宿主回写复用同一 SFC 特征匹配。
+  function vue2Of(el) {
+    if (_vue2Disabled) return null;
+    try {
+      var p = el, hop = 0;
+      while (p && hop < 20) {
+        var inst = p.__vue__;
+        if (inst && inst.$options) {
+          var name = inst.$options.name || inst.$options._componentTag || "";
+          var file = inst.$options.__file || "";
+          if (name || file) return { k: "vue", n: name || "", f: file || "" };
+        }
+        p = p.parentElement;
+        hop++;
+      }
+      // 页面完全没有 __vue__ 时（非 Vue 2 页面）一次性关闭，避免每次枚举爬树
+      if (!document.querySelector("[data-v-app]") && !hasVue2Anywhere()) _vue2Disabled = true;
+    } catch (_) { /* 只读探测，任何异常都放弃 */ }
+    return null;
+  }
+
+  var _vue2Disabled = false;
+  function hasVue2Anywhere() {
+    try {
+      var all = document.querySelectorAll("body *");
+      for (var i = 0; i < all.length; i++)
+        if (all[i].__vue__) return true;
+    } catch (_) { }
+    return false;
   }
 
   // ---------------- DOM 枚举 ----------------
