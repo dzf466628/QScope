@@ -74,14 +74,11 @@ public static class FrameworkWelcomeDialog
             Margin = new Thickness(0, Design.SpaceXs, 0, 0),
         });
 
-        // ---- 分组列表：每组一个节标题 + 该组的包行；整体可滚动 ----
-        var listPanel = new StackPanel();
-        var listScroll = new ScrollViewer
-        {
-            Content = listPanel,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
+        // ---- 三列分组面板：每组一个品牌色面板，内部竖排框架行；一页显示完，无滚动 ----
+        var groupsRow = new Grid();
+        groupsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        groupsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        groupsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         // ---- 底部：选中框架的说明区 + footer ----
         _detailText = new TextBlock
@@ -127,8 +124,8 @@ public static class FrameworkWelcomeDialog
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(header, 0);
         root.Children.Add(header);
-        Grid.SetRow(listScroll, 1);
-        root.Children.Add(listScroll);
+        Grid.SetRow(groupsRow, 1);
+        root.Children.Add(groupsRow);
         Grid.SetRow(detailBox, 2);
         root.Children.Add(detailBox);
         Grid.SetRow(footer, 3);
@@ -137,9 +134,9 @@ public static class FrameworkWelcomeDialog
         var win = ModalShell.Create(owner, "QScope · 现在支持的框架", 700, root);
         self = win;
         win.SizeToContent = SizeToContent.Manual;
-        win.Height = 560;
+        win.Height = 470;
 
-        win.Loaded += async (_, _) => await FillAsync(listPanel, detailBox);
+        win.Loaded += async (_, _) => await FillAsync(groupsRow, detailBox);
         win.ShowDialog();
 
         if (dontAsk.IsChecked == true)
@@ -153,7 +150,7 @@ public static class FrameworkWelcomeDialog
     /// 自动检测：本地已安装 ∪ 远端可下载 → 按分组生成行。
     /// 组内顺序按 Groups 定义；组里出现但不在 Known 的包按发现顺序排组尾。
     /// </summary>
-    private static async Task FillAsync(StackPanel listPanel, Border detailBox)
+    private static async Task FillAsync(Grid groupsRow, Border detailBox)
     {
         var installed = ArchitectureRegistry.Entries
             .ToDictionary(e => e.Descriptor.Manifest.Id, e => e.Descriptor.Manifest, StringComparer.OrdinalIgnoreCase);
@@ -166,22 +163,21 @@ public static class FrameworkWelcomeDialog
             .GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        listPanel.Children.Clear();
+        groupsRow.Children.Clear();
 
-        foreach (var (title, icon, packIds) in Groups)
+        for (int gi = 0; gi < Groups.Length; gi++)
         {
-            // 组标题
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, Design.SpaceL, 0, Design.SpaceS) };
-            head.Children.Add(new TextBlock
+            var (title, icon, packIds) = Groups[gi];
+            var groupPanel = new StackPanel();
+            groupPanel.Children.Add(new TextBlock
             {
                 Text = icon + "  " + title,
                 Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 15,
+                FontSize = 14.5,
                 FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, Design.SpaceS),
             });
-            listPanel.Children.Add(head);
 
-            // 该组的行：组内按 Groups 顺序；installed/remote 里多出来的包排组尾
             var ordered = new List<string>();
             foreach (var id in packIds) ordered.Add(id);
             foreach (var extra in installed.Keys.Concat(remoteById.Keys))
@@ -198,7 +194,7 @@ public static class FrameworkWelcomeDialog
                 bool isInstalled = installed.TryGetValue(id, out var manifest);
                 remoteById.TryGetValue(id, out var pack);
 
-                listPanel.Children.Add(Row(
+                groupPanel.Children.Add(Row(
                     name,
                     isInstalled ? manifest!.Version : pack?.Version ?? "",
                     accent,
@@ -207,10 +203,37 @@ public static class FrameworkWelcomeDialog
                     isInstalled ? null : pack,
                     detailBox));
             }
+
+            // 组面板：品牌色边框 + 深色面板底（样式与旧卡片一致）
+            var groupAccent = GroupAccent(gi);
+            var board = new Border
+            {
+                Child = groupPanel,
+                Padding = new Thickness(Design.SpaceM),
+                CornerRadius = new CornerRadius(Design.RadiusL),
+                Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(Design.SpaceXs),
+            };
+            Grid.SetColumn(board, gi);
+            groupsRow.Children.Add(board);
         }
     }
 
     /// <summary>
+    /// 三个分组的代表色（组面板边框）：网页橙 / 桌面紫 / 移动绿。
+    /// </summary>
+    private static Color GroupAccent(int gi)
+        => (Color)ColorConverter.ConvertFromString(gi switch
+        {
+            0 => "#C2410C",
+            1 => "#512BD4",
+            _ => "#2E7D32",
+        });
+
+    /// <summary>
+    /// 一行 = 一个架构包    /// <summary>
     /// 一行 = 一个架构包：品牌色圆点 + 名称/版本（左上）、子分支小字（第二行）、
     /// 状态/下载按钮（右侧竖直居中）。行 hover 底色变亮；点击行选中并把说明写到底部。
     /// </summary>
