@@ -170,14 +170,14 @@ public static class FrameworkWelcomeDialog
         {
             var (title, icon, packIds) = Groups[gi];
             var groupPanel = new StackPanel();
-            var groupAccent = GroupAccent(gi);
+            var titleAccent = GroupAccent(gi);
             groupPanel.Children.Add(new TextBlock
             {
                 Text = icon + "  " + title,
                 Foreground = new SolidColorBrush(Color.FromRgb(
-                    (byte)Math.Min(255, groupAccent.R * 0.55 + 255 * 0.45),
-                    (byte)Math.Min(255, groupAccent.G * 0.55 + 255 * 0.45),
-                    (byte)Math.Min(255, groupAccent.B * 0.55 + 255 * 0.45))),
+                    (byte)Math.Min(255, titleAccent.R * 0.55 + 255 * 0.45),
+                    (byte)Math.Min(255, titleAccent.G * 0.55 + 255 * 0.45),
+                    (byte)Math.Min(255, titleAccent.B * 0.55 + 255 * 0.45))),
                 FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, Design.SpaceS),
