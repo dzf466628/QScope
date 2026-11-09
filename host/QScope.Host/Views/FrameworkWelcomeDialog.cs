@@ -173,16 +173,17 @@ public static class FrameworkWelcomeDialog
             {
                 Text = icon + "  " + title,
                 Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 14.5,
+                FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, Design.SpaceS),
+                Margin = new Thickness(0, 0, 0, 6),
             });
 
             var ordered = new List<string>();
             foreach (var id in packIds) ordered.Add(id);
+            // 组外新增的包只排进**本组**（之前误用 Groups.Any 判断"属于任一组"，每组都收了全量包）
             foreach (var extra in installed.Keys.Concat(remoteById.Keys))
                 if (!ordered.Contains(extra, StringComparer.OrdinalIgnoreCase)
-                    && Groups.Any(g => g.PackIds.Contains(extra, StringComparer.OrdinalIgnoreCase)))
+                    && packIds.Contains(extra, StringComparer.OrdinalIgnoreCase))
                     ordered.Add(extra);
 
             foreach (var id in ordered)
@@ -209,12 +210,12 @@ public static class FrameworkWelcomeDialog
             var board = new Border
             {
                 Child = groupPanel,
-                Padding = new Thickness(Design.SpaceM),
+                Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
                 CornerRadius = new CornerRadius(Design.RadiusL),
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(Design.SpaceXs),
+                Margin = new Thickness(3),
             };
             Grid.SetColumn(board, gi);
             groupsRow.Children.Add(board);
@@ -262,7 +263,7 @@ public static class FrameworkWelcomeDialog
         {
             Text = name,
             Foreground = Design.Res("TextBrush", Design.FallbackText),
-            FontSize = 14.5,
+            FontSize = 12.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -282,9 +283,9 @@ public static class FrameworkWelcomeDialog
         {
             Text = desc,
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
-            FontSize = Design.FontCaption,
+            FontSize = 10.5,
             Opacity = 0.75,
-            Margin = new Thickness(Design.SpaceL + 2, 2, 0, 0),
+            Margin = new Thickness(Design.SpaceL + 2, 1, 0, 0),
         });
 
         // 右侧状态/按钮列
@@ -338,7 +339,7 @@ public static class FrameworkWelcomeDialog
             status.Visibility = Visibility.Visible;
         }
 
-        var grid = new Grid { Margin = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS) };
+        var grid = new Grid { Margin = new Thickness(Design.SpaceS, 4, Design.SpaceS, 4) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(info, 0);
