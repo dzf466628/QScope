@@ -265,6 +265,11 @@ public static class FrameworkWelcomeDialog
         ["qscope.arch.pyqt"] = new[] { "PyQt6", "PySide6" },
         ["qscope.arch.wpf"] = new[] { ".NET 6+" },
         ["qscope.arch.android"] = new[] { "adb 真机" },
+        ["qscope.arch.electron"] = new[] { "Electron 20+", "Node 16+", "Chromium 渲染层" },
+        ["qscope.arch.tauri"] = new[] { "Tauri 2", "WebView2", "Rust 1.77+" },
+        ["qscope.arch.winforms"] = new[] { ".NET 6+", "Designer.cs 回写" },
+        ["qscope.arch.winui"] = new[] { "WindowsAppSDK 1.4+", "UIA 通道开发中" },
+        ["qscope.arch.maui"] = new[] { ".NET 8+ MAUI", "UIA 通道开发中" },
     };
 
     /// <summary>
@@ -306,22 +311,20 @@ public static class FrameworkWelcomeDialog
             bool isInstalled = installed.TryGetValue(id, out var manifest);
             remoteById.TryGetValue(id, out var pack);
 
-            var knownBuiltin = known?.Builtin ?? false;
             cardsPanel.Children.Add(Card(
                 name,
-                isInstalled ? manifest!.Version : (pack?.Version ?? (knownBuiltin ? "内置" : "—")),
+                isInstalled ? manifest!.Version : pack?.Version ?? "",
                 accent,
                 desc,
                 isInstalled,
                 isInstalled ? null : pack,
-                knownBuiltin && !isInstalled,
                 BranchFrameworks.TryGetValue(id, out var branches) ? branches : Array.Empty<string>()));
         }
     }
 
     /// <summary>一张框架卡：品牌色圆点 + 名称/版本/描述（白字），主框架下竖排分支框架名，底部状态或下载按钮。</summary>
     private static Border Card(string name, string version, string accentHex, string desc,
-        bool installed, RemotePack? pack, bool builtin, string[] branches)
+        bool installed, RemotePack? pack, string[] branches)
     {
         var accent = (Color)ColorConverter.ConvertFromString(accentHex);
         var accentBright = Color.FromRgb(
@@ -386,11 +389,6 @@ public static class FrameworkWelcomeDialog
         if (installed)
         {
             status.Text = "✓ 已安装";
-            status.Visibility = Visibility.Visible;
-        }
-        else if (builtin)
-        {
-            status.Text = "✓ 内置";
             status.Visibility = Visibility.Visible;
         }
         else if (pack != null)
