@@ -118,7 +118,7 @@ public static class FrameworkWelcomeDialog
         Grid.SetColumn(buttons, 1);
         footer.Children.Add(buttons);
 
-        var root = new Grid { Margin = new Thickness(0, 0, Design.SpaceL, 0) };
+        var root = new Grid { Margin = new Thickness(Design.SpaceL, 0, Design.SpaceL, 0) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -174,9 +174,9 @@ public static class FrameworkWelcomeDialog
             {
                 Text = icon + "  " + title,
                 Foreground = Design.Res("TextBrush", Design.FallbackText),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 5),
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 6),
             });
 
             var ordered = new List<string>();
@@ -225,7 +225,7 @@ public static class FrameworkWelcomeDialog
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(3),
+                Margin = new Thickness(4, 0, 4, 0),
             };
             Grid.SetColumn(board, gi);
             groupsRow.Children.Add(board);
