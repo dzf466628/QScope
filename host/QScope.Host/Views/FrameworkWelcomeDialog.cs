@@ -92,7 +92,7 @@ public static class FrameworkWelcomeDialog
         var detailBox = new Border
         {
             Child = _detailText,
-            Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
+            Padding = new Thickness(18, Design.SpaceS, 18, Design.SpaceS),
             CornerRadius = new CornerRadius(Design.RadiusS),
             Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
             Margin = new Thickness(0, Design.SpaceS, 0, 0),
@@ -220,7 +220,7 @@ public static class FrameworkWelcomeDialog
             var board = new Border
             {
                 Child = scroll,
-                Padding = new Thickness(Design.SpaceL, Design.SpaceS, Design.SpaceL, Design.SpaceS),
+                Padding = new Thickness(18, Design.SpaceS, 18, Design.SpaceS),
                 CornerRadius = new CornerRadius(Design.RadiusL),
                 Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, groupAccent.R, groupAccent.G, groupAccent.B)),
@@ -349,12 +349,12 @@ public static class FrameworkWelcomeDialog
             status.Visibility = Visibility.Visible;
         }
 
-        var grid = new Grid { Margin = new Thickness(Design.SpaceXs, 3, Design.SpaceXs, 3) };
+        var grid = new Grid { Margin = new Thickness(Design.SpaceS, 3, Design.SpaceS, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(info, 0);
         grid.Children.Add(info);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Design.SpaceL, 0, 0, 0) };
         right.Children.Add(status);
         right.Children.Add(button);
         Grid.SetColumn(right, 1);
