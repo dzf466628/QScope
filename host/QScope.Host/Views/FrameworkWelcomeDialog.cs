@@ -82,12 +82,14 @@ public static class FrameworkWelcomeDialog
         groupsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         // ---- 底部：选中框架的说明区 + footer ----
+        // detail 区**常驻占位**：高度恒定，选中行动态填文字——否则一展开就把
+        // 内容顶出窗口，出现整个欢迎页的滚动条
         _detailText = new TextBlock
         {
+            Text = "点一个框架，这里显示它的说明",
             Foreground = Design.Res("TextDimBrush", Design.FallbackTextDim),
             FontSize = Design.FontCaption,
             TextWrapping = TextWrapping.Wrap,
-            Visibility = Visibility.Collapsed,
         };
         var detailBox = new Border
         {
@@ -96,7 +98,6 @@ public static class FrameworkWelcomeDialog
             CornerRadius = new CornerRadius(Design.RadiusS),
             Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
             Margin = new Thickness(0, Design.SpaceS, 0, 0),
-            Visibility = Visibility.Collapsed,
         };
 
         var footer = new Grid { Margin = new Thickness(0, Design.SpaceL, 0, 0) };
@@ -216,7 +217,7 @@ public static class FrameworkWelcomeDialog
             var scroll = new ScrollViewer
             {
                 Content = groupPanel,
-                MaxHeight = 300,
+                MaxHeight = 288,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             };
@@ -385,9 +386,7 @@ public static class FrameworkWelcomeDialog
         {
             e.Handled = true;
             if (_detailText == null) return;
-            _detailText.Text = $"{name} · {desc}" + (branchesTail(desc, accentHex) is { Length: > 0 } t ? "　" + t : "");
-            _detailText.Visibility = Visibility.Visible;
-            detailBox.Visibility = Visibility.Visible;
+            _detailText.Text = $"{name} · {desc}";
         };
 
         return panel;
